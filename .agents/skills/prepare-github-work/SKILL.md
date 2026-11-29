@@ -45,7 +45,7 @@ Epicの場合は、[Delivery Workflow](../../../docs/engineering/delivery-workfl
 [Engineering Loop](../../../docs/engineering/engineering-loop.md)のD3の起動条件に該当する場合だけ、保存前に[独立Planning評価と保存確認](references/delivery.md)に従い、新しい`work-planning-evaluator`へproposalを渡す。該当しない場合は理由を1行で報告し、保存へ進む。
 
 - `pass`: GitHub更新を依頼されている場合だけ保存へ進む。
-- `fail`: 親AgentがPlanningを修正し、新しいEvaluatorで再評価する。
+- `fail`: 親AgentがPlanningを修正し、新しいEvaluatorで再評価する。修正の上限と、上限に達したときの停止・報告・Ownerの選択は[Engineering Loop](../../../docs/engineering/engineering-loop.md#再評価の上限)のD3に従う。
 - `blocked`: Owner Decision、権限、正本Conflict等を報告して依存作業を止める。
 
 Evaluatorはread-onlyで、GitHub更新は親Agentだけが行う。
@@ -71,4 +71,4 @@ GitHubへ書き込んだ場合は、[Delivery Workflow](../../../docs/engineerin
 - 未決Decisionに依存するTaskに、依存先が記録されている。
 - DependenciesとDelivery順序が明示されている。
 - 必要な場合のStacked PR計画がある。
-- Evaluatorを起動した場合は、重大Findingと不足Evidenceが残っていない。
+- Evaluatorを起動した場合は、重大Findingと不足Evidenceが残っていない。または、D3の上限に達した後にOwnerが保存を選び、その記録がある。
