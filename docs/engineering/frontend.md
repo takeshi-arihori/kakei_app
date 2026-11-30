@@ -45,6 +45,7 @@ Feature名は責務例であり、TaskのBounded ContextやAggregateを先に確
 
 - Domain固有UIとOperationは該当Featureへ置く。
 - 複数Featureで意味と変更理由が同じUI・基盤だけを`shared`へ置く。
+- 画面を持たないControllerの購読部分（`useSyncExternalStore`へ渡す`subscribe`・`getSnapshot`・`getServerSnapshot`と、状態の置換・通知）は`shared/lib/external-store.ts`の`ExternalStore`を使い、Controllerのprivate Fieldに置く。状態遷移は各FeatureのControllerに置く。
 - Atomic DesignはDesign Systemの思考方法に限定し、アプリ全体のFolder Architectureへ使わない。
 - Page固有UIは早期に抽象化せず、2箇所以上の実利用から共通化を判断する。
 
