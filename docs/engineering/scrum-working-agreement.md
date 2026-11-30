@@ -20,7 +20,7 @@ Public Issue/PRへ入力する前に、本文・画像・添付・リンク先�
 
 Requirement、観測可能なDone Criteria、Owner、親Epic、Project、Area、Phase、Priority、Milestone、Estimate、Dependencies、Decision Check、Related ADRを揃える。該当しない項目は理由を書く。1〜2日で単一成果を検証でき、依存作業は完了または非阻害の根拠があること。
 
-方針変更あり・不明ならOwnerがAcceptedにしたADRへ追跡できること。未確定のBounded Context、Data Owner、Aggregate、認可などを推測しない。公開Gateを通す。判定はTask着手時に一度行い、独立Planning Evaluatorは[Engineering Loop](engineering-loop.md)のD3に該当する場合だけ使う。
+Decision Checkが方針変更あり（[ADR必須条件](delivery-workflow.md#adr必須条件)に該当する）・不明なら、OwnerがAcceptedにしたADRへ追跡できること。未確定のBounded Context、Data Owner、Aggregate、認可などを推測しない。公開Gateを通す。判定はTask着手時に一度行い、独立Planning Evaluatorは[Engineering Loop](engineering-loop.md)のD3に該当する場合だけ使う。
 
 ## Definition of Done
 

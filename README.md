@@ -88,7 +88,7 @@ docker compose up -d swagger-ui
 ## 開発ガイド
 
 - 実装ルールと文書の入口: [開発ガイド](docs/engineering/README.md)
-- Project／Epic／Task／仕様／設計／ADRの正本はGitHubです。設計変更とADRの入口は[08. 設計変更・意思決定](docs/governance/README.md)です。
+- Project／Epic／Task／仕様／設計／ADRの正本はGitHubです。正本の所在は[正本入口](docs/governance/README.md)、ADRの要否は[ADR必須条件](docs/engineering/delivery-workflow.md#adr必須条件)、手順は[Delivery WorkflowのADR節](docs/engineering/delivery-workflow.md#adr)にあります。
 - 実装対象はDependenciesが解消済みのGitHub Taskから選び、着手時にReady判定を行い、PR前に関連文書を更新します。
 - `prepare-github-work`でEpicの目的、Task名、依存関係を決め、`implement-github-task`でTaskの詳細記入とReady判定を行ってTDD実装します。
 
