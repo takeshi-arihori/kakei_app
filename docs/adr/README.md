@@ -6,6 +6,7 @@ Decision本文はこのディレクトリで管理する。Owner承認、関連T
 
 | Decision | Status | 関係・証拠 |
 | --- | --- | --- |
+| [Webの画面実装パターンと共通化の時機](web-screen-implementation-patterns.md) | Accepted | [#342](https://github.com/takeshi-arihori/kakei_app/issues/342#issuecomment-7264776348)。2026-11-29 Owner会話承認（論点1A〜6A）、[2026-11-30](https://github.com/takeshi-arihori/kakei_app/issues/342#issuecomment-7264776642)（結果不明の間のCancel）。Supplements #36、#304 §1・§4・§5、#305 §1・§5。`frontend.md`への反映は[#343](https://github.com/takeshi-arihori/kakei_app/issues/343)。冪等Mutationの共通部品は2つ目のMutationのときに抽出する |
 | [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md) | Accepted | [#304](https://github.com/takeshi-arihori/kakei_app/issues/304#issuecomment-7006879293)。2026-11-19 Owner会話承認（1A〜6A）。Supplements Googleログイン・Actor・Session（Decision 5）と認証HTTP ADR。実装[#317](https://github.com/takeshi-arihori/kakei_app/issues/317)。Rate limitはProduction Gate |
 | [Browserから見えるOriginを1つにする配置方針](single-browser-origin-deployment.md) | Accepted | [#302](https://github.com/takeshi-arihori/kakei_app/issues/302#issuecomment-6969415774)。2026-11-18 Owner会話承認（案B）。WebとAPIは別Deployでよく、Browserから見えるOriginは1つ。同一サイト別Origin・別サイトは採らない。本番の振り分けはDeployment Gate |
 | [Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md) | Accepted（契約。実装は#308〜#315） | [#305](https://github.com/takeshi-arihori/kakei_app/issues/305)。2026-11-19 Owner会話承認（論点1A〜5Aを推奨案で採用）。Supplements #36、#55 §4・§5。Epic #303 |
