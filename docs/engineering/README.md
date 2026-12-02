@@ -35,7 +35,7 @@ Skillは特定の言語、DB、Framework、ORM、API Protocol、Runtimeを固定
 - [pr-dependency-gate.md](pr-dependency-gate.md): Task／PR依存とStacked PR
 - [stacked-pr-delivery.md](stacked-pr-delivery.md): gh-stackとRepository RuleのIntegration境界
 - [diagram-governance.md](diagram-governance.md): 正式図、Knowledge State、検討用入力との境界
-- [08. 設計変更・意思決定](../governance/README.md): ADR、未確定事項、文書Conflict
+- [正本入口](../governance/README.md): 正本の所在、ADR一覧と未確定・未移行Gateへの入口。ADRの要否は[ADR必須条件](delivery-workflow.md#adr必須条件)、手順は[Delivery WorkflowのADR節](delivery-workflow.md#adr)
 - [API設計書](../api/README.md): 現行の公開契約方式とその正本
 
 ## Skill構成

@@ -286,7 +286,7 @@ Close済みのIssue・PRの本文は、このRuleのために遡って書き換�
 ADR本文とStatusの正本は`docs/adr`とGitHubの承認証跡とする。異なる内容の二重正本を作らない。
 
 - Epic／Task起票・Requirement変更・設計変更時にDecision Checkを行う。
-- Accepted Decisionを変更する場合、またはRepository GovernanceがADR必須とする場合は、ADR Issueに論点を書き、Proposalを`.claude/plan/`に作る。Proposed ADRはCommitしない。
+- Accepted Decisionを変更する場合、または[ADR必須条件](#adr必須条件)に該当する場合は、ADR Issueに論点を書き、Proposalを`.claude/plan/`に作る。Proposed ADRはCommitしない。
 - 実装前に、論点と推奨案をOwnerへ示し、会話で採否を得る。親Agentは日付と内容を1行で、ADR IssueまたはEpic IssueのCommentへ記録する。
 - 承認Commentがない判断に依存するTaskをReadyへ進めない。
 - 承認された判断は、その判断に依存する最初の実装PRに、Accepted ADRとして同梱する。ADRには承認日と承認CommentへのLinkを書く。依存する実装がない場合だけ、ADRだけのPRにする。Proposal PRと承認同期PRは作らない。
@@ -296,7 +296,28 @@ ADR本文とStatusの正本は`docs/adr`とGitHubの承認証跡とする。異�
 - Accepted ADRを履歴を消す形で上書きせず、変更時は新しいADRで履歴を残す。
 - Decision確定後、関連仕様、Epic／Task、Repository docsを同期する。
 
-ADR必須条件の詳細は[正本入口](../governance/README.md)を参照する。
+### ADR必須条件
+
+Decisionは[ADRを必須とする条件と定める文書](../adr/adr-required-conditions.md)とする。
+
+次を決める、または変える判断はADRを必須とする。
+
+- Accepted ADR（一部を変えるAmendsを含む）
+- Bounded Context、Data Owner、Aggregateの境界、Context間の連携
+- DB、Cloud Service、Runtime、配置構成
+- Event Sourcingの対象
+- 認証、認可、Session、暗号・鍵、Security／Privacyの方式
+- 公開契約（API Protocol、Schemaの正本、新しい業務操作の契約、互換性のない変更）
+- 不可逆または高コストな運用判断
+- 開発Process、Delivery Gate、正本の所在
+- 複数のFeatureまたはContextが従うArchitecture・実装パターン
+
+次はADRにしない。
+
+- Accepted Decisionと現行Ruleの範囲内での局所的な実装・具体化
+- 容易に戻せる低影響の変更（誤記・参照切れの修正、振る舞いを変えない明確化等）
+
+Decision Checkは、ADR必須条件に該当する判断を含む場合を「方針変更あり」、含まない場合を「方針変更なし」とする。該当するか判断できない場合は「方針変更あり」として扱い、論点をOwnerへ示してOwnerの判断で確定する。「未確認」は判定する前の値とする。起票時は「未確認」でよく、Ready判定までに「あり」か「なし」に確定させる。
 
 ## GitHubでの保存と公開Gate
 
