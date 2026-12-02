@@ -99,6 +99,7 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 | 組立役 | `app/`配下 | 本物の`fetch`、乱数、Router等をControllerへ渡し、購読した状態とCallbackをViewへ渡す |
 
 - 新しいControllerは、状態遷移を純関数`transition(state, event) → state`と、状態を保持して購読者へ通知する薄いStoreに分ける。Reactなしで状態遷移をTestでき、依存を差し替えられるようにするためである。
+- 薄いStoreには`shared/lib/external-store.ts`の`ExternalStore`を使い、Controllerのprivate Fieldに置く。`ExternalStore`は`useSyncExternalStore`へ渡す`subscribe`・`getSnapshot`・`getServerSnapshot`と状態の置換・通知だけを受け持ち、状態遷移は持たない。既存の認証ControllerとGroup作成Controllerも、購読部分はこれを使う。
 - この形は新しいFeatureと新しいControllerに適用する。既存の認証Controller（`apps/web/src/features/authentication/authentication-controller.ts`）とGroup作成Controller（`apps/web/src/features/groups/group-creation-controller.ts`）の状態遷移は書き直さない。
 - 既存の認証Panel（`apps/web/src/features/authentication/authentication-panel.tsx`）はFeatureの中で組み立てている。次に変更する機会に組立を`app/`へ移し、そのとき[Googleログイン画面の契約](../security/google-authentication-ui.md)を同期する。
 

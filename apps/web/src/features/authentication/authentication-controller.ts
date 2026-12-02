@@ -1,3 +1,4 @@
+import { ExternalStore } from '../../shared/lib/external-store';
 import type { AuthenticationAttempt, AuthenticationClient, AuthenticationResult, AuthenticationSession } from './authentication-client';
 /** 秘密を含まない表示用状態。本人性の正本はServer inspect。 */
 export interface AuthenticationViewState {
@@ -14,8 +15,8 @@ export interface GoogleAttemptBindings {
 const initial: AuthenticationViewState = {phase:'checking',message:'ログイン状態を確認しています。'};
 /** Session/試行の秘密と表示状態を分け、遅い応答を適用しない局所Controller。 */
 export class AuthenticationController {
-  private state: AuthenticationViewState = initial;
-  private listeners = new Set<() => void>();
+  /** 表示状態だけを持つ。試行とSessionの秘密値はここへ入れない。 */
+  private readonly store = new ExternalStore<AuthenticationViewState>(initial);
   private active = false;
   private version = 0;
   private inspection = 0;
@@ -28,12 +29,13 @@ export class AuthenticationController {
    */
   constructor(private readonly client: AuthenticationClient, private readonly now: () => number = Date.now) {}
   /** @returns 秘密を含まない安定した表示Snapshot。 */
-  readonly getSnapshot = (): AuthenticationViewState => this.state;
+  readonly getSnapshot: () => AuthenticationViewState = this.store.getSnapshot;
   /** @returns SSR中だけの固定初期状態。Sessionを推測しない。 */
-  readonly getServerSnapshot = (): AuthenticationViewState => initial;
+  readonly getServerSnapshot: () => AuthenticationViewState = this.store.getServerSnapshot;
   /** @param listener 表示の更新先。 @returns 購読解除。 */
-  readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private set(state: AuthenticationViewState) { this.state=state; for (const listener of this.listeners) listener(); }
+  readonly subscribe: (listener: () => void) => () => void = this.store.subscribe;
+  private get state(): AuthenticationViewState { return this.store.getSnapshot(); }
+  private set(state: AuthenticationViewState) { this.store.set(state); }
   private blocked() { return ['preparing','completing','logout'].includes(this.state.phase) || (this.state.retryAt ?? 0)>this.now(); }
   private current(version: number) { return this.active && version===this.version; }
   private failed(result: AuthenticationResult<unknown>) {

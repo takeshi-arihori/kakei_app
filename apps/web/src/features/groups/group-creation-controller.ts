@@ -1,3 +1,4 @@
+import { ExternalStore } from '../../shared/lib/external-store';
 import type { AuthenticationResult, AuthenticationSession } from '../authentication/authentication-client';
 import type { CreateGroupClient } from './graphql/create-group-client';
 
@@ -36,28 +37,26 @@ const initial: GroupCreationViewState = { phase: 'idle', message: '' };
  * 操作IDはmemoryだけに持ち、成功・確定Errorで破棄し、結果不明では次の押下で同じ値を再送する。
  */
 export class GroupCreationController {
-  private state: GroupCreationViewState = initial;
-  private readonly listeners = new Set<() => void>();
+  /** 表示状態だけを持つ。操作IDとCSRF Tokenはここへ入れない。 */
+  private readonly store = new ExternalStore<GroupCreationViewState>(initial);
   private pendingOperationId: string | undefined;
 
   /** @param dependencies Session確認・送信・遷移の能力。 */
   constructor(private readonly dependencies: GroupCreationDependencies) {}
 
   /** @returns 秘密値を含まない現在の表示状態。 */
-  readonly getSnapshot = (): GroupCreationViewState => this.state;
+  readonly getSnapshot: () => GroupCreationViewState = this.store.getSnapshot;
   /** @returns SSR中の固定初期状態。 */
-  readonly getServerSnapshot = (): GroupCreationViewState => initial;
+  readonly getServerSnapshot: () => GroupCreationViewState = this.store.getServerSnapshot;
   /** @param listener 表示の更新先。 @returns 購読解除。 */
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe: (listener: () => void) => () => void = this.store.subscribe;
+
+  private get state(): GroupCreationViewState {
+    return this.store.getSnapshot();
+  }
 
   private set(state: GroupCreationViewState) {
-    this.state = state;
-    for (const listener of this.listeners) listener();
+    this.store.set(state);
   }
 
   private settle(state: GroupCreationViewState) {
