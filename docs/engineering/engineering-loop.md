@@ -76,7 +76,7 @@ I1 Red Test ──▶ I2 Implementation ──▶ I3 Green / Refactor
 | Epicの目的、Task一覧、Dependencies | D4 | Epicごとに1回。Taskの追加・取り下げ時に更新し、Task Close時はチェックボックスだけ更新 |
 | Taskの現状調査 | I0の`pre-investigation` | Taskごとに1回 |
 | Taskの詳細記入とReady判定 | I0 | Taskごとに1回 |
-| 独立Planning評価 | D3 | 起動条件に該当する場合だけ |
+| 独立Planning評価 | D3 | 起動条件に該当する場合だけ。修正の上限はD3の「再評価の上限」 |
 | 保存結果 | 保存直後の再取得と比較 | 保存ごとに1回。Evaluatorは使わない |
 
 設計判断を含まない単一Taskは、D0の重複確認とTask Issueの作成（Task名、Dependencies、依存するDecision）だけを行い、D1〜D4を省略してI0へ進む。I0で設計判断が必要と分かった場合はD2へ戻る。
@@ -183,10 +183,40 @@ PlanとADR案などの途中成果は、[実装前Plan](delivery-workflow.md#実
 - 未決DecisionをClarificationまたはADRへ分離し、依存Taskに依存先を記録しているか
 
 - `pass`: D4へ進む。
-- `fail`: 親AgentがPlanningを修正し、新しいEvaluatorで再評価する。
+- `fail`: 親AgentがPlanningを修正し、新しいEvaluatorで再評価する。修正の回数は次の「再評価の上限」に従う。
 - `blocked`: Owner Decision、権限、正本Conflict等を解消するまで依存作業を止める。
 
 Evaluatorはread-onlyとし、GitHub更新は親Agentだけが行う。実効read-onlyの確認は[独立Review](implementation-review.md)の同名の節に従い、PRがない段階では結果と確認結果を対象IssueのCommentへ1行で記録する。
+
+### 再評価の上限
+
+同じ要求に対するEpic／Task／ADRのproposalを、1つの系列として数える。初回評価の後、修正を最大3回だけ認める（評価は初回を含めて最大4回）。再評価に出すためにproposalを直すことを修正1回とし、`blocked`を解消して再評価する場合も同じく数える。親Agentは4回目の修正を開始しない。Ownerが下記の3を選んだ場合だけ、追加の修正を1回行う。
+
+親Agentが回数を数え、評価結果を記録する1行に、系列の何回目の評価かを含める。
+
+| 状態 | 親の操作 |
+| --- | --- |
+| `fail`、修正回数が3未満 | Planningを修正し、新しいEvaluatorで再評価する |
+| `fail`、修正回数が3 | 保存せずに停止し、Ownerへ報告する |
+| `blocked` | 解消するまで依存作業を止める。解消後に再評価する時点で修正回数が3なら、修正せずに停止し、Ownerへ報告する |
+
+停止したときにOwnerへ示すもの:
+
+- 未解決Finding（Severity付きで1件1行）
+- 修正の経過（各回で直した点を1行ずつ）
+- 残Risk
+
+Ownerは次から選ぶ。親Agentは、選んだ内容を日付付きの1行で対象IssueのCommentへ記録してから、その内容に進む。
+
+1. 残Findingを残Riskとして受け入れて保存する。Planningは`pass`の場合と同じくD4へ進む。
+2. 要求やScopeを見直し、新しい系列としてD0から始め直す。
+3. 追加の修正を1回だけ許可する。その再評価が`fail`の場合、または`blocked`を解消して再評価する場合は、修正せずに同じ報告で再び停止する。
+
+親Agentは、Findingが残ったまま自分の判断で保存しない。Minorだけが残っている場合も同じとする。
+
+数え直してよいのは、D0の要求（Problem、期待成果、Scope）が変わり、Ownerがそれを明示した場合だけとする。proposalの版やTask構成を変えても、停止理由を付け替えても、同じ要求である限り同じ系列として数える。上限を変える場合はOwnerへ求める。
+
+この上限は、[#328](https://github.com/takeshi-arihori/kakei_app/issues/328)を`develop`へMergeした後に始まる系列から適用する。それより前から進行中の系列の扱いは、Ownerが個別に決める。
 
 ## D4. Epic・Task・PR順序へ分解する
 

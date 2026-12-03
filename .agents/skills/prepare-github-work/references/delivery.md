@@ -22,14 +22,14 @@ ReviewInputへ最低限含める。
 結果:
 
 - `pass`: Findingと不足Evidenceが空なら保存へ進める。
-- `fail`: 親Agentがproposalを修正し、新しいEvaluatorで再評価する。
+- `fail`: 親Agentがproposalを修正し、新しいEvaluatorで再評価する。修正の上限と、上限に達したときの扱いは[Engineering Loop](../../../../docs/engineering/engineering-loop.md#再評価の上限)のD3に従う。
 - `blocked`: Owner Decision、権限、正本Conflict等を報告し、依存する保存を止める。
 
 Evaluatorはread-onlyとし、Issue／Projectの変更は親Agentだけが行う。
 
 ## 保存と確認
 
-GitHub更新を依頼されている場合だけ保存する。Evaluatorを起動した場合は、passしたproposalだけを保存する。
+GitHub更新を依頼されている場合だけ保存する。Evaluatorを起動した場合は、passしたproposalか、D3の上限に達した後にOwnerが保存を選んだproposalだけを保存する。
 
 保存後は[Delivery Workflow](../../../../docs/engineering/delivery-workflow.md)の手順でIssue本文、Project Field、Status等を再取得して比較する。Evaluatorは使わない。一致しない場合は親Agentが修正し、再度比較する。修正できない場合は、成功済みの状態と阻害要因を報告する。
 
