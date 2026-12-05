@@ -19,16 +19,24 @@ import type {
 import type { RecipientCodeCrypto } from '../../../application/authentication/recipient-code-crypto-ports.js';
 import { RecipientCodeSecret } from '../../../application/authentication/recipient-code-input.js';
 import type {
+  RecipientCodeCsrfRejected,
   RecipientCodeSessionLeasePort,
   RecipientCodeUseCallbacks,
   RecipientCodeUnavailableToActor,
 } from '../../../application/authentication/recipient-code-ports.js';
 import { recipientCodeState } from '../../../application/authentication/recipient-code-policy.js';
 import {
+  openSessionCredential,
+  type SessionCredential,
+} from '../../../application/authentication/session-credential.js';
+import {
   RecipientCodeUnavailable,
   type RecipientCodeRecord,
 } from '../../../application/authentication/recipient-code-record.js';
-import { authenticationBytesEqual } from '../authentication-digests.js';
+import {
+  authenticationBytesEqual,
+  authenticationSecretsEqual,
+} from '../authentication-digests.js';
 import {
   authenticationObject,
   authenticationText,
@@ -80,6 +88,9 @@ type Context = {
 const reject = (): never => {
   throw new RecipientCodeUnavailable();
 };
+const csrfRejected = (): RecipientCodeCsrfRejected => ({
+  status: 'csrf-rejected',
+});
 const now = (clock: AuthenticationClock): number =>
   authenticationDatabaseInteger(clock.now(), 0);
 const active = (
@@ -156,6 +167,14 @@ export const createPostgresRecipientCodeLeases = (options: {
     options.pool,
     scopes.scopes,
   );
+  // 偽のhandleは呼出し側の不備なので、未認証ではなく障害として扱う。
+  // CSRF Tokenの要否と有無はexecuteがmodeで、DBを開く前に判断する。
+  const open = (credential: SessionCredential) => {
+    const opened = openSessionCredential(credential);
+    if (!opened) return reject();
+    parseAuthenticationSecret(opened.sessionSecret);
+    return opened;
+  };
   const failure = (): AuthenticationUnavailable => {
     try {
       options.onAlert?.(
@@ -166,8 +185,15 @@ export const createPostgresRecipientCodeLeases = (options: {
     }
     return { status: 'unavailable' };
   };
+  /**
+   * @param opened 開いたhandleの中身。
+   * @param mode 変更系（manage・replay・create）はCSRF Tokenを必須にして照合する。inspectは照合しない。
+   */
   const execute = async <R>(
-    secret: string,
+    opened: {
+      readonly sessionSecret: string;
+      readonly csrfToken: string | null;
+    },
     clock: AuthenticationClock,
     mode: 'manage' | 'inspect' | 'replay' | 'create',
     signal: AbortSignal | undefined,
@@ -177,8 +203,15 @@ export const createPostgresRecipientCodeLeases = (options: {
       value: AuthenticationSerializedValue;
       usage: 'inspect' | 'activity';
     }>,
-  ): Promise<R | Unauthenticated | AuthenticationUnavailable> => {
-    const result = await transactions.run<R | Unauthenticated>(
+  ): Promise<
+    R | Unauthenticated | AuthenticationUnavailable | RecipientCodeCsrfRejected
+  > => {
+    // 照合の要否はmodeで決める。変更系でTokenがなければDBを開かずに拒否する。
+    const expectedCsrf = mode === 'inspect' ? null : opened.csrfToken;
+    if (mode !== 'inspect' && expectedCsrf === null) return csrfRejected();
+    const result = await transactions.run<
+      R | Unauthenticated | RecipientCodeCsrfRejected
+    >(
       async (connection, lease) => {
         const state = await readRecipientCodeKeyState(connection);
         if (mode === 'replay' || mode === 'create')
@@ -189,7 +222,7 @@ export const createPostgresRecipientCodeLeases = (options: {
             digests,
             state,
             'session',
-            secret,
+            opened.sessionSecret,
           ),
         );
         const codeHint =
@@ -235,7 +268,7 @@ export const createPostgresRecipientCodeLeases = (options: {
             digests,
             state,
             'session',
-            secret,
+            opened.sessionSecret,
           ),
         );
         if (
@@ -274,6 +307,23 @@ export const createPostgresRecipientCodeLeases = (options: {
             },
           });
           return { status: 'unauthenticated' };
+        }
+        // 有効Sessionの確認後、Callbackより前に照合する。不一致は業務・idle延長をせず拒否Auditだけをcommitする。
+        if (
+          expectedCsrf !== null &&
+          !authenticationSecretsEqual(secrets.csrf, expectedCsrf)
+        ) {
+          await insertAuthenticationAudit(connection, digests, state, {
+            action: 'activity',
+            decision: 'deny',
+            reason: 'csrf-invalid',
+            now: time,
+            subjects: {
+              actorId: session.row.actorId,
+              sessionId: session.row.sessionId,
+            },
+          });
+          return csrfRejected();
         }
         const lockedSession = session;
         scopes.guard(lease.scope, () => {
@@ -333,11 +383,11 @@ export const createPostgresRecipientCodeLeases = (options: {
     return result.status === 'committed' ? result.value : failure();
   };
   return Object.freeze({
-    async inspectActor(sessionSecret, clock, callback, signal) {
+    async inspectActor(credential, clock, callback, signal) {
       try {
-        parseAuthenticationSecret(sessionSecret);
-        return await execute(
-          sessionSecret,
+        // 状態確認はQueryなので、modeがinspectのexecuteはCSRF Tokenを照合しない。
+        const result = await execute(
+          open(credential),
           clock,
           'inspect',
           signal,
@@ -351,15 +401,16 @@ export const createPostgresRecipientCodeLeases = (options: {
             };
           },
         );
+        // inspectでは起きないが、型を閉じるため障害として扱う。
+        return result.status === 'csrf-rejected' ? failure() : result;
       } catch {
         return failure();
       }
     },
-    async withActor(sessionSecret, clock, callback, signal) {
+    async withActor(credential, clock, callback, signal) {
       try {
-        parseAuthenticationSecret(sessionSecret);
         return await execute(
-          sessionSecret,
+          open(credential),
           clock,
           'manage',
           signal,
@@ -378,14 +429,14 @@ export const createPostgresRecipientCodeLeases = (options: {
       }
     },
     async use<T extends AuthenticationSerializedValue>(
-      sessionSecret: string,
+      credential: SessionCredential,
       code: RecipientCodeSecret,
       clock: AuthenticationClock,
       callbacks: RecipientCodeUseCallbacks<T>,
       signal?: AbortSignal,
     ) {
       try {
-        parseAuthenticationSecret(sessionSecret);
+        const opened = open(credential);
         const copied = RecipientCodeSecret.parse(
           Buffer.from(
             RecipientCodeSecret.prototype.copyBytes.call(code),
@@ -396,7 +447,7 @@ export const createPostgresRecipientCodeLeases = (options: {
         const create = callbacks.create.bind(callbacks);
         const checkReplay = () =>
           execute<Success<T> | { status: 'no-replay' }>(
-            sessionSecret,
+            opened,
             clock,
             'replay',
             signal,
@@ -425,7 +476,7 @@ export const createPostgresRecipientCodeLeases = (options: {
         if (preflight.status !== 'no-replay') return preflight;
         const created = await execute<
           Success<T> | RecipientCodeUnavailableToActor
-        >(sessionSecret, clock, 'create', signal, copied, async (ctx) => {
+        >(opened, clock, 'create', signal, copied, async (ctx) => {
           // 並行成功はコード/宛先の現在有効性を要求する前に再照合する。
           const replayed = await replay(ctx.caller, ctx.lease.scope);
           if (replayed.status === 'replayed')
@@ -534,7 +585,7 @@ export const createPostgresRecipientCodeLeases = (options: {
         if (created.status !== 'unavailable') return created;
         // 確実rollback/結果不明の後は一度の読取だけ。新規Callbackや消費を再実行しない。
         const recovered = await checkReplay();
-        // 回復時の失効/照合不能も元の結果不明を上書きしない。
+        // 回復時の失効/照合不能/CSRF拒否も元の結果不明を上書きしない。
         return recovered.status === 'authenticated' ? recovered : created;
       } catch {
         return failure();

@@ -8,6 +8,7 @@
 - Decision Owner: Project Owner
 - Decision Check: 方針変更あり
 - Amends: [Command本人性・認可・再試行](group-management-command-authorization.md)、[招待・再参加](group-invitation-and-rejoin.md)の未決Provider・宛先解決・配送部分を補完する。既存Accepted判断は維持する。
+- Amended By: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。そのGroupに自分宛てのPending招待がある非在籍の宛先に限り、最小項目を開示する例外を足す。code→Actorの検索、preview、登録者検索を提供しない制約は維持する）
 
 ## Context
 

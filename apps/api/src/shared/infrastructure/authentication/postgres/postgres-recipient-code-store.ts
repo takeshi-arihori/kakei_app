@@ -18,6 +18,7 @@ import {
   type RecipientCodeTransition,
 } from '../../../application/authentication/recipient-code-policy.js';
 import type {
+  RecipientCodeCsrfRejected,
   RecipientCodeSessionPort,
   RecipientCodeSessionLeasePort,
   RecipientCodeIssueResult,
@@ -28,6 +29,7 @@ import {
   RecipientCodeUnavailable,
   type RecipientCodeRecord,
 } from '../../../application/authentication/recipient-code-record.js';
+import type { SessionCredential } from '../../../application/authentication/session-credential.js';
 import { authenticationUuid } from '../canonical-authentication.js';
 import {
   insertAuthenticationAudit,
@@ -182,13 +184,13 @@ export const createPostgresRecipientCodeStore = (options: {
   };
   // 業務処理を再試行せず、rollback/結果不明後に本人の固定拒否Auditだけを独立保存する。
   const rejectionAudit = async (
-    secret: string,
+    credential: SessionCredential,
     clock: AuthenticationClock,
     action: AuthenticationStoreAction,
   ) => {
     try {
       await options.leases.inspectActor(
-        secret,
+        credential,
         clock,
         async (caller, scope) => {
           const state = await readRecipientCodeManagementKeyState(query(scope));
@@ -201,7 +203,7 @@ export const createPostgresRecipientCodeStore = (options: {
     }
   };
   const run = async <R extends Result>(
-    secret: string,
+    credential: SessionCredential,
     clock: AuthenticationClock,
     action: AuthenticationStoreAction,
     inspect: boolean,
@@ -213,7 +215,7 @@ export const createPostgresRecipientCodeStore = (options: {
         ? options.leases.inspectActor.bind(options.leases)
         : options.leases.withActor.bind(options.leases);
       const outcome = await lease(
-        secret,
+        credential,
         clock,
         async (caller, scope): Promise<AuthenticationSerializedValue> => {
           const state = await readRecipientCodeManagementKeyState(query(scope));
@@ -225,16 +227,19 @@ export const createPostgresRecipientCodeStore = (options: {
       if (outcome.status === 'authenticated' && candidate) return candidate;
       candidate = undefined;
       if (outcome.status === 'unauthenticated') return outcome;
+      // leaseがdeny Auditをcommit済み、またはTokenがなくDBを開いていない。本人の固定拒否Auditを重ねない。
+      if (outcome.status === 'csrf-rejected' && !inspect)
+        return outcome as Extract<R, RecipientCodeCsrfRejected>;
     } catch {
       candidate = undefined;
     }
-    await rejectionAudit(secret, clock, action);
+    await rejectionAudit(credential, clock, action);
     return failure();
   };
   return Object.freeze({
-    issue: (secret, clock) =>
+    issue: (credential, clock) =>
       run<RecipientCodeIssueResult>(
-        secret,
+        credential,
         clock,
         'recipient-code-issue',
         false,
@@ -338,9 +343,9 @@ export const createPostgresRecipientCodeStore = (options: {
           };
         },
       ),
-    revoke: (secret, inputId, clock) =>
+    revoke: (credential, inputId, clock) =>
       run<RecipientCodeRevokeResult>(
-        secret,
+        credential,
         clock,
         'recipient-code-revoke',
         false,
@@ -370,9 +375,9 @@ export const createPostgresRecipientCodeStore = (options: {
           return { result, body: result };
         },
       ),
-    inspect: (secret, clock) =>
+    inspect: (credential, clock) =>
       run<RecipientCodeInspectResult>(
-        secret,
+        credential,
         clock,
         'recipient-code-inspect',
         true,
