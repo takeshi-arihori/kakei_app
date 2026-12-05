@@ -36,6 +36,7 @@ import { syntheticAuthenticationManagedKeys } from '../src/shared/infrastructure
 import {
   actors,
   RecipientInvitationFixture,
+  sessionCredential,
   sessionSecret,
 } from './support/recipient-invitation-fixture.js';
 
@@ -89,7 +90,7 @@ describe('招待コード保守の停止契約（実PG17）', () => {
       code,
       groupId: f.groupId,
       operationId: OperationId.from(`stop-${randomUUID()}`),
-      sessionSecret: sessionSecret(10),
+      credential: sessionCredential(10),
       expectedVersion: 1,
     });
   const store = () =>
@@ -124,7 +125,7 @@ describe('招待コード保守の停止契約（実PG17）', () => {
       await setStatus(status);
       const before = await f.snapshot();
       await expect(
-        f.runtime.issue(sessionSecret(20), f.clock),
+        f.runtime.issue(sessionCredential(20), f.clock),
       ).resolves.toEqual({ status: 'unavailable' });
       expect(await f.snapshot()).toEqual(before);
     });
@@ -147,7 +148,7 @@ describe('招待コード保守の停止契約（実PG17）', () => {
       await setStatus('quarantined');
       const before = await keyState();
       const auth = store();
-      await f.runtime.issue(sessionSecret(20), f.clock);
+      await f.runtime.issue(sessionCredential(20), f.clock);
       await create(issued.code);
       await auth.begin(
         { attemptSecret: secret(1), csrf: secret(2), nonce: secret(3) },
@@ -230,7 +231,7 @@ describe('招待コード保守の停止契約（実PG17）', () => {
       const issued = await f.issue();
       await addUnknownPurpose();
       await expect(
-        f.runtime.issue(sessionSecret(20), f.clock),
+        f.runtime.issue(sessionCredential(20), f.clock),
       ).resolves.toEqual({ status: 'unavailable' });
       await expect(create(issued.code)).resolves.toEqual({
         status: 'unavailable',

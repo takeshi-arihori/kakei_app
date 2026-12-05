@@ -23,6 +23,7 @@ import {
   RecipientInvitationFixture,
   actors,
   barrier,
+  sessionCredential,
   sessionSecret,
 } from './support/recipient-invitation-fixture.js';
 
@@ -44,7 +45,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
     code,
     groupId,
     operationId: OperationId.from(operationId),
-    sessionSecret: sessionSecret(byte),
+    credential: sessionCredential(byte),
     expectedVersion,
   });
   const create = async () => {
@@ -367,7 +368,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
         )!;
       if (field === 'groupId') changed.groupId = f.otherGroupId;
       if (field === 'expectedVersion') changed.expectedVersion = 2;
-      if (field === 'actor') changed.sessionSecret = sessionSecret(30);
+      if (field === 'actor') changed.credential = sessionCredential(30);
       expect((await f.runtime.create(changed)).status).not.toBe(
         'authenticated',
       );
@@ -549,7 +550,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
       await locked.entered;
       const secondInput =
         mode === 'same-operation'
-          ? { ...input, sessionSecret: sessionSecret(50) }
+          ? { ...input, credential: sessionCredential(50) }
           : command(issued.code, f.otherGroupId, `other-${randomUUID()}`, 30);
       const second = f.runtime.create(secondInput);
       try {
@@ -614,8 +615,8 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
       await locked.entered;
       const management =
         mode === 'revoke'
-          ? f.runtime.revoke(sessionSecret(20), issued.codeId, f.clock)
-          : f.runtime.issue(sessionSecret(20), f.clock);
+          ? f.runtime.revoke(sessionCredential(20), issued.codeId, f.clock)
+          : f.runtime.issue(sessionCredential(20), f.clock);
       try {
         await secondWaiting.entered;
         await f.waitBlocked(secondPid, firstPid);
@@ -673,8 +674,8 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
       };
       const management =
         mode === 'revoke'
-          ? f.runtime.revoke(sessionSecret(20), issued.codeId, f.clock)
-          : f.runtime.issue(sessionSecret(20), f.clock);
+          ? f.runtime.revoke(sessionCredential(20), issued.codeId, f.clock)
+          : f.runtime.issue(sessionCredential(20), f.clock);
       await locked.entered;
       const consuming = f.runtime.create(command(issued.code));
       try {
@@ -715,6 +716,53 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
     );
     expect(await f.snapshot()).toEqual(before);
   });
+
+  it.each(['mismatch', 'missing'] as const)(
+    'CSRF Tokenの%sではGM operationを読まず、コード消費もInvitation作成もしない #330',
+    async (kind) => {
+      const issued = await f.issue();
+      const before = await f.snapshot();
+      const session = () =>
+        f.admin.query(
+          'SELECT version, idle_expires_at_ms FROM authentication.session_record WHERE session_id = $1',
+          ['20000000-0000-4000-8000-000000000010'],
+        );
+      const idle = (await session()).rows;
+      f.sqls = [];
+      expect(
+        await f.runtime.create({
+          ...command(issued.code),
+          credential: sessionCredential(
+            10,
+            kind === 'mismatch' ? sessionSecret(12) : null,
+          ),
+        }),
+      ).toEqual({ status: 'csrf-rejected' });
+      expect(await f.snapshot()).toEqual(before);
+      expect((await session()).rows).toEqual(idle);
+      // GMは鍵状態の共有Lock（Actor Lockより前の固定順）だけで、operationやGroupを読まない。
+      expect(
+        f.sqls
+          .map((e) => e.sql)
+          .filter((sql) => sql.includes('group_'))
+          .filter(
+            (sql) =>
+              !/^SELECT current_key_version FROM group_\w+_key_state WHERE id = 1 FOR SHARE$/.test(
+                sql,
+              ),
+          ),
+      ).toEqual([]);
+      expect(
+        (
+          await f.admin.query(
+            "SELECT action, decision FROM authentication.audit_event WHERE reason = 'csrf-invalid'",
+          )
+        ).rows,
+      ).toEqual(
+        kind === 'mismatch' ? [{ action: 'activity', decision: 'deny' }] : [],
+      );
+    },
+  );
 
   it.each(['owner', 'recipient'] as const)(
     '新規処理は無効化済み%sを信頼せず業務不変',
@@ -1040,7 +1088,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
 
   it('別コード/別Groupでも同Actor同operationのlocator Unique敗者を全rollbackする', async () => {
     const a = await f.issue();
-    const b = await f.runtime.issue(sessionSecret(40), f.clock);
+    const b = await f.runtime.issue(sessionCredential(40), f.clock);
     if (b.status !== 'issued') throw new Error('合成: 第二コード発行失敗');
     const third = GroupId.from(randomUUID());
     await f.seed(third, actors.owner);
@@ -1151,7 +1199,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
     try {
       second = await f.runtime.create({
         ...input,
-        sessionSecret: sessionSecret(50),
+        credential: sessionCredential(50),
       });
     } finally {
       resume.release();
@@ -1222,7 +1270,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
     expect(lost).toBe(true);
     expect((await f.codes())[0].status).toBe('consumed');
     expect(
-      (await f.runtime.create({ ...input, sessionSecret: sessionSecret(50) }))
+      (await f.runtime.create({ ...input, credential: sessionCredential(50) }))
         .status,
     ).toBe('authenticated');
     expect(

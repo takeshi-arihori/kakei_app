@@ -22,6 +22,7 @@ import type {
 } from '../src/shared/application/authentication/recipient-code-crypto-ports.js';
 import type { RecipientCodeSessionLeasePort } from '../src/shared/application/authentication/recipient-code-ports.js';
 import { RecipientCodeSecret } from '../src/shared/application/authentication/recipient-code-input.js';
+import { SessionCredential } from '../src/shared/application/authentication/session-credential.js';
 import {
   createAuthenticationDigests,
   importAuthenticationMacKey,
@@ -53,6 +54,12 @@ const caller = '10000000-0000-4000-8000-000000000020';
 const other = '10000000-0000-4000-8000-000000000010';
 const secondSession = '10000000-0000-4000-8000-000000000099';
 const secret = (byte: number) => Buffer.alloc(32, byte).toString('base64url');
+/**
+ * `session(byte)`の秘密値とSession束縛CSRF（byte+1）を運ぶhandle。
+ * @param csrf 照合させるToken。`null`ならTokenなし。既定は一致する値。
+ */
+const credential = (byte: number, csrf: string | null = secret(byte + 1)) =>
+  SessionCredential.parse(secret(byte), csrf ?? undefined)!;
 const purposes = [
   'google-identity-search',
   'login-attempt-cookie',
@@ -230,9 +237,9 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       RecipientCodeSessionLeasePort,
       'withActor' | 'inspectActor'
     > = {
-      withActor: (secret, clock, callback, signal) =>
+      withActor: (credential, clock, callback, signal) =>
         leases.withActor(
-          secret,
+          credential,
           clock,
           async (caller, scope) => {
             const value = await callback(caller, scope);
@@ -276,7 +283,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       )
     ).rows;
   const issue = async () => {
-    const result = await store.issue(secret(10), clock);
+    const result = await store.issue(credential(10), clock);
     expect(result.status).toBe('issued');
     if (result.status !== 'issued') throw new Error('合成: 発行失敗');
     return result;
@@ -480,7 +487,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
           ),
       ),
     ).toBe(true);
-    const inspect = await store.inspect(secret(10), clock);
+    const inspect = await store.inspect(credential(10), clock);
     expect(inspect).toEqual({
       status: 'found',
       code: {
@@ -513,7 +520,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       now += 100;
       const second = await issue();
       expect(second.codeId).not.toBe(first.codeId);
-      expect(await store.inspect(secret(10), clock)).toEqual({
+      expect(await store.inspect(credential(10), clock)).toEqual({
         status: 'found',
         code: {
           codeId: second.codeId,
@@ -529,42 +536,42 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     }
   });
   it('状態確認は不在/最小状態を返し、idle/Session版/コード期限を延長しない', async () => {
-    expect(await store.inspect(secret(10), clock)).toEqual({
+    expect(await store.inspect(credential(10), clock)).toEqual({
       status: 'no-code',
     });
     const issued = await issue();
     const before = await session();
     now += 1234;
-    await store.inspect(secret(10), clock);
+    await store.inspect(credential(10), clock);
     expect(await session()).toEqual(before);
     expect((await rows())[0].expiresAt).toBe(issued.expiresAt);
   });
   it('本人取消は一回終端化し、終端/清掃後/他人/不存在を同じAlreadyInactiveにする', async () => {
     const issued = await issue();
-    expect(await store.revoke(secret(10), issued.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(10), issued.codeId, clock)).toEqual({
       status: 'revoked',
     });
     expect((await rows())[0].status).toBe('revoked');
     expect(await crypto.verifyRecord((await rows())[0])).toBe(true);
     for (const id of [issued.codeId, randomUUID()])
-      expect(await store.revoke(secret(10), id, clock)).toEqual({
+      expect(await store.revoke(credential(10), id, clock)).toEqual({
         status: 'already-inactive',
       });
     await observer.query('DELETE FROM authentication.recipient_code');
-    expect(await store.revoke(secret(10), issued.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(10), issued.codeId, clock)).toEqual({
       status: 'already-inactive',
     });
-    expect(await store.revoke(secret(20), issued.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(20), issued.codeId, clock)).toEqual({
       status: 'already-inactive',
     });
   });
   it('別人codeIdと不在は同じ結果/監査形であり、他人行を更新しない', async () => {
     await addSession(randomUUID(), 30, other);
-    const theirs = await store.issue(secret(30), clock);
+    const theirs = await store.issue(credential(30), clock);
     if (theirs.status !== 'issued') throw new Error('合成');
     const before = await rows();
     for (const id of [theirs.codeId, randomUUID()])
-      expect(await store.revoke(secret(10), id, clock)).toEqual({
+      expect(await store.revoke(credential(10), id, clock)).toEqual({
         status: 'already-inactive',
       });
     expect(await rows()).toEqual(before);
@@ -585,7 +592,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
   it('期限等値はExpired/AlreadyInactive、再発行時は期限超過IssuedもReplacedにする', async () => {
     const first = await issue();
     now = first.expiresAt;
-    expect(await store.inspect(secret(10), clock)).toEqual({
+    expect(await store.inspect(credential(10), clock)).toEqual({
       status: 'found',
       code: {
         codeId: first.codeId,
@@ -593,7 +600,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         expiresAt: first.expiresAt,
       },
     });
-    expect(await store.revoke(secret(10), first.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(10), first.codeId, clock)).toEqual({
       status: 'already-inactive',
     });
     const next = await issue();
@@ -618,10 +625,10 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       await codec.seal({ row: updated, secrets: opened }),
       previous.row.version,
     );
-    expect(await store.inspect(secret(10), clock)).toEqual({
+    expect(await store.inspect(credential(10), clock)).toEqual({
       status: 'unauthenticated',
     });
-    expect(await store.inspect(secret(20), clock)).toEqual({
+    expect(await store.inspect(credential(20), clock)).toEqual({
       status: 'found',
       code: {
         codeId: issued.codeId,
@@ -636,8 +643,8 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     async (action) => {
       const result =
         action === 'revoke'
-          ? await store.revoke(secret(99), randomUUID(), clock)
-          : await store[action](secret(99), clock);
+          ? await store.revoke(credential(99), randomUUID(), clock)
+          : await store[action](credential(99), clock);
       expect(result).toEqual({ status: 'unauthenticated' });
       expect(stateKeys.allocate).not.toHaveBeenCalled();
       expect(sqls.some((x) => x.sql.includes('recipient_code WHERE'))).toBe(
@@ -645,14 +652,59 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       );
     },
   );
+  it.each(['issue', 'revoke'] as const)(
+    '%sはCSRF不一致なら秘密/鍵/コードSQLを扱わず、拒否Auditを重ねない #330',
+    async (action) => {
+      const issued = action === 'revoke' ? await issue() : null;
+      const before = await session();
+      const codes = await rows();
+      const codeAudits = await audits();
+      sqls.length = 0;
+      stateKeys.allocate.mockClear();
+      const given = credential(10, secret(12));
+      expect(
+        issued
+          ? await store.revoke(given, issued.codeId, clock)
+          : await store.issue(given, clock),
+      ).toEqual({ status: 'csrf-rejected' });
+      expect(stateKeys.allocate).not.toHaveBeenCalled();
+      expect(sqls.some((x) => x.sql.includes('recipient_code'))).toBe(false);
+      expect(serializedBodies).toHaveLength(issued ? 1 : 0);
+      expect(await rows()).toEqual(codes);
+      expect(await session()).toEqual(before);
+      // コード用の拒否Auditを足さず、lease内の認証deny Audit 1件だけを残す。
+      expect(await audits()).toEqual(codeAudits);
+      expect(
+        (
+          await observer.query(
+            "SELECT action, decision FROM authentication.audit_event WHERE reason = 'csrf-invalid'",
+          )
+        ).rows,
+      ).toEqual([{ action: 'activity', decision: 'deny' }]);
+      expect(alerts).not.toHaveBeenCalled();
+    },
+  );
+  it('状態確認はCSRF Tokenのないhandleでも最小状態を返し、Sessionを変えない #330', async () => {
+    const issued = await issue();
+    const before = await session();
+    expect(await store.inspect(credential(10, null), clock)).toEqual({
+      status: 'found',
+      code: {
+        codeId: issued.codeId,
+        state: 'issued',
+        expiresAt: issued.expiresAt,
+      },
+    });
+    expect(await session()).toEqual(before);
+  });
   it('Actor無効化は新規発行と管理を拒否し、既存コードを復活させない', async () => {
     const first = await issue();
     const before = await rows();
     await actor(caller, 'disabled');
-    expect(await store.issue(secret(20), clock)).toEqual({
+    expect(await store.issue(credential(20), clock)).toEqual({
       status: 'unauthenticated',
     });
-    expect(await store.revoke(secret(10), first.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(10), first.codeId, clock)).toEqual({
       status: 'unauthenticated',
     });
     expect(await rows()).toEqual(before);
@@ -686,8 +738,8 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     if (kind === 'actor') await addSession(randomUUID(), 30, other);
     const result =
       kind === 'actor'
-        ? await store.inspect(secret(30), clock)
-        : await store.issue(secret(10), clock);
+        ? await store.inspect(credential(30), clock)
+        : await store.issue(credential(10), clock);
     void issued;
     // 選択した行の所有Actor差替えもMACで拒否する。
     expect(result).toEqual({
@@ -709,7 +761,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         vi.spyOn(crypto, kind).mockRejectedValueOnce(
           new Error('synthetic secret must not escape'),
         );
-      expect(await store.issue(secret(10), clock)).toEqual({
+      expect(await store.issue(credential(10), clock)).toEqual({
         status: 'unavailable',
       });
       expect(await rows()).toEqual(before);
@@ -742,7 +794,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return run();
       }),
     );
-    expect(await store.issue(secret(10), clock)).toEqual({
+    expect(await store.issue(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     expect(failed).toBe(true);
@@ -776,14 +828,14 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
           return run();
         }),
       );
-      expect(await store.issue(secret(10), clock)).toEqual({
+      expect(await store.issue(credential(10), clock)).toEqual({
         status: 'unavailable',
       });
       expect(stateKeys.allocate.mock.calls.length).toBe(allocations + 1);
       const current = await rows();
       expect(current.length).toBe(mode === 'before' ? 1 : 2);
       if (mode === 'before') expect(current).toEqual(before);
-      const result = await store.inspect(secret(20), clock);
+      const result = await store.inspect(credential(20), clock);
       expect(result.status).toBe('found');
       expect(Object.keys(result)).toEqual(['status', 'code']);
       expect(allocated.size).toBe(2); // rollback後も孤立鍵inventoryを消さない。
@@ -801,7 +853,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     const generate = vi.fn(() => issued.code.copyBytes());
     const before = await rows();
     store = make(undefined, { generate, codeId: randomUUID });
-    expect(await store.issue(secret(10), clock)).toEqual({
+    expect(await store.issue(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     expect(generate).toHaveBeenCalledTimes(1);
@@ -810,7 +862,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
   it('検索全世代の複数hitは任意の一件を選ばない', async () => {
     const issued = await issue();
     await addSession(randomUUID(), 30, other);
-    await store.issue(secret(30), clock);
+    await store.issue(credential(30), clock);
     const otherRow = (await rows()).find((r) => r.recipientActorId === other)!;
     const lookup = await crypto.lookup({
       secret: issued.code,
@@ -830,7 +882,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       generate: () => issued.code.copyBytes(),
       codeId: randomUUID,
     });
-    expect(await store.issue(secret(10), clock)).toEqual({
+    expect(await store.issue(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     expect(await rows()).toEqual(before);
@@ -870,7 +922,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
           return result;
         }),
       );
-      expect(await store.issue(secret(10), clock)).toEqual({
+      expect(await store.issue(credential(10), clock)).toEqual({
         status: 'unavailable',
       });
       expect(await rows()).toEqual(before);
@@ -903,9 +955,9 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return run();
       }),
     );
-    const pending = first.issue(secret(10), clock);
+    const pending = first.issue(credential(10), clock);
     await entered.promise;
-    const later = second.issue(secret(20), clock);
+    const later = second.issue(credential(20), clock);
     await secondStarted.promise;
     try {
       await waitBlocked(secondPid, firstPid);
@@ -923,8 +975,8 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
   it('再発行と旧codeId取消が競合しても新コードを取消しない', async () => {
     const old = await issue();
     const [next, revoke] = await Promise.all([
-      store.issue(secret(20), clock),
-      store.revoke(secret(10), old.codeId, clock),
+      store.issue(credential(20), clock),
+      store.revoke(credential(10), old.codeId, clock),
     ]);
     expect(next.status).toBe('issued');
     expect(['revoked', 'already-inactive']).toContain(revoke.status);
@@ -954,7 +1006,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
               : randomBytes(32),
         codeId: () => (kind === 'id' ? 'bad' : randomUUID()),
       });
-      expect(await store.issue(secret(10), clock)).toEqual({
+      expect(await store.issue(credential(10), clock)).toEqual({
         status: 'unavailable',
       });
       expect(await rows()).toEqual(before);
@@ -969,7 +1021,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       generate: () => randomBytes(32),
       codeId: () => old.codeId,
     });
-    expect(await store.issue(secret(10), clock)).toEqual({
+    expect(await store.issue(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     expect(await rows()).toEqual(before);
@@ -988,7 +1040,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return result;
       }),
     );
-    expect(await store.revoke(secret(10), old.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(10), old.codeId, clock)).toEqual({
       status: 'unavailable',
     });
     expect(await rows()).toEqual(before);
@@ -1008,7 +1060,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return run();
       }),
     );
-    expect(await store.issue(secret(10), clock)).toEqual({
+    expect(await store.issue(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     expect(await rows()).toEqual(before);
@@ -1035,7 +1087,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return run();
       }),
     );
-    const pending = store.issue(secret(10), clock);
+    const pending = store.issue(credential(10), clock);
     await started.promise;
     try {
       await waitBlocked(pid, blocker);
@@ -1079,12 +1131,12 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return run();
       }),
     );
-    expect(await store.issue(secret(10), clock)).toEqual({
+    expect(await store.issue(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     const allocatedBefore = new Map(materials);
     expect((await rows())[0].macKeyVersion).toBe('v1');
-    expect((await store.issue(secret(10), clock)).status).toBe('issued');
+    expect((await store.issue(credential(10), clock)).status).toBe('issued');
     for (const [id, key] of allocatedBefore)
       expect(materials.get(id)).toEqual(key);
   });
@@ -1120,7 +1172,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       "UPDATE authentication.recipient_code SET state='consumed',record_version=2,terminal_at_ms=$1,state_mac=$2",
       [now, Buffer.from(mac.bytes)],
     );
-    expect(await store.inspect(secret(10), clock)).toEqual({
+    expect(await store.inspect(credential(10), clock)).toEqual({
       status: 'found',
       code: {
         codeId: issued.codeId,
@@ -1128,7 +1180,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         expiresAt: issued.expiresAt,
       },
     });
-    expect(await store.revoke(secret(10), issued.codeId, clock)).toEqual({
+    expect(await store.revoke(credential(10), issued.codeId, clock)).toEqual({
       status: 'already-inactive',
     });
     expect((await rows())[0].recordVersion).toBe(2);
@@ -1144,7 +1196,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         return result;
       }),
     );
-    expect(await store.inspect(secret(10), clock)).toEqual({
+    expect(await store.inspect(credential(10), clock)).toEqual({
       status: 'unavailable',
     });
     expect(await session()).toEqual(before);

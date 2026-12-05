@@ -1,4 +1,8 @@
 import { RecipientCodeSecret } from '../../../shared/application/authentication/recipient-code-input.js';
+import {
+  isSessionCredential,
+  type SessionCredential,
+} from '../../../shared/application/authentication/session-credential.js';
 import type {
   AuthenticationClock,
   AuthenticatedActor,
@@ -10,6 +14,7 @@ import type {
 } from '../../../shared/application/authentication/authentication-transaction-scope.js';
 import type {
   RecipientCodeSessionPort,
+  RecipientCodeCsrfRejected,
   RecipientCodeUnavailableToActor,
 } from '../../../shared/application/authentication/recipient-code-ports.js';
 import {
@@ -33,7 +38,7 @@ import type {
 
 /** Client入力だけ。caller/宛先/Role/codeIdは有効leaseのfactsから得る。 */
 export interface CreateInvitationFromRecipientCodeCommand {
-  /** 現在有効な本人Session。結果へ保存しない。 */ readonly sessionSecret: string;
+  /** 本人のSessionとCSRF Tokenの不透明なhandle。中身を読まず専用leaseへ渡し、結果へ保存しない。 */ readonly credential: SessionCredential;
   /** 最初のawait前に固定する不変VO。保護operationにも原値を保存しない。 */ readonly code: RecipientCodeSecret;
   /** Clientが指定できる対象Group。認可はscope内のloadとDomainで行う。 */ readonly groupId: GroupId;
   /** 変更前の正のsafe integer。 */ readonly expectedVersion: number;
@@ -64,7 +69,7 @@ const snapshot = (
     )
       return unavailable();
     const fields = [
-      'sessionSecret',
+      'credential',
       'code',
       'groupId',
       'expectedVersion',
@@ -83,7 +88,8 @@ const snapshot = (
     )
       return unavailable();
     if (
-      typeof command.sessionSecret !== 'string' ||
+      // 中身は開かず、parseが作った本物のhandleかだけを確かめる。
+      !isSessionCredential(command.credential) ||
       !(command.code instanceof RecipientCodeSecret) ||
       Object.getPrototypeOf(command.code) !== RecipientCodeSecret.prototype ||
       !(command.groupId instanceof GroupId) ||
@@ -101,7 +107,7 @@ const snapshot = (
         'Expected version must allow one safe increment',
       );
     return Object.freeze({
-      sessionSecret: command.sessionSecret,
+      credential: command.credential,
       code: command.code,
       groupId: GroupId.from(command.groupId.value),
       expectedVersion: command.expectedVersion,
@@ -139,7 +145,7 @@ export class RegisteredRecipientInvitationService {
   /**
    * @param command Client入力をfactsと区別して同期固定する。原値/Role/Actorを成功結果へ入れない。
    * @param signal 任意の中断。専用leaseが受付終了と接続破棄を所有する。
-   * @returns commit確認後の最小本文、未認証/存在非開示の拒否/結果不明を含む障害。
+   * @returns commit確認後の最小本文、未認証/CSRF拒否/存在非開示の拒否/結果不明を含む障害。
    * @throws GroupCommandApplicationError 入力形/期待版不正。Callbackの業務拒否/障害はlease ownerへ委譲する。
    */
   async create(
@@ -148,6 +154,7 @@ export class RegisteredRecipientInvitationService {
   ): Promise<
     | AuthenticatedActorResult<AuthenticationSerializedValue>
     | RecipientCodeUnavailableToActor
+    | RecipientCodeCsrfRejected
   > {
     const input = snapshot(command);
     const { repository, proof, clock } = this.options;
@@ -197,7 +204,7 @@ export class RegisteredRecipientInvitationService {
       };
     };
     return this.options.sessions.use(
-      input.sessionSecret,
+      input.credential,
       input.code,
       clock,
       {

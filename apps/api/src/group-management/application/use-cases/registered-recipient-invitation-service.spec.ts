@@ -29,6 +29,7 @@ import {
 } from '../../infrastructure/recipient-code-request-proof.js';
 import type { RecipientCodeRequestProofKeyQuery } from '../recipient-code-request-proof.js';
 import { RecipientCodeSecret } from '../../../shared/application/authentication/recipient-code-input.js';
+import { SessionCredential } from '../../../shared/application/authentication/session-credential.js';
 import type {
   AuthenticationSerializedValue,
   AuthenticationTransactionScope,
@@ -77,6 +78,7 @@ const setup = () => {
     caller = owner,
     target = recipient,
     authenticated = true,
+    csrfRejected = false,
     available = true,
     current = 'v1',
     loss: 'before' | 'after' | null = null;
@@ -187,6 +189,7 @@ const setup = () => {
     callbacks,
   ) => {
     useCalls(secret, input, clock);
+    if (csrfRejected) return { status: 'csrf-rejected' };
     if (!authenticated) return { status: 'unauthenticated' };
     const who = Object.freeze({
       actorSubject: caller,
@@ -248,7 +251,10 @@ const setup = () => {
     clock: { now: () => now },
   });
   const command = (): CreateInvitationFromRecipientCodeCommand => ({
-    sessionSecret: Buffer.alloc(32, 33).toString('base64url'),
+    credential: SessionCredential.parse(
+      Buffer.alloc(32, 33).toString('base64url'),
+      Buffer.alloc(32, 34).toString('base64url'),
+    )!,
     code: code(),
     groupId: gid,
     expectedVersion: version,
@@ -290,6 +296,9 @@ const setup = () => {
     },
     set authenticated(value: boolean) {
       authenticated = value;
+    },
+    set csrfRejected(value: boolean) {
+      csrfRejected = value;
     },
     set available(value: boolean) {
       available = value;
@@ -350,6 +359,41 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
       Object.assign(Object.create({}), f.command()),
       { ...f.command(), groupId: { value: gid.value } },
       { ...f.command(), code: { copyBytes: () => new Uint8Array(32) } },
+      // 旧形のSession秘密値や、handleに見せかけたObjectは受け付けない。
+      {
+        ...Object.fromEntries(
+          Object.entries(f.command()).filter(([k]) => k !== 'credential'),
+        ),
+        sessionSecret: Buffer.alloc(32, 33).toString('base64url'),
+      },
+      {
+        ...f.command(),
+        credential: Buffer.alloc(32, 33).toString('base64url'),
+      },
+      {
+        ...f.command(),
+        credential: {
+          sessionSecret: Buffer.alloc(32, 33).toString('base64url'),
+          csrfToken: Buffer.alloc(32, 34).toString('base64url'),
+        },
+      },
+      {
+        ...f.command(),
+        credential: Object.create(
+          Object.create(SessionCredential.prototype) as object,
+        ) as SessionCredential,
+      },
+      // Prototypeが同じでも、parseが作っていないObjectは受け付けない。
+      {
+        ...f.command(),
+        credential: Object.create(
+          SessionCredential.prototype,
+        ) as SessionCredential,
+      },
+      {
+        ...f.command(),
+        credential: new Proxy(f.command().credential, {}),
+      },
     ])
       await expect(f.service.create(input as never)).rejects.toMatchObject({
         code: 'UNAVAILABLE',
@@ -484,6 +528,19 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
       expect(f.committedConsumes).toBe(0);
     },
   );
+  it('handleを開かずにleaseへ渡し、leaseのCSRF拒否をそのまま返してGroupを読まない', async () => {
+    const f = setup();
+    f.csrfRejected = true;
+    const command = f.command();
+    expect(await f.service.create(command)).toEqual({
+      status: 'csrf-rejected',
+    });
+    expect(f.useCalls).toHaveBeenCalledTimes(1);
+    expect(f.useCalls.mock.calls[0][0]).toBe(command.credential);
+    expect(f.repository.loadForInvitation).not.toHaveBeenCalled();
+    expect(f.repository.findOperation).not.toHaveBeenCalled();
+    expect(f.consume).not.toHaveBeenCalled();
+  });
   it('無効Session/コードはfake leaseの拒否を保ちGroupを読まない', async () => {
     for (const mode of ['session', 'code']) {
       const f = setup();
