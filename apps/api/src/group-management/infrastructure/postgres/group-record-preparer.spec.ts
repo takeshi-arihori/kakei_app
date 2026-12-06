@@ -8,15 +8,20 @@ import {
 } from '../../application/group-repository.js';
 import {
   actorMembershipIndexDigestInput,
+  invitationRecipientIndexDigestInput,
   type GroupActorMembershipIndexKeyPort,
+  type GroupInvitationRecipientIndexKeyPort,
 } from '../../application/group-policy-digest.js';
 import {
   ActorSubject,
+  CloseIntentId,
   Group,
   GroupId,
+  InvitationId,
   ParticipantId,
   UtcInstant,
   type GroupSnapshot,
+  type InvitationSnapshot,
 } from '../../domain/group.js';
 import { GroupRecordPreparer } from './group-record-preparer.js';
 
@@ -199,6 +204,10 @@ const echoKeys = (version = 'membership-v1') => {
 
 const preparerWith = (
   membershipIndexKeys: Pick<GroupActorMembershipIndexKeyPort, 'currentDigest'>,
+  recipientIndexKeys?: Pick<
+    GroupInvitationRecipientIndexKeyPort,
+    'currentDigest'
+  >,
 ) =>
   new GroupRecordPreparer({
     codec: {
@@ -219,6 +228,7 @@ const preparerWith = (
         }),
     },
     membershipIndexKeys,
+    recipientIndexKeys,
     now: () => new Date('2026-11-21T00:00:00.000Z'),
     nextRecordId: () => '0194a8aa-3d44-7cc1-8ea0-2c76e48131ac',
   });
@@ -312,5 +322,203 @@ describe('GroupRecordPreparerのActor単位Group索引（#309）', () => {
         5,
       ),
     ).rejects.toThrow();
+  });
+});
+
+const recipientA = ActorSubject.from('recipient-a-334');
+const recipientC = ActorSubject.from('recipient-c-334');
+const recipientD = ActorSubject.from('recipient-d-334');
+const recipientE = ActorSubject.from('recipient-e-334');
+
+const invitation = (
+  suffix: string,
+  targetSubject: ActorSubject,
+  status: InvitationSnapshot['status'] = 'Pending',
+): InvitationSnapshot => ({
+  id: InvitationId.from(`00000000-0000-4000-8000-0000000334${suffix}`),
+  targetSubject,
+  issuerParticipantId: owner,
+  createdAt: instant('2026-11-06T00:00:00.000Z'),
+  expiryAt: instant('2026-11-13T00:00:00.000Z'),
+  status,
+  resultingParticipantId: null,
+});
+
+/**
+ * 同じ宛先への複数Pending、Active Participant（再参加したmember）宛て、
+ * Leftだけの宛先、取消・期限切れ状態、Preparerの時刻（11-21）より前に期限が来たPendingを含む。
+ */
+const pendingMix: readonly InvitationSnapshot[] = [
+  invitation('01', recipientA),
+  invitation('02', recipientA),
+  invitation('03', memberSubject),
+  invitation('04', departedSubject),
+  invitation('05', recipientC, 'Cancelled'),
+  invitation('06', recipientD, 'Expired'),
+  invitation('07', recipientE),
+];
+
+const recipientEchoKeys = (version = 'recipient-v1') => {
+  const calls: { purpose: string; canonicalInput: Uint8Array }[] = [];
+  const port: Pick<GroupInvitationRecipientIndexKeyPort, 'currentDigest'> = {
+    currentDigest(input) {
+      calls.push(input);
+      return Promise.resolve({
+        digest: Uint8Array.from(input.canonicalInput) as never,
+        digestKeyVersion: version,
+      });
+    },
+  };
+  return { calls, port };
+};
+
+const expectedRecipientDigests = (...subjects: ActorSubject[]) =>
+  subjects.map((subject) => ({
+    actorDigest: invitationRecipientIndexDigestInput(subject).canonicalInput,
+    digestKeyVersion: 'recipient-v1',
+  }));
+
+describe('GroupRecordPreparerの宛先索引（#334）', () => {
+  it('RX-INV-1: Active GroupのPending宛先のうちActive Participantでない者を、重複なく期限で絞らずに載せる', async () => {
+    const { calls, port } = recipientEchoKeys();
+    const prepared = await preparerWith(echoKeys().port, port).prepare(
+      planFor(Group.restore(snapshot({ invitations: pendingMix }))),
+      5,
+    );
+
+    expect(prepared.recipientIndex).toEqual(
+      expectedRecipientDigests(recipientA, departedSubject, recipientE),
+    );
+    expect(calls.map(({ purpose }) => purpose)).toEqual([
+      'group-invitation-recipient-index/v1',
+      'group-invitation-recipient-index/v1',
+      'group-invitation-recipient-index/v1',
+    ]);
+    // 既存の2索引は招待の宛先を載せない。
+    expect(prepared.membershipIndex).toEqual(
+      expectedDigests(ownerSubject, memberSubject),
+    );
+  });
+
+  it('RX-INV-1: Pendingがなければ空で、鍵Portを呼ばない', async () => {
+    const { calls, port } = recipientEchoKeys();
+    const prepared = await preparerWith(echoKeys().port, port).prepare(
+      planFor(
+        Group.restore(
+          snapshot({
+            invitations: [invitation('05', recipientC, 'Cancelled')],
+          }),
+        ),
+      ),
+      5,
+    );
+
+    expect(prepared.recipientIndex).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('RX-INV-1: ClosingとArchivedのGroupはPendingが残っていても載せない', async () => {
+    const { calls, port } = recipientEchoKeys();
+    const closing = Group.restore(
+      snapshot({ invitations: pendingMix }),
+    ).startClosing({
+      actorSubject: ownerSubject,
+      closeIntentId: CloseIntentId.from('00000000-0000-4000-8000-000000033490'),
+      cutoff: instant('2026-11-20T00:00:00.000Z'),
+    }).group;
+    const archived = Group.restore(
+      snapshot({
+        status: 'Archived',
+        ownerParticipantId: null,
+        ownerAtArchiveParticipantId: owner,
+        archivedAt: instant('2026-11-10T00:00:00.000Z'),
+        deleteEligibleAt: instant('2027-11-10T00:00:00.000Z'),
+        invitations: pendingMix,
+      }),
+    );
+
+    for (const group of [closing, archived]) {
+      const prepared = await preparerWith(echoKeys().port, port).prepare(
+        planFor(group),
+        6,
+      );
+      expect(prepared.recipientIndex).toEqual([]);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('RX-UNP-1: 鍵Portを注入しないと、宛先0人なら表に触れない印（null）を返し、1人以上なら準備全体を失敗させる', async () => {
+    const withoutRecipients = await preparerWith(echoKeys().port).prepare(
+      planFor(Group.restore(snapshot())),
+      5,
+    );
+    expect(withoutRecipients.recipientIndex).toBeNull();
+
+    await expect(
+      preparerWith(echoKeys().port).prepare(
+        planFor(Group.restore(snapshot({ invitations: pendingMix }))),
+        5,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it.each([
+    {
+      label: 'Portの例外',
+      currentDigest: () => Promise.reject(new Error('provider unavailable')),
+    },
+    {
+      label: '空digest',
+      currentDigest: () =>
+        Promise.resolve({
+          digest: new Uint8Array() as never,
+          digestKeyVersion: 'recipient-v1',
+        }),
+    },
+    {
+      label: '不正な鍵版',
+      currentDigest: () =>
+        Promise.resolve({
+          digest: Uint8Array.from([1]) as never,
+          digestKeyVersion: 'bad version',
+        }),
+    },
+    {
+      label: '準備中の現行鍵版の切替（1 Groupで鍵版が混在）',
+      currentDigest: (() => {
+        let calls = 0;
+        return () =>
+          Promise.resolve({
+            digest: Uint8Array.from([calls]) as never,
+            digestKeyVersion: calls++ === 0 ? 'recipient-v1' : 'recipient-v2',
+          });
+      })(),
+    },
+    {
+      label: 'Uint8Array以外のdigest',
+      currentDigest: () =>
+        Promise.resolve({
+          digest: [1] as never,
+          digestKeyVersion: 'recipient-v1',
+        }),
+    },
+  ])('RX-FAIL-1: $labelは準備全体を失敗させる', async ({ currentDigest }) => {
+    await expect(
+      preparerWith(echoKeys().port, { currentDigest }).prepare(
+        planFor(Group.restore(snapshot({ invitations: pendingMix }))),
+        5,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('RX-KEY-1: Actor単位Group索引の鍵Portを宛先索引の鍵Portとして渡せない（型検査）', () => {
+    const membership: Pick<GroupActorMembershipIndexKeyPort, 'currentDigest'> =
+      echoKeys().port;
+    // @ts-expect-error 用途の型が異なる鍵Portは取り違えられない。
+    const recipient: Pick<
+      GroupInvitationRecipientIndexKeyPort,
+      'currentDigest'
+    > = membership;
+    expect(recipient).toBe(membership);
   });
 });

@@ -8,6 +8,7 @@ import {
   vi,
 } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { invitationRecipientIndexDigestInput } from '../src/group-management/application/group-access-policy.js';
 import { OperationId } from '../src/group-management/application/group-repository.js';
 import { ActorSubject, GroupId } from '../src/group-management/domain/group.js';
 import { RecipientCodeSecret } from '../src/shared/application/authentication/recipient-code-input.js';
@@ -111,6 +112,29 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
         Date.parse(invitation.createdAt.value),
     ).toBe(604800000);
     expect(loaded!.group.participants).toHaveLength(1);
+    // #334 DC-6: コード起点の作成も同じWriterで宛先索引を保守する。
+    const expectedRecipient = await f.recipientIndexKeys.currentDigest(
+      invitationRecipientIndexDigestInput(ActorSubject.from(actors.recipient)),
+    );
+    expect(
+      (
+        await f.admin.query<{
+          actor_digest: Buffer;
+          digest_key_version: string;
+        }>(
+          'SELECT actor_digest,digest_key_version FROM group_invitation_recipient_index WHERE group_id=$1',
+          [f.groupId.value],
+        )
+      ).rows.map((row) => [
+        row.actor_digest.toString('hex'),
+        row.digest_key_version,
+      ]),
+    ).toEqual([
+      [
+        Buffer.from(expectedRecipient.digest).toString('hex'),
+        expectedRecipient.digestKeyVersion,
+      ],
+    ]);
     const audits = (
       await f.admin.query(
         "SELECT action::text,decision::text FROM authentication.audit_event WHERE action::text='recipient-code-consume'",
@@ -150,10 +174,11 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
       UNION ALL SELECT xmin::text FROM authentication.recipient_code WHERE code_id=$2
       UNION ALL SELECT xmin::text FROM authentication.session_record WHERE session_id='20000000-0000-4000-8000-000000000010'
       UNION ALL SELECT xmin::text FROM authentication.audit_event WHERE action::text='recipient-code-consume'
+      UNION ALL SELECT xmin::text FROM group_invitation_recipient_index WHERE group_id=$1
     `,
       [f.groupId.value, issued.codeId],
     );
-    expect(transactions.rows).toHaveLength(9);
+    expect(transactions.rows).toHaveLength(10);
     expect(new Set(transactions.rows.map((row) => row.tx)).size).toBe(1);
     const raw = Buffer.from(issued.code.copyBytes()).toString('base64url');
     expect(JSON.stringify(body)).not.toContain(raw);
@@ -382,6 +407,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
     'INSERT INTO group_invitation_history_record',
     'INSERT INTO group_operation_result_record',
     'INSERT INTO group_operation_locator_v2',
+    'INSERT INTO group_invitation_recipient_index',
     'INSERT INTO group_recipient_invitation_audit_record',
     'INSERT INTO authentication.audit_event',
     'UPDATE authentication.session_record',

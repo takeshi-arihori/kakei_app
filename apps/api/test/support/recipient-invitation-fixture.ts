@@ -77,6 +77,10 @@ import {
   createTestGroupActorMembershipIndexKeys,
   groupActorMembershipIndexMigration,
 } from './group-actor-membership-index.js';
+import {
+  createTestGroupInvitationRecipientIndexKeys,
+  groupInvitationRecipientIndexMigration,
+} from './group-invitation-recipient-index.js';
 
 /** 公開済み合成本人参照。実Actor/Session/鍵を使わない。 */
 export const actors = {
@@ -203,6 +207,8 @@ export class RecipientInvitationFixture {
   /** 同じ実能力を負例だけのCompositionへ渡すTest用設定。 */ runtimeOptions!: RecipientInvitationRuntimeOptions;
   /** 通常Group Commandを競合として実行する実Repository。 */ standalone!: PostgresGroupRepository;
   /** 実Group遷移を作る既存Application。 */ commands!: GroupCommandService;
+  /** 宛先索引の現行鍵。索引行のdigestをTestから再計算する（#334）。 */ readonly recipientIndexKeys =
+    createTestGroupInvitationRecipientIndexKeys();
   /** 一つ目の合成Group。 */ readonly groupId = GroupId.from(
     '10000000-0000-4000-8000-000000000243',
   );
@@ -295,6 +301,7 @@ export class RecipientInvitationFixture {
     );
     await applySqlMigrations(this.admin, [
       await groupActorMembershipIndexMigration(),
+      await groupInvitationRecipientIndexMigration(),
     ]);
     this.pool = new Pool({
       connectionString: this.url,
@@ -464,6 +471,7 @@ export class RecipientInvitationFixture {
       codec: this.groupCodec,
       accessIndexDigests,
       membershipIndexKeys: createTestGroupActorMembershipIndexKeys(),
+      recipientIndexKeys: this.recipientIndexKeys,
       now: () => new Date(this.now),
     });
     const group = {
@@ -743,6 +751,7 @@ export class RecipientInvitationFixture {
       'group_operation_result_record',
       'group_actor_access_index',
       'group_actor_membership_index',
+      'group_invitation_recipient_index',
       'group_operation_locator_v2',
       'group_recipient_invitation_audit_record',
       'authentication.recipient_code',

@@ -8,7 +8,9 @@ import { randomUUID } from 'node:crypto';
 import {
   actorAccessIndexDigestInput,
   actorMembershipIndexDigestInput,
+  invitationRecipientIndexDigestInput,
   type GroupActorMembershipIndexKeyPort,
+  type GroupInvitationRecipientIndexKeyPort,
   type GroupPolicyDigestPort,
 } from '../../application/group-access-policy.js';
 import type {
@@ -16,7 +18,7 @@ import type {
   InvitationChange,
   MembershipChange,
 } from '../../application/group-repository.js';
-import type { Group } from '../../domain/group.js';
+import type { ActorSubject, Group } from '../../domain/group.js';
 import { encodeGroupRecordPayload } from './group-record-payload.js';
 import type { GroupStateWritePlan } from './group-storage-contracts.js';
 
@@ -53,6 +55,11 @@ export type PreparedGroupRecords = Readonly<{
   accessIndex: readonly PreparedAccessIndexEntry[];
   /** Actor単位Group索引。accessIndexと同じActor集合から現行鍵版だけで作る。 */
   membershipIndex: readonly PreparedAccessIndexEntry[];
+  /**
+   * 宛先索引。Active GroupのPending宛先のうちActive Participantでない者から、現行鍵版だけで作る。
+   * 鍵Portを注入していないCompositionでは`null`で、Writerは表に触れない。
+   */
+  recipientIndex: readonly PreparedAccessIndexEntry[] | null;
 }>;
 
 export type GroupRecordPreparerOptions = Readonly<{
@@ -60,6 +67,14 @@ export type GroupRecordPreparerOptions = Readonly<{
   accessIndexDigests: Pick<GroupPolicyDigestPort, 'digest'>;
   /** Context単位のActor単位Group索引鍵。書込は現行鍵版だけ。 */
   membershipIndexKeys: Pick<GroupActorMembershipIndexKeyPort, 'currentDigest'>;
+  /**
+   * Context単位の宛先索引鍵。書込は現行鍵版だけ。未注入なら宛先0人の保存だけを受け付け、
+   * 宛先が1人以上いる保存はfail-closedにする（開発Compositionは#338まで未接続）。
+   */
+  recipientIndexKeys?: Pick<
+    GroupInvitationRecipientIndexKeyPort,
+    'currentDigest'
+  >;
   now?: () => Date;
   nextRecordId?: () => string;
 }>;
@@ -213,6 +228,12 @@ const encodeGroupCloseChange = (change: GroupCloseChange) => {
   );
 };
 
+const uniqueSubjects = (
+  subjects: readonly ActorSubject[],
+): readonly ActorSubject[] => [
+  ...new Map(subjects.map((subject) => [subject.value, subject])).values(),
+];
+
 const actorsAllowedByCurrentGroupState = (group: Group) => {
   const participants =
     group.status === 'Archived'
@@ -220,14 +241,42 @@ const actorsAllowedByCurrentGroupState = (group: Group) => {
           participant.id.equals(group.ownerAtArchiveParticipantId!),
         )
       : group.participants.filter(({ status }) => status === 'Active');
-  return [
-    ...new Map(
-      participants.map((participant) => [
-        participant.subject.value,
-        participant.subject,
-      ]),
-    ).values(),
-  ];
+  return uniqueSubjects(participants.map(({ subject }) => subject));
+};
+
+/**
+ * 宛先索引に載せる集合（ADR `recipient-invitation-public-contract` §5）。GroupがActiveで、
+ * Pendingの宛先のうち、そのGroupのActive Participantでない者。Writerに業務時刻の判断を
+ * 持ち込まないため、期限では絞らない。
+ */
+const pendingRecipientsOutsideActiveParticipants = (group: Group) => {
+  if (group.status !== 'Active') {
+    return [];
+  }
+  const activeSubjects = new Set(
+    group.participants
+      .filter(({ status }) => status === 'Active')
+      .map(({ subject }) => subject.value),
+  );
+  return uniqueSubjects(
+    group.invitations
+      .filter(
+        ({ status, targetSubject }) =>
+          status === 'Pending' && !activeSubjects.has(targetSubject.value),
+      )
+      .map(({ targetSubject }) => targetSubject),
+  );
+};
+
+/** 準備中にProviderの現行鍵が切り替わっても、1つのGroupの行を複数の鍵版へ分けない。 */
+const assertSingleKeyVersion = (
+  entries: readonly PreparedAccessIndexEntry[],
+): void => {
+  if (
+    new Set(entries.map(({ digestKeyVersion }) => digestKeyVersion)).size > 1
+  ) {
+    throw new TypeError('Mixed index key versions');
+  }
 };
 
 /** 既存索引と新索引で同じ検証を行い、不正値は保存全体をrollbackさせる。 */
@@ -344,13 +393,10 @@ export class GroupRecordPreparer {
         ),
       ),
     );
-    // 準備中にProviderの現行鍵が切り替わっても、1つのGroupの行を複数の鍵版へ分けない。
-    if (
-      new Set(membershipIndex.map(({ digestKeyVersion }) => digestKeyVersion))
-        .size > 1
-    ) {
-      throw new TypeError('Mixed membership-index key versions');
-    }
+    assertSingleKeyVersion(membershipIndex);
+    const recipientIndex = await this.prepareRecipientIndex(
+      pendingRecipientsOutsideActiveParticipants(request.group),
+    );
 
     return {
       aggregate,
@@ -361,7 +407,36 @@ export class GroupRecordPreparer {
       closeHistory,
       accessIndex,
       membershipIndex,
+      recipientIndex,
     };
+  }
+
+  /**
+   * @param recipients 宛先索引に載せる重複のない宛先。
+   * @returns 現行鍵版だけの索引行。鍵Port未注入かつ宛先0人なら、表に触れない印の`null`。
+   * @throws TypeError 鍵Port未注入で宛先が1人以上いる、または不正なdigest・鍵版の混在。
+   */
+  private async prepareRecipientIndex(
+    recipients: readonly ActorSubject[],
+  ): Promise<readonly PreparedAccessIndexEntry[] | null> {
+    const keys = this.options.recipientIndexKeys;
+    if (keys === undefined) {
+      if (recipients.length > 0) {
+        throw new TypeError('Invitation recipient index keys are not provided');
+      }
+      return null;
+    }
+    const entries = await Promise.all(
+      recipients.map(async (recipient) =>
+        validIndexEntry(
+          await keys.currentDigest(
+            invitationRecipientIndexDigestInput(recipient),
+          ),
+        ),
+      ),
+    );
+    assertSingleKeyVersion(entries);
+    return entries;
   }
 
   private async protect(
