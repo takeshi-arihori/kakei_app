@@ -15,6 +15,7 @@ import type {
   RecipientCodeKeyQuery,
   RecipientCodeMacPurpose,
 } from '../../src/shared/application/authentication/recipient-code-crypto-ports.js';
+import { SessionCredential } from '../../src/shared/application/authentication/session-credential.js';
 import { createAuthenticationTransactionScopes } from '../../src/shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import { createRecipientCodeTransactionScopes } from '../../src/shared/infrastructure/authentication/postgres/recipient-code-transaction-scopes.js';
 import { createPostgresRecipientCodeConsumer } from '../../src/shared/infrastructure/authentication/postgres/postgres-recipient-code-consumer.js';
@@ -89,6 +90,16 @@ export const actors = {
 /** @param byte 合成秘密値の識別子。@returns Test専用canonical 32-byte値。 */
 export const sessionSecret = (byte: number) =>
   Buffer.alloc(32, byte).toString('base64url');
+/**
+ * `addSession(_, byte)`の秘密値とSession束縛CSRF（byte+1）を運ぶhandle。
+ * @param byte Session合成識別子。
+ * @param csrf 照合させるToken。`null`ならTokenなし。既定は一致する値。
+ * @returns 専用leaseへ渡すhandle。
+ */
+export const sessionCredential = (
+  byte: number,
+  csrf: string | null = sessionSecret(byte + 1),
+) => SessionCredential.parse(sessionSecret(byte), csrf ?? undefined)!;
 /** @returns 時間順序を外部から解放できるTest-only barrier。 */
 export const barrier = () => {
   let release!: () => void;
@@ -708,7 +719,7 @@ export class RecipientInvitationFixture {
   }
   /** @returns 実Storeで発行しcommit済みの本人コード。 */
   async issue() {
-    const r = await this.runtime.issue(sessionSecret(20), this.clock);
+    const r = await this.runtime.issue(sessionCredential(20), this.clock);
     expect(r.status).toBe('issued');
     if (r.status !== 'issued') throw new Error('合成: 発行失敗');
     return r;

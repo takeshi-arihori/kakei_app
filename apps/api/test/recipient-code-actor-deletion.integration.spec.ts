@@ -28,7 +28,7 @@ import {
   actors,
   barrier,
   RecipientInvitationFixture,
-  sessionSecret,
+  sessionCredential,
 } from './support/recipient-invitation-fixture.js';
 
 const url =
@@ -40,7 +40,7 @@ const limits = {
   transactionTimeoutMs: 10000,
 };
 const day = 86_400_000;
-const issuer = sessionSecret(20);
+const issuer = sessionCredential(20);
 
 describe('Actor削除へのコード参加（実PG17＋合成Provider）', () => {
   const f = new RecipientInvitationFixture(url);
@@ -202,7 +202,7 @@ describe('Actor削除へのコード参加（実PG17＋合成Provider）', () =>
     code,
     groupId: f.groupId,
     operationId: OperationId.from(`deletion-${randomUUID()}`),
-    sessionSecret: sessionSecret(10),
+    credential: sessionCredential(10),
     expectedVersion: 1,
   });
   /** 実操作のSQL直前で止め、Actor Lockを保持した接続を作る。 */
@@ -237,7 +237,7 @@ describe('Actor削除へのコード参加（実PG17＋合成Provider）', () =>
       keyVersion: 'v2',
       expiresAt: code.expiresAt,
     });
-    const other = await issue(sessionSecret(10));
+    const other = await issue(sessionCredential(10));
     const result = await service.begin(actorId);
     expect(result.status).toBe('complete');
     await expectClosed(code.codeId);

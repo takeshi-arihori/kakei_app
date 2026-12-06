@@ -472,6 +472,29 @@ describe('API architecture dependencies', () => {
     expect(users.map(relativeToSource)).toEqual([]);
   });
 
+  it('Session credential handleを開ける本番Codeは専用lease Adapterだけにする', () => {
+    const owner = fixturePath(
+      'shared/application/authentication/session-credential.ts',
+    );
+    const lease = fixturePath(
+      'shared/infrastructure/authentication/postgres/postgres-recipient-code-leases.ts',
+    );
+    const openers = [
+      ...listTypeScriptFiles(sourceRoot),
+      ...listTypeScriptFiles(resolve(sourceRoot, '../dev')),
+    ].filter(
+      (path) =>
+        !isTestModulePath(relativeToSource(path)) &&
+        path !== owner &&
+        /openSessionCredential/.test(readFileSync(path, 'utf8')),
+    );
+    // 探索が空振りしていないことを、許可したAdapterの参照で確かめる。
+    expect(openers).toContain(lease);
+    expect(
+      openers.filter((path) => path !== lease).map(relativeToSource),
+    ).toEqual([]);
+  });
+
   it('招待コード内部FactoryだけをCompositionとして許可しContext/共有からの逆依存を拒否する', () => {
     const root = fixturePath('recipient-invitation-runtime.ts');
     const adapter = fixturePath(

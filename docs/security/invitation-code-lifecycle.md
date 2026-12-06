@@ -45,7 +45,7 @@ ActorあたりIssued行は最大一つ。期限超過Issuedも新規発行時に
 
 初回発行と管理の本人Actorは有効Sessionからのみ得る。HTTPのActorId/targetSubject/Role自己申告、メール/Google Profileを信用しない。コードにGroup/Participant権限を持たせない。
 
-コードからの作成入力はcode、groupId、expectedGroupVersion、operationId。コードから得た宛先はServer内でのみ使い、別のtargetSubject入力を受け付けない。最小結果はgroupId/invitationId/versionで、Actor ID・連絡先・登録有無・Profileを返さない。独立したコード→Actor検索/preview APIを作らない。
+コードからの作成入力はcode、groupId、expectedGroupVersion、operationId。コードから得た宛先はServer内でのみ使い、別のtargetSubject入力を受け付けない。内部の保存結果（成功再送で返す最小結果）はgroupId/invitationId/versionで、Actor ID・連絡先・登録有無・Profileを返さない。公開結果はgroupId/invitationIdだけとし、versionを返さない（[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)、#246、2026-11-28）。独立したコード→Actor検索/preview APIを作らない。
 
 | 契約ID | 分類/Concern | 条件・失敗時 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ ActorあたりIssued行は最大一つ。期限超過Issuedも新規発行時に
 
 IC-PRE-1/3/5、IC-INV-1と既存再送意味はAccepted ADR由来、コード詳細/新Port/保護表現は本Accepted ADR由来。新規作成と成功再送では適用条件を区別する。正しい成功再送には現在Owner/宛先active/コード有効/現在Group版を要求しないが、caller自身の現在有効Sessionと元Actor一致は必要。
 
-コード横取りは本人受諾を代替しない。Ownerに見せるのは自分の作成結果だけで、宛先の登録状態をErrorや応答項目の違いで開示しない。宛先本人のPending一覧/受諾は自分宛てのInvitationだけを安全に読み、実Groupを確認する別API/UI設計に残す。
+コード横取りは本人受諾を代替しない。Ownerに見せるのは自分の作成結果だけで、宛先の登録状態をErrorや応答項目の違いで開示しない。宛先本人のPending一覧/受諾は、Group Managementの宛先索引で自分宛てのInvitationがあるGroupだけを候補にし、固定版で再認可する（[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)の5A。非宛先は復号しない）。
 
 ## R3 再送と秘密値非保存
 
@@ -143,7 +143,7 @@ Restoreは[運用設計](../operations/invitation-code-retention-restore.md)に�
 
 後続HTTPは同一Origin/有効Session/変更CSRF/厳格入力/総量上限/共有Rateを必要とする。コードをURL/履歴/referrer/Analytics/Console/例外/Log/端末の永続Storageへ置かない。発行/入力Responseはno-store、画面で秘密値を消去し、コピーは明示操作だけ。一般のAccount/コード列挙やcode→Profile照会を提供しない。
 
-公開APIのPath/Schema/数値Rate/HTTP status、Groupの存在非開示と処理時間差の検証、Pending一覧のread policy、Proxy/Ingressは後続Taskで確定する。その契約/実Security証拠が揃うまで内部PortをHTTPへwireしない。既存4認証HTTP APIの仕様変更やProduction有効化を本設計に含めない。
+公開APIのPath/Schema/数値Rate/公開Error、Groupの存在非開示、Pending一覧のread policyは[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)（#246、2026-11-28 Accepted）が定める。処理時間差は均一化を約束せず計測を記録するだけとし、Proxy/IngressはProduction Gateに残る。専用leaseのCSRF照合とcredential handleは#330で実装済み。その契約の実装と実Security証拠（HTTP経由の実PGでのV19・V20と独立Security pass）が揃うまで、内部PortをHTTPへwireしない（最初の実接続は開発Compositionだけの#338）。既存4認証HTTP APIの仕様変更やProduction有効化を本設計に含めない。
 
 ## Threat / Verification matrix
 
@@ -188,7 +188,7 @@ Restoreは[運用設計](../operations/invitation-code-retention-restore.md)に�
 | B2 | recipient-code Schema追加MigrationとMAC/Digest/proof鍵Port/形式 | Accepted Inventory。必要ならSchemaと暗号部品へさらに分割、各1成果で起票 |
 | B3 | 専用認証lease+GM共通Scope commit/両Audit/再送の実PG検証 | B1/B2 merge。lease/enlistとStore保存が独立検証可能ならTaskを分割 |
 | B4 | 清掃/Actor削除inventory/全コードRestore失効の永続契約 | B3 merge、既存認証保守の拡張を実PG検証 |
-| B5 | 公開API/共有Rate設計→発行/入力・本人Pending/受諾API→画面/E2E | B3/B4 mergeと公開契約/CSRF/Rate/存在非開示Decision。複数の独立Taskへ分割、#92/#90へTrace |
+| B5 | 公開API/共有Rate設計→発行/入力・本人Pending/受諾API→画面/E2E | B3/B4 mergeと公開契約/CSRF/Rate/存在非開示Decision。Decisionは[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)（#246）、分割と依存はそのImplementation節（#330〜#341） |
 
 承認同期のdevelop統合後は、各先行merge後の最新developから通常PR、Stack不要。B1/B2だけ設計上は並行可。前提merge後は対象Policy/暗号vector/Migration/2接続/再送/削除Restoreの影響Testを再実行してから後続Readyを評価する。#233自身も承認同期のdevelop統合・完了条件確認前にDoneへ移さず、後続実装は個別Ready評価する。Provider/外部Ledger/Witness/物理Backup/退会業務/Deploymentの既存Production GateはB5完成でも残る。
 

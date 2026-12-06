@@ -130,3 +130,14 @@ Issue #219は[UI契約](../security/google-authentication-ui.md)に従い、loca
 [設計Task #233](https://github.com/takeshi-arihori/kakei_app/issues/233)の[ADR](../adr/invitation-code-lifecycle-and-protected-storage.md)と[詳細設計](../security/invitation-code-lifecycle.md)は2026-10-27のOwner明示回答「はいお願いします。」によりAcceptedである。10分TTL、一Actor一つ、本人取消/再発行、不可逆検索値とRecord MAC、コード消費/Invitation作成の共通Transaction、コード清掃とRestore時全破棄を採用する。Proposal PR #234はdevelopへ統合済みで、この追補はOwner承認のStatus同期を行う。
 
 既存Invitationの7日/本人受諾/人数/版とADR #55/#212のGateを維持する。特に認証の既存withSessionへ宛先Actorを後付けlockせず、専用leaseとGMの同Scope参加を設計する。コードのAPI/UI・実Schema/暗号/Store/清掃/Restoreは未実装、#233と後続のReady/Doneは承認同期のdevelop統合後に個別評価し、各TaskのReady前に実装を始めない。
+
+## 招待コードと本人宛てInvitationの公開契約（2026-11-28）
+
+[Issue #246](https://github.com/takeshi-arihori/kakei_app/issues/246)の[ADR](../adr/recipient-invitation-public-contract.md)は2026-11-28のOwner会話承認によりAcceptedである。招待コードの発行・状態・取消、Ownerのコード入力、本人Pending一覧、受諾の7操作を`POST /graphql`で公開する契約、公開Errorの写像、宛先索引による一覧と受諾の事前認可、照合番号、招待操作のRate（`RATE_LIMITED`、保存先S1）、Browser境界を決めた。前節で残した公開API・Schema・Rate・Pending一覧のread policyは、このADRで解消する。前節の「未実装」のうち、Schema・暗号・Store・清掃・Restoreの内部実装はMerge済みである（[認証保存README](../../apps/api/src/shared/infrastructure/authentication/postgres/README.md)）。
+
+実装は[#330](https://github.com/takeshi-arihori/kakei_app/issues/330)〜[#341](https://github.com/takeshi-arihori/kakei_app/issues/341)へ分割し、依存はADRのImplementation節を正本とする。#330で専用lease内のCSRF照合とcredential handleを入れたが、公開APIとUIは未実装である。次のGateは残る。
+
+- 通常mainは招待の能力を注入せず封鎖する。内部PortのHTTP接続は、開発Compositionだけに接続する#338でHTTP経由の実PG検証（V19・V20）と独立Security passを得るまで行わない。#338が足す#307・#218の開発鍵Providerの追補ADRは未承認である。
+- Ownerが自分のGroupの招待を確認・取消する公開契約は[#331](https://github.com/takeshi-arihori/kakei_app/issues/331)で設計し、Production有効化の前に必須とする。
+- 本人Pending一覧のSecurity audit、Rateの数値と全体予算、処理時間差、ProductionのPeer抽出・Proxy・Ingress、Restore後のGM側Pendingと宛先索引の整合は、Production Security GateとProduction Gateに残る。
+- 既存Invitationの7日・本人受諾・枠予約なし、既存4認証APIとそのRate store、ADR #55／#212のGateは変えない。

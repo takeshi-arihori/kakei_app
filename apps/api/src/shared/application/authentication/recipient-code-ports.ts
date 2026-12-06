@@ -11,6 +11,7 @@ import type {
   AuthenticationSerializedValue,
   AuthenticationTransactionScope,
 } from './authentication-transaction-scope.js';
+import type { SessionCredential } from './session-credential.js';
 
 declare const consumptionBrand: unique symbol;
 declare const evidenceBrand: unique symbol;
@@ -65,6 +66,7 @@ export interface RecipientCodeStatus {
 export type RecipientCodeIssueResult =
   | Unauthenticated
   | AuthenticationUnavailable
+  | RecipientCodeCsrfRejected
   | Readonly<{
       /** 新コードと旧Issued失効とAuditの共通commit確認済み。 */
       status: 'issued';
@@ -80,6 +82,7 @@ export type RecipientCodeIssueResult =
 export type RecipientCodeRevokeResult =
   | Unauthenticated
   | AuthenticationUnavailable
+  | RecipientCodeCsrfRejected
   | RecipientCodeUnavailableToActor
   | Readonly<{
       /** 対象Issuedの共通commit完了、または既に無効。 */
@@ -105,6 +108,12 @@ export type RecipientCodeInspectResult =
 export interface RecipientCodeUnavailableToActor {
   /** 初回処理を許可しない。成功再送の検索はこの拒否より先に行う。 */
   readonly status: 'unavailable-to-actor';
+}
+
+/** 専用lease内の型付き拒否。公開Errorへの写像は共通GraphQLの入口が所有する。 */
+export interface RecipientCodeCsrfRejected {
+  /** handleにCSRF Tokenがない、またはSession束縛のCSRFと一致しない。Callbackを実行していない。 */
+  readonly status: 'csrf-rejected';
 }
 
 /** GM保護operationから得る再送分岐。秘密値や現在コード状態に依存しない。 */
@@ -159,64 +168,68 @@ export interface RecipientCodeUseCallbacks<
 export interface RecipientCodeSessionPort {
   /**
    * 本人の明示操作で旧Issued失効・新Record・Auditを共通commitする。自動retryしない。
-   * @param sessionSecret canonical Session Cookie。ActorをClient指定しない。
+   * @param credential Session秘密値とCSRF Tokenのhandle。ActorをClient指定しない。CSRFはlease内で照合する。
    * @param clock Lock後の判断点。発行元Sessionの後のlogoutはコードを失効させない。
-   * @returns commit確認後だけ新しい32-byte CSPRNG原値を一回返す。結果不明もunavailable。
+   * @returns commit確認後だけ新しい32-byte CSPRNG原値を一回返す。CSRF拒否では発行しない。結果不明もunavailable。
    */
   issue(
-    sessionSecret: string,
+    credential: SessionCredential,
     clock: AuthenticationClock,
   ): Promise<RecipientCodeIssueResult>;
   /**
-   * @param sessionSecret 本人の現在Session。無効なら保有状態も返さない。
+   * @param credential 本人の現在SessionとCSRF Tokenのhandle。無効なら保有状態も返さない。
    * @param codeId 本人保有を照合するUUIDv4。原コードではない。他人との差を公開しない。
    * @param clock Lock後Clock。清掃済み/期限切れ/終端はAlreadyInactive。
-   * @returns 取消済み/AlreadyInactive、未認証、存在非開示の拒否、または結果不明を含む障害。
+   * @returns 取消済み/AlreadyInactive、未認証、CSRF拒否、存在非開示の拒否、または結果不明を含む障害。
    */
   revoke(
-    sessionSecret: string,
+    credential: SessionCredential,
     codeId: string,
     clock: AuthenticationClock,
   ): Promise<RecipientCodeRevokeResult>;
   /**
-   * @param sessionSecret 本人の現在Session。status照会でidle/コードTTLを延長しない。
+   * @param credential 本人の現在Sessionのhandle。QueryなのでCSRF Tokenを要求しない。status照会でidle/コードTTLを延長しない。
    * @param clock Lock後の現在状態判断。
    * @returns 最小状態/不在/未認証/障害。原値の再表示を提供しない。
    */
   inspect(
-    sessionSecret: string,
+    credential: SessionCredential,
     clock: AuthenticationClock,
   ): Promise<RecipientCodeInspectResult>;
   /**
    * caller-only再送照会のmiss後だけ専用leaseを開始し、その中でもoperationを再照合する。
-   * @param sessionSecret 同一callerの現在Session。lease間で失効した場合も再検証する。
+   * @param credential 同一callerの現在SessionとCSRF Tokenのhandle。lease間で失効・CSRF変更した場合も各leaseで再検証する。
    * @param code 同期的に正規形検証/Copyした秘密値。保存/Log/成功結果へ残さない。
    * @param clock Lock後とserialize前のClock。期限等値を初回作成で拒否する。
    * @param callbacks GMが所有する共通operation照合と新規保存。保存proof世代を用いた再送には現コード/宛先active/Owner/現在版を要求しない。
    * @param signal 任意の中断。commit送信後は結果不明として同operation照合だけを許す。
-   * @returns 共通commit後の本文、未認証、存在非開示の拒否、または結果不明を含む障害。
+   * @returns 共通commit後の本文、未認証、CSRF拒否、存在非開示の拒否、または結果不明を含む障害。
    */
   use<T extends AuthenticationSerializedValue>(
-    sessionSecret: string,
+    credential: SessionCredential,
     code: RecipientCodeSecret,
     clock: AuthenticationClock,
     callbacks: RecipientCodeUseCallbacks<T>,
     signal?: AbortSignal,
-  ): Promise<AuthenticatedActorResult<T> | RecipientCodeUnavailableToActor>;
+  ): Promise<
+    | AuthenticatedActorResult<T>
+    | RecipientCodeUnavailableToActor
+    | RecipientCodeCsrfRejected
+  >;
 }
 
 /** #239の本人性lease基盤。発行/取消Store本文と実消費Writerは後続Taskが所有する。 */
 export interface RecipientCodeSessionLeasePort {
   /**
    * 本人だけを読む状態確認用lease。Actor共有Lock、Session再検証と監査を行う。
-   * @param sessionSecret 現在のcanonical Session。
+   * @param credential 現在のSessionのhandle。CSRF Tokenは照合しない（無くてよい）。
    * @param clock Lock後と確定時に再検証するServer Clock。
    * @param callback 同registryのScope。コード原値を復元せずidleを更新しない。
    * @param signal 任意の中断要求。GM準備/業務保存は行わない。
    * @returns commit確認後の最小本文、未認証または障害。
    */
   inspectActor<T extends AuthenticationSerializedValue>(
-    sessionSecret: string,
+    credential: SessionCredential,
     clock: AuthenticationClock,
     callback: (
       caller: AuthenticatedActor,
@@ -226,35 +239,39 @@ export interface RecipientCodeSessionLeasePort {
   ): Promise<AuthenticatedActorResult<T>>;
   /**
    * 本人Actorを最初から排他Lockする管理用入口。別Actorを後付けLockしない。
-   * @param sessionSecret 現在のcanonical Session。
+   * @param credential 現在のSessionとCSRF Tokenのhandle。有効Sessionの確認後、Callbackより前にSession束縛のCSRFと定数時間で照合する。
    * @param clock Lock後と本文確定時に再確認するServer Clock。
-   * @param callback 本人factsとquery参加可能なScope。発行/取消の保存本文は#240。
+   * @param callback 本人factsとquery参加可能なScope。発行/取消の保存本文は#240。CSRF不一致では呼ばない。
    * @param signal 任意の中断要求。中断時は本文を返さず全Transactionをabortする。
-   * @returns commit確認後の本文、未認証、または結果不明を含む障害。
+   * @returns commit確認後の本文、未認証、CSRF拒否（deny Auditだけをcommitしidleを延長しない）、または結果不明を含む障害。
    */
   withActor<T extends AuthenticationSerializedValue>(
-    sessionSecret: string,
+    credential: SessionCredential,
     clock: AuthenticationClock,
     callback: (
       caller: AuthenticatedActor,
       scope: AuthenticationTransactionScope,
     ) => Promise<T>,
     signal?: AbortSignal,
-  ): Promise<AuthenticatedActorResult<T>>;
+  ): Promise<AuthenticatedActorResult<T> | RecipientCodeCsrfRejected>;
   /**
    * caller-only成功再送後のmissだけ専用複合leaseへ進む。Callbackを自動retryしない。
-   * @param sessionSecret 現在のcanonical Session。
+   * @param credential 現在のSessionとCSRF Tokenのhandle。preflight・create・回復の各leaseでCallbackより前に照合する。
    * @param code await前に独立Copyするコード入力。
    * @param clock 全blocking Lock後/serialize前の期限判断。
    * @param callbacks GM-owned成功再送と新規作成計画。実Adapterは#242。
    * @param signal 任意の中断要求。COMMIT送信後は結果不明として扱う。
-   * @returns commit済み本文、未認証、存在非開示の拒否、または障害。
+   * @returns commit済み本文、未認証、CSRF拒否、存在非開示の拒否、または障害。回復leaseのCSRF拒否は元の結果不明を上書きしない。
    */
   use<T extends AuthenticationSerializedValue>(
-    sessionSecret: string,
+    credential: SessionCredential,
     code: RecipientCodeSecret,
     clock: AuthenticationClock,
     callbacks: RecipientCodeUseCallbacks<T>,
     signal?: AbortSignal,
-  ): Promise<AuthenticatedActorResult<T> | RecipientCodeUnavailableToActor>;
+  ): Promise<
+    | AuthenticatedActorResult<T>
+    | RecipientCodeUnavailableToActor
+    | RecipientCodeCsrfRejected
+  >;
 }

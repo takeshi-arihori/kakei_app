@@ -39,10 +39,14 @@ GM key-state準備/保存証跡と認証の消費WriterはInfrastructure/Composi
 
 ## コード管理契約（#240）
 
-[管理Store](../../infrastructure/authentication/postgres/README.md#240-コードの発行取消状態確認)が発行/再発行/取消/状態確認を実装する。`inspectActor`は本人Actorの共有Lockと有効Sessionを検証し、idleを更新しない専用入口。`withActor`の管理排他/idle更新と分け、状態照会のためGM登録を要求しない。発行の秘密値はcommit確認後だけ、状態照会はcodeId/state/expiresAtだけ。COMMIT結果不明を失敗確定とせず、自動再発行/原値復元は行わない。
+[管理Store](../../infrastructure/authentication/postgres/README.md#240-コードの発行取消状態確認)が発行/再発行/取消/状態確認を実装する。`inspectActor`は本人Actorの共有Lockと有効Sessionを検証し、idleを更新しない専用入口で、CSRFを照合しない。`withActor`の管理排他/idle更新と分け、状態照会のためGM登録を要求しない。発行の秘密値はcommit確認後だけ、状態照会はcodeId/state/expiresAtだけ。COMMIT結果不明を失敗確定とせず、自動再発行/原値復元は行わない。
 
 `RecipientCodeStateKeyAllocationPort`は読取Cryptoと独立した明示発行能力。codeId/束縛Actor/世代/期限に一致する固定Ackを要求し、新Recordはcreated=trueだけを受理する。旧Record再MAC用の既存鍵はcreated=falseで再確認できるが、再生成/上書き/破棄Scope復活は認めない。孤立Scopeも有限期限の全世代inventoryに残し、#244/#245の清掃/Restoreと本番ProviderのEvidenceへ引き継ぐ。共有認証からGMの型/Domain/SQLを参照しない。
 
+
+## Session credential handleとlease内のCSRF照合（#330）
+
+`RecipientCodeSessionPort`・`RecipientCodeSessionLeasePort`の本人性の入力は、Session秘密値の文字列ではなく`session-credential.ts`の`SessionCredential`とする。正規形（32 byteを表すbase64url 43文字）のSession秘密値と任意のCSRF Tokenだけを受け付け、値はModule内のWeakMapに置いて列挙・JSON・文字列化・Copyで外へ出さない。開けるのは専用lease Adapterだけで、PresentationやGM Applicationは中身を読まずに渡す。本物のhandleかどうかは`isSessionCredential`で中身を開かずに確かめる。変更系（`withActor`と`use`の各lease）はCSRF Tokenを必須とし（Tokenがなければ接続前に拒否する）、有効Sessionの確認後、Callbackより前にCSRFを照合し、不一致なら型付きの`RecipientCodeCsrfRejected`（`csrf-rejected`）を返す。状態確認の`inspectActor`はCSRFを照合しない。公開契約は[ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)、実PG検証は[認証保存README](../../infrastructure/authentication/postgres/README.md#239-コード専用session-lease)へTraceする。
 
 ## 内部共通commit（#243）
 

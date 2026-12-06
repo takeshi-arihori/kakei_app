@@ -24,6 +24,7 @@ import {
   actors,
   barrier,
   RecipientInvitationFixture,
+  sessionCredential,
   sessionSecret,
 } from './support/recipient-invitation-fixture.js';
 
@@ -35,7 +36,7 @@ const limits = {
   statementTimeoutMs: 3000,
   transactionTimeoutMs: 10000,
 };
-const issuerSession = sessionSecret(20);
+const issuerSession = sessionCredential(20);
 
 describe('招待コードの清掃（実PG17＋合成Provider）', () => {
   const f = new RecipientInvitationFixture(url);
@@ -166,7 +167,7 @@ describe('招待コードの清掃（実PG17＋合成Provider）', () => {
     const { row, scope } = await issue();
     // 発行本人とは別のActorが、対象の期限後も有効なコードを持つ状態を作る。
     f.now = row.expiresAt - 1000;
-    const other = await runtime.issue(sessionSecret(10), f.clock);
+    const other = await runtime.issue(sessionCredential(10), f.clock);
     if (other.status !== 'issued') throw new Error('合成: 発行失敗');
     f.now = row.expiresAt;
     // 別コードをLockしたままでも進むので、対象のcode_idだけをLockしている。
@@ -685,7 +686,7 @@ describe('招待コードの清掃（実PG17＋合成Provider）', () => {
       code,
       groupId: f.groupId,
       operationId: OperationId.from(`cleanup-${randomUUID()}`),
-      sessionSecret: sessionSecret(10),
+      credential: sessionCredential(10),
       expectedVersion: 1,
     });
   /** 実操作のSQL直前で止め、Actor Lockを保持した接続を作る。 */
@@ -1139,7 +1140,7 @@ describe('招待コードの清掃（実PG17＋合成Provider）', () => {
 
     it('Providerが知らない行で止まっても、行の未達は封鎖する', async () => {
       // Providerへ登録しない発行経路で、列挙にない行を作る。
-      const issued = await f.runtime.issue(sessionSecret(20), f.clock);
+      const issued = await f.runtime.issue(sessionCredential(20), f.clock);
       if (issued.status !== 'issued') throw new Error('合成: 発行失敗');
       const [row] = await f.codes();
       f.now = row.expiresAt + 86_400_000;
@@ -1189,7 +1190,7 @@ describe('招待コードの清掃（実PG17＋合成Provider）', () => {
     });
 
     it('Providerが知らない期限切れ行があれば何も変えず止める', async () => {
-      const issued = await f.runtime.issue(sessionSecret(20), f.clock);
+      const issued = await f.runtime.issue(sessionCredential(20), f.clock);
       if (issued.status !== 'issued') throw new Error('合成: 発行失敗');
       const [row] = await f.codes();
       const known = await orphan(row.expiresAt);

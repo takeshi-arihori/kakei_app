@@ -8,6 +8,8 @@
 - Epic: [#202](https://github.com/takeshi-arihori/kakei_app/issues/202)
 - Decision Check: 方針変更あり
 - Supplements / Amends: [登録済み宛先への招待](google-login-and-registered-recipient-invitation.md)の未決詳細を補完。[A2](authentication-protected-storage.md)の認証技術Record/Lock/清掃/Restore対象、[Group operation契約](group-operation-locator-and-group-id-contract.md)の新Command fingerprint検証を拡張する。既存ADR本文/Statusの履歴は変更しない。
+- Amended By: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。R2の公開結果は`groupId`と`invitationId`だけとし、`version`を返さない。内部の保存結果は変えない）
+- Supplemented by: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。R5の公開経路を、`POST /graphql`の7操作、招待操作のRate、Browser境界として具体化する。契約と実Security証拠が揃うまで内部PortをHTTPへwireしない条件は維持する）
 - 詳細: [設計・操作契約・検証表](../security/invitation-code-lifecycle.md)、[運用案](../operations/invitation-code-retention-restore.md)
 
 ## Problem / Context

@@ -4,7 +4,7 @@
 
 ## #241 コードからのInvitation作成
 
-`use-cases/registered-recipient-invitation-service.ts`の`RegisteredRecipientInvitationService.create`が、`CreateInvitationFromRecipientCode`の内部契約を実装する。入力はsessionSecret、不変CodeSecret、groupId、expectedVersion、operationIdだけ。Actor/宛先/Role/codeIdのClient申告、未知field/accessor/prototype、不正VO/版をawait前に拒否し、正規秘密値VOの派生prototypeも受け付けない。caller/recipient/codeIdは`RecipientCodeSessionPort.use`の検証済みfactsから得て、各Callbackのawait前に固定する。
+`use-cases/registered-recipient-invitation-service.ts`の`RegisteredRecipientInvitationService.create`が、`CreateInvitationFromRecipientCode`の内部契約を実装する。入力は不透明なcredential handle（`SessionCredential`、#330）、不変CodeSecret、groupId、expectedVersion、operationIdだけ。handleは中身を読まず、`isSessionCredential`で`parse`が作った本物か（Prototypeが同じだけの偽Object・Proxy・Copyでないか）を確かめて`RecipientCodeSessionPort.use`へ渡す。lease内のCSRF不一致（`csrf-rejected`）はGroupを読まずにそのまま返す（[ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)）。Actor/宛先/Role/codeIdのClient申告、未知field/accessor/prototype、不正VO/版をawait前に拒否し、正規秘密値VOの派生prototypeも受け付けない。caller/recipient/codeIdは`RecipientCodeSessionPort.use`の検証済みfactsから得て、各Callbackのawait前に固定する。
 
 新規作成は認可付きGroup loadと期待版照合後、全blocking Lock後Clock/Server InvitationIdを使い`Group.inviteParticipant`へ委譲する。現在Owner/Active/人数4未満/自己・Active重複判断を重複実装しない。7日Pendingを作るだけでParticipantを追加せず、枠予約なし・Owner譲渡後Pending維持・本人受諾・Left後の新Participantでの再参加を変更しない。
 
