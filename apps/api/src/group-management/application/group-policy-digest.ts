@@ -193,6 +193,70 @@ export const actorMembershipIndexDigestInput = (
     ]),
   });
 
+/**
+ * 本人宛てPending一覧の候補列挙と受諾の事前認可だけに使う宛先索引（#246、ADR
+ * `recipient-invitation-public-contract` §5）。宛先Actorから全Groupを横断して引くため、
+ * 入力にGroupIdを含めず、鍵の名前空間はContext単位とする。認可の根拠にしない。
+ */
+export type GroupInvitationRecipientIndexDigestInput = Readonly<{
+  /** 用途の固定値。他の索引・locatorの鍵Portへ渡せないよう、型の上でも区別する。 */
+  purpose: 'group-invitation-recipient-index/v1';
+  /** 用途・名前空間・宛先subjectのCanonical TLV。GroupIdを含めない。 */
+  canonicalInput: Uint8Array;
+}>;
+
+/** 宛先索引の1行に保存するdigestと鍵版。宛先subjectそのものは保存しない。 */
+export type GroupInvitationRecipientIndexCandidate = Readonly<{
+  /** Context単位の宛先索引用途鍵で作った非空のdigest。 */
+  digest: GroupPolicyDigest;
+  /** digestを作った鍵版。`^[A-Za-z0-9._:-]+$`に従い、DBのCHECKでも同じ形を要求する。 */
+  digestKeyVersion: string;
+}>;
+
+/**
+ * 宛先索引の専用鍵Port。Group DEK、Group単位HMAC、operation locator、Actor単位Group索引、
+ * Audit鍵とMaterialを共有しない。
+ */
+export interface GroupInvitationRecipientIndexKeyPort {
+  /**
+   * 書込用。現行鍵版だけでdigestを作る。
+   * @param input `invitationRecipientIndexDigestInput`が作った固定入力。
+   * @returns 非空digestと現行鍵版。
+   * @throws Error 現行鍵がない等のProvider障害。Commandはfail-closedする。
+   */
+  currentDigest(
+    input: GroupInvitationRecipientIndexDigestInput,
+  ): Promise<GroupInvitationRecipientIndexCandidate>;
+
+  /**
+   * 読取用（#336）。現行鍵とRetired鍵の全候補でdigestを作る。全候補missなら復号しない。
+   * @param input `invitationRecipientIndexDigestInput`が作った固定入力。
+   * @returns 鍵版ごとの候補。
+   * @throws Error Provider障害。
+   */
+  candidateDigests(
+    input: GroupInvitationRecipientIndexDigestInput,
+  ): Promise<readonly GroupInvitationRecipientIndexCandidate[]>;
+}
+
+/**
+ * 宛先索引のdigest入力を作る。同じ宛先なら所属Groupによらず同じ入力になり、
+ * 宛先から全Groupの候補を引ける。
+ * @param recipientSubject Pending Invitationの宛先Actor。
+ * @returns 用途を固定し、GroupIdを含まない凍結済みのCanonical TLV入力。
+ */
+export const invitationRecipientIndexDigestInput = (
+  recipientSubject: ActorSubject,
+): GroupInvitationRecipientIndexDigestInput =>
+  Object.freeze({
+    purpose: 'group-invitation-recipient-index/v1',
+    canonicalInput: encodeCanonicalTlv([
+      { tag: 0x01, value: 'group-invitation-recipient-index/v1' },
+      { tag: 0x02, value: 'invitation-recipient-index' },
+      { tag: 0x03, value: recipientSubject.value },
+    ]),
+  });
+
 export const operationFingerprintDigestInput = (
   groupId: GroupId,
   commandKind: string,

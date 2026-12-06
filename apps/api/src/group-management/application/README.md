@@ -68,3 +68,7 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 ## #312 公開Transportからの入力組立
 
 `use-case-inputs.ts`の`createGroupCommandFrom`と`listMyGroupsQueryFrom`は、認証leaseが与えたActorとClientの`operationId`（文字列）から、`createGroup`のCommandと一覧のQueryをDomain Value Objectで組み立てる。依存表上PresentationはDomainを参照できないため、Value Objectの生成だけをここに置く。業務Ruleと再送照合は既存Use Caseのままで、`operationId`のUUIDv4形式の公開検査は[GraphQL Presentation](../presentation/graphql/README.md)が先に行う。
+
+## #334 宛先索引の鍵Port
+
+[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引は、本人Pending一覧の候補列挙と受諾の事前認可（#336）だけに使う射影で、認可の根拠にしない。Keyは`group-policy-digest.ts`の`invitationRecipientIndexDigestInput`（用途`group-invitation-recipient-index/v1`、宛先のActor subjectだけでGroupIdを含めない）とContext単位の`GroupInvitationRecipientIndexKeyPort`で作る。書込は`currentDigest`（現行鍵版だけ）、読取は`candidateDigests`（現行とRetiredの全候補）を使う。Group DEK・Group単位HMAC・locator・Actor単位Group索引・Audit鍵とMaterialを共有せず、用途の型が違うのでActor単位Group索引の鍵Portとは取り違えられない。書込は#334のState Writer（[Infrastructure README](../infrastructure/postgres/README.md)）、読取は#336が担当する。
