@@ -8,7 +8,7 @@
 - [PostgresGroupRepository](group-repository.ts)はstandaloneのBEGIN/COMMIT/rollback/releaseと、Unique敗者の全rollback後の成功照会を所有する。COMMIT送信後の障害は接続を破棄し、確定失敗とせず同operationで照合する。
 - [State Writer](group-state-writer.ts)と[Preparer](group-record-preparer.ts)はoperation形式に依存せず、既存CAS/Policy版/現在行/追記履歴/在籍索引を共用する。
 - #309: 同じState Writerが、[Actor単位のGroup索引](../../../../../../docs/adr/group-actor-membership-index.md)`group_actor_membership_index`も既存の在籍索引と同じActor集合・同じTransactionで置き換える。digestはContext単位の`GroupActorMembershipIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値は保存全体を`Unavailable`にする。読取は下の#310の節。
-- #334: 同じState Writerが、[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引`group_invitation_recipient_index`も同じTransactionで置き換える。載せるのは、GroupがActiveで、Pendingの宛先のうち、そのGroupのActive Participantでない者（重複なし、期限では絞らない）で、Close・Archive・受諾・取消・Leave等の後も保存のたびに全置換する。digestは`GroupInvitationRecipientIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値・鍵版の混在は保存全体を`Unavailable`にする。鍵Portを注入しないComposition（開発Compositionは#338まで）は宛先索引の表に触れず、宛先が1人以上いる保存を`Unavailable`にする（fail-closed）。実PG検証は`test/group-invitation-recipient-index.integration.spec.ts`。読取は#336。
+- #334: 同じState Writerが、[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引`group_invitation_recipient_index`も同じTransactionで置き換える。載せるのは、GroupがActiveで、Pendingの宛先のうち、そのGroupのActive Participantでない者（重複なし、期限では絞らない）で、Close・Archive・受諾・取消・Leave等の後も保存のたびに全置換する。digestは`GroupInvitationRecipientIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値・鍵版の混在は保存全体を`Unavailable`にする。鍵Portを注入しないComposition（開発Compositionは#338まで）は宛先索引の表に触れず、宛先が1人以上いる保存を`Unavailable`にする（fail-closed）。実PG検証は`test/group-invitation-recipient-index.integration.spec.ts`。一覧の読取は下の#352の節、受諾の事前認可は#353。
 - [共通Reader](group-read-repository.ts)はActor/opの全Command・全Group共通namespaceを読む。[operation codec](group-operation-record.ts)は旧payloadVersion1をbyte不変で使い、新payloadVersion2だけを追加する。Envelope/AAD/schemaVersionは既存形式を維持する。新旧actionの衝突は両側でMismatchにし、新actionを文字列fingerprintへ偽装しない。
 
 ## #310 自分のGroup一覧の読取
@@ -22,9 +22,24 @@
 5. 残ったGroupだけを既存の[共通Reader](group-read-repository.ts)で復号し、固定した`aggregate_version`／`access_policy_version`と一致することを確かめる。
 6. commitし、Groupと索引のhit数（競合で除いた件数を含む）を返す。
 
+1の候補の検証、3〜5、Transactionの所有（失敗時のrollbackと接続の破棄）は、#352の宛先索引の読取と共通の[`context-index-candidate-read.ts`](context-index-candidate-read.ts)にある。表名は2つの射影索引の固定値だけを受け付け、型を迂回した値も照会前に拒否する。`context-index-candidate-read.spec.ts`は候補の検証、固定値以外の表名の拒否、GroupId昇順のLockと競合での除外を検証する。
+
 索引行が残っているのに再認可で否になるGroupは返す。再認可と除外はApplicationが行い、[通知Adapter](../my-group-list-integrity-alert.ts)が固定の種別と`groupId`だけをCompositionの通知先へ渡す。鍵Port・接続・SQL・Lock・復号・版の不一致は一覧全体を`Unavailable`にしてrollbackし、rollbackにも失敗した接続はPoolへ戻さず破棄する。Lock timeout等のTransaction設定と、開発用鍵Providerの用途追加は#314のCompositionが持つ。Security auditは書かない（Group一覧ADR論点4）。
 
 `test/my-group-list-reader.integration.spec.ts`は実PostgreSQLで、miss時の復号0、他Actorの非開示、並び・上限・Retired鍵版、2接続でのLock後の競合除外（Leave・削除）とcommit後の版、索引の不整合時のApplicationでの除外と通知、hit数による`hasMore`、各障害の全体失敗とLock解放を検証する。`my-group-list-reader.spec.ts`はrollback失敗時の接続破棄を検証する。
+
+## #352 本人宛てPending一覧の読取
+
+[`PostgresMyPendingInvitationListReader`](my-pending-invitation-list-reader.ts)が[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5 一覧の読取1〜3に従い、Applicationの`MyPendingInvitationListReadPort`を実装する。業務Poolの接続とTransactionの所有、認証Poolを扱わないことは#310の一覧と同じである。
+
+1. 件数上限（1〜50）を検証し、宛先索引の鍵Portの`candidateDigests`で現行＋Retiredの全候補digestを得る。候補の検証と、鍵Providerの待機中に接続を取らないことは#310と同じ。
+2. 全候補のOR条件で`group_invitation_recipient_index`を引き、索引行の`created_at`（Groupの最終保存時刻）の新しい順（同時刻は`group_id`昇順）に`limit`＋1件までのGroupIdを得る。`limit`件を超えたかを`moreCandidates`として返し、超えた分はLockも復号もしない（50件を超えたときの選び方は#352のDecision Checkに記録したADRの範囲内の具体化）。全候補missならGroup行を読まず、Group鍵の取得も復号もしない。
+3. 先頭`limit`件を共通Helperで`FOR SHARE`し、Lock後に自分の宛先索引行が残っているかを再確認する。消えていれば並行の受諾・取消・Close・削除との正常な競合として、復号せず、Alertもせずに除く。
+4. 残ったGroupだけを復号し、固定した版・Policy版との一致を確かめ、Groupと固定版を返す。
+
+宛先・Pending・期限・GroupのActive・自分がActive Participantでないことの再認可はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../my-pending-invitation-list-integrity-alert.ts)が固定の種別と`groupId`だけをCompositionの通知先へ渡す。障害は一覧全体を`Unavailable`にしてrollbackする。Security auditは書かない（ADR 5-audit）。開発Compositionへの接続は#338。
+
+`test/my-pending-invitation-list-reader.integration.spec.ts`は実PostgreSQLで、miss時の復号0、他Actor宛てだけのGroupの非開示、Use Caseを通した6項目と期限切れの除外、索引の保存時刻による候補の選択と`moreCandidates`、50件を超えたときの復号件数、Retired鍵版、2接続でのLock後の競合除外（取消・受諾・削除）とcommit後の版、索引の不整合時の除外と通知、各障害の全体失敗と、読取とは別のSessionから見たLock解放を検証する。`my-pending-invitation-list-reader.spec.ts`は件数上限・鍵の失敗で接続を取らないことと、rollback失敗時の接続破棄を検証する。
 
 ## 認証Scopeへの参加
 
