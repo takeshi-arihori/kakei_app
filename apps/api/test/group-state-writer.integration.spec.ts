@@ -44,6 +44,10 @@ import {
   createTestGroupActorMembershipIndexKeys,
   groupActorMembershipIndexMigration,
 } from './support/group-actor-membership-index.js';
+import {
+  createTestGroupInvitationRecipientIndexKeys,
+  groupInvitationRecipientIndexMigration,
+} from './support/group-invitation-recipient-index.js';
 
 const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ??
@@ -136,6 +140,7 @@ describe('PostgreSQL Group state writer', () => {
       await migration(1),
       await migration(2),
       await groupActorMembershipIndexMigration(),
+      await groupInvitationRecipientIndexMigration(),
     ]);
     nonceCounter = 0;
     codec = createProtectedRecordCodec({
@@ -170,6 +175,7 @@ describe('PostgreSQL Group state writer', () => {
       codec,
       accessIndexDigests: digestPort,
       membershipIndexKeys: createTestGroupActorMembershipIndexKeys(),
+      recipientIndexKeys: createTestGroupInvitationRecipientIndexKeys(),
       now: () => new Date('2026-09-23T02:00:00.000Z'),
       nextRecordId: () => {
         recordId += 1;

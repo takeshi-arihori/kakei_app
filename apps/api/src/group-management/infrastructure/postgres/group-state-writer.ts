@@ -3,6 +3,7 @@ import type { QueryResultRow } from 'pg';
 
 import type {
   GroupActorMembershipIndexKeyPort,
+  GroupInvitationRecipientIndexKeyPort,
   GroupPolicyDigestPort,
 } from '../../application/group-access-policy.js';
 import type {
@@ -37,6 +38,14 @@ export class PostgresGroupStateWriter {
       /** Actor単位Group索引の現行鍵。既存索引と同じTransactionで置き換える。 */
       membershipIndexKeys: Pick<
         GroupActorMembershipIndexKeyPort,
+        'currentDigest'
+      >;
+      /**
+       * 宛先索引の現行鍵。既存索引と同じTransactionで置き換える。未注入のCompositionは
+       * 宛先索引の表に触れず、宛先が1人以上いる保存を`Unavailable`にする。
+       */
+      recipientIndexKeys?: Pick<
+        GroupInvitationRecipientIndexKeyPort,
         'currentDigest'
       >;
       now?: () => Date;
@@ -137,11 +146,10 @@ export class PostgresGroupStateWriter {
         prepared.accessIndex,
         prepared.aggregate.createdAt,
       );
-      await this.replaceMembershipIndex(
+      await this.replaceContextIndexes(
         transaction,
         request.group.id.value,
-        prepared.membershipIndex,
-        prepared.aggregate.createdAt,
+        prepared,
       );
       await this.appendHistory(transaction, request.group.id.value, prepared);
       return { kind: 'Committed', version: nextVersion };
@@ -191,11 +199,10 @@ export class PostgresGroupStateWriter {
       prepared.accessIndex,
       prepared.aggregate.createdAt,
     );
-    await this.replaceMembershipIndex(
+    await this.replaceContextIndexes(
       transaction,
       request.group.id.value,
-      prepared.membershipIndex,
-      prepared.aggregate.createdAt,
+      prepared,
     );
     await this.appendHistory(transaction, request.group.id.value, prepared);
     return { kind: 'Committed', version };
@@ -292,22 +299,49 @@ export class PostgresGroupStateWriter {
   }
 
   /**
-   * Actor単位Group索引を対象Groupについて全削除→現行鍵版で再挿入する。
-   * 旧鍵版の行もここで消えるため、1つのGroupの行が複数の鍵版に分かれない。
+   * Context単位の用途鍵で作る2つの射影索引（Actor単位Group索引と宛先索引）を置き換える。
+   * 宛先索引の鍵Portを注入していないCompositionでは、宛先索引の表に触れない。
    */
-  private async replaceMembershipIndex(
+  private async replaceContextIndexes(
     transaction: SqlTransaction,
+    groupId: string,
+    prepared: PreparedGroupRecords,
+  ): Promise<void> {
+    await this.replaceContextIndex(
+      transaction,
+      'group_actor_membership_index',
+      groupId,
+      prepared.membershipIndex,
+      prepared.aggregate.createdAt,
+    );
+    if (prepared.recipientIndex !== null) {
+      await this.replaceContextIndex(
+        transaction,
+        'group_invitation_recipient_index',
+        groupId,
+        prepared.recipientIndex,
+        prepared.aggregate.createdAt,
+      );
+    }
+  }
+
+  /**
+   * 対象Groupの行を全削除して現行鍵版で再挿入する。旧鍵版の行もここで消えるため、
+   * 1つのGroupの行が複数の鍵版に分かれない。
+   */
+  private async replaceContextIndex(
+    transaction: SqlTransaction,
+    table: 'group_actor_membership_index' | 'group_invitation_recipient_index',
     groupId: string,
     entries: readonly PreparedAccessIndexEntry[],
     at: Date,
   ): Promise<void> {
-    await transaction.query(
-      'DELETE FROM group_actor_membership_index WHERE group_id = $1',
-      [groupId],
-    );
+    await transaction.query(`DELETE FROM ${table} WHERE group_id = $1`, [
+      groupId,
+    ]);
     for (const entry of entries) {
       await transaction.query(
-        `INSERT INTO group_actor_membership_index (
+        `INSERT INTO ${table} (
            actor_digest, digest_key_version, group_id, created_at
          ) VALUES ($1, $2, $3, $4)`,
         [Buffer.from(entry.actorDigest), entry.digestKeyVersion, groupId, at],

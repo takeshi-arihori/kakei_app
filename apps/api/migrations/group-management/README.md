@@ -59,3 +59,15 @@ MigrationはCredential、Connection Pool、Timeout、本番Deploy設定を選び
 Actor subjectは暗号化Payload内にあり、既存Group行からSQLだけでは索引を作れない。0012は`group_aggregate_record`を`SHARE`ModeでLockし、1行でもあれば中断してSchemaを変えない。既存Dataのある環境のbackfillは別のOwner Decisionで扱う。[down](0012_group_actor_membership_index.down.sql)は索引が空の開発・Test環境だけで使い、表をLockして0件を確認してからDROPする。Data適用後はForward-fixする。
 
 鍵の具体Providerとkey-stateは持たない。書込は現行鍵版だけで、旧鍵版の行は次の置き換えで消える。Rotation用の再構築処理、本番Provider、Restoreの再構築はProduction Gateに残す。実PG検証は`test/group-actor-membership-index.integration.spec.ts`（中断・適用・再実行・Down、全遷移後の両索引一致、鍵故障と後続故障の全rollback、鍵版の置き換え）と、Retention削除後0件（`test/group-management-retention.integration.spec.ts`）で行う。
+
+## Version 13: 宛先索引（#334）
+
+[`0013_group_invitation_recipient_index.sql`](0013_group_invitation_recipient_index.sql)は[招待の公開契約ADR](../../../../docs/adr/recipient-invitation-public-contract.md)（#246）§5に従い、本人Pending一覧の候補列挙と受諾の事前認可だけに使う`group_invitation_recipient_index`を追加する。Migration番号は認証と共通の`app_schema_migrations`全体で13を使用する。
+
+| Table | 平文Inventoryと制約 | 保持/責務 |
+| --- | --- | --- |
+| `group_invitation_recipient_index` | Context単位の用途鍵`group-invitation-recipient-index/v1`による非空の宛先Actor digest、鍵版、Random Group ID、技術Timestamp。主キー`(actor_digest, digest_key_version, group_id)`、`group_id`副索引。invitationId、状態、期限、業務時刻は保存しない | `group_aggregate_record`へFK `ON DELETE CASCADE`。Retention削除と同じTransactionで消え、ADR #55 §7の0件確認の対象になる。唯一のState Writerが、GroupがActiveでPendingの宛先のうちActive Participantでない者を、同じTransactionで置き換える。期限では絞らない。認可の根拠にしない |
+
+宛先のActor subjectは暗号化Payload内にあり、既存Group行からSQLだけでは索引を作れない。0013は0012と同じく`group_aggregate_record`を`SHARE`ModeでLockし、1行でもあれば中断してSchemaを変えない。既存Dataのある環境のbackfillは別のOwner Decisionで扱う。[down](0013_group_invitation_recipient_index.down.sql)は索引が空の開発・Test環境だけで使い、表をLockして0件を確認してからDROPする。Data適用後はForward-fixする。
+
+鍵の具体Providerとkey-stateは持たない。書込は現行鍵版だけで、旧鍵版の行は次の置き換えで消える。開発用Composition（`dev/`）はこのMigrationを適用せず鍵も配らないので、Writerは宛先索引の表に触れず、宛先がいる保存を拒否する。開発Compositionへの接続は#338（追補ADRの承認後）、Rotation用の再構築処理、本番Provider、Restoreの再構築はProduction Gateに残す。実PG検証は`test/group-invitation-recipient-index.integration.spec.ts`（中断・適用・再実行・Down、全遷移後の集合、鍵版の置き換え、鍵故障と後続故障の全rollback、鍵未注入時、cascade）と、Retention削除後0件（`test/group-management-retention.integration.spec.ts`）で行う。

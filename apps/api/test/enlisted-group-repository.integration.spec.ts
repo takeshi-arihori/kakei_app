@@ -63,6 +63,10 @@ import {
   createTestGroupActorMembershipIndexKeys,
   groupActorMembershipIndexMigration,
 } from './support/group-actor-membership-index.js';
+import {
+  createTestGroupInvitationRecipientIndexKeys,
+  groupInvitationRecipientIndexMigration,
+} from './support/group-invitation-recipient-index.js';
 
 const url =
   process.env.TEST_DATABASE_URL ??
@@ -126,6 +130,7 @@ describe('GM実保存の認証Scope参加（認証owner/コードWriterだけ合
     );
     await applySqlMigrations(admin, [
       await groupActorMembershipIndexMigration(),
+      await groupInvitationRecipientIndexMigration(),
     ]);
     await admin.query(
       "UPDATE group_operation_locator_key_state SET current_key_version = 'locator-v1' WHERE id = 1",
@@ -223,6 +228,7 @@ describe('GM実保存の認証Scope参加（認証owner/コードWriterだけ合
       codec,
       accessIndexDigests: digests,
       membershipIndexKeys: createTestGroupActorMembershipIndexKeys(),
+      recipientIndexKeys: createTestGroupInvitationRecipientIndexKeys(),
       now: () => new Date(epoch),
     });
     const state = {

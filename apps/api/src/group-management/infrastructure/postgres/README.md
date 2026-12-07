@@ -8,6 +8,7 @@
 - [PostgresGroupRepository](group-repository.ts)はstandaloneのBEGIN/COMMIT/rollback/releaseと、Unique敗者の全rollback後の成功照会を所有する。COMMIT送信後の障害は接続を破棄し、確定失敗とせず同operationで照合する。
 - [State Writer](group-state-writer.ts)と[Preparer](group-record-preparer.ts)はoperation形式に依存せず、既存CAS/Policy版/現在行/追記履歴/在籍索引を共用する。
 - #309: 同じState Writerが、[Actor単位のGroup索引](../../../../../../docs/adr/group-actor-membership-index.md)`group_actor_membership_index`も既存の在籍索引と同じActor集合・同じTransactionで置き換える。digestはContext単位の`GroupActorMembershipIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値は保存全体を`Unavailable`にする。読取は下の#310の節。
+- #334: 同じState Writerが、[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引`group_invitation_recipient_index`も同じTransactionで置き換える。載せるのは、GroupがActiveで、Pendingの宛先のうち、そのGroupのActive Participantでない者（重複なし、期限では絞らない）で、Close・Archive・受諾・取消・Leave等の後も保存のたびに全置換する。digestは`GroupInvitationRecipientIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値・鍵版の混在は保存全体を`Unavailable`にする。鍵Portを注入しないComposition（開発Compositionは#338まで）は宛先索引の表に触れず、宛先が1人以上いる保存を`Unavailable`にする（fail-closed）。実PG検証は`test/group-invitation-recipient-index.integration.spec.ts`。読取は#336。
 - [共通Reader](group-read-repository.ts)はActor/opの全Command・全Group共通namespaceを読む。[operation codec](group-operation-record.ts)は旧payloadVersion1をbyte不変で使い、新payloadVersion2だけを追加する。Envelope/AAD/schemaVersionは既存形式を維持する。新旧actionの衝突は両側でMismatchにし、新actionを文字列fingerprintへ偽装しない。
 
 ## #310 自分のGroup一覧の読取
