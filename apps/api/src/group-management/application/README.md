@@ -71,4 +71,15 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 
 ## #334 宛先索引の鍵Port
 
-[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引は、本人Pending一覧の候補列挙と受諾の事前認可（#336）だけに使う射影で、認可の根拠にしない。Keyは`group-policy-digest.ts`の`invitationRecipientIndexDigestInput`（用途`group-invitation-recipient-index/v1`、宛先のActor subjectだけでGroupIdを含めない）とContext単位の`GroupInvitationRecipientIndexKeyPort`で作る。書込は`currentDigest`（現行鍵版だけ）、読取は`candidateDigests`（現行とRetiredの全候補）を使う。Group DEK・Group単位HMAC・locator・Actor単位Group索引・Audit鍵とMaterialを共有せず、用途の型が違うのでActor単位Group索引の鍵Portとは取り違えられない。書込は#334のState Writer（[Infrastructure README](../infrastructure/postgres/README.md)）、読取は#336が担当する。
+[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引は、本人Pending一覧の候補列挙（#352）と受諾の事前認可（#353）だけに使う射影で、認可の根拠にしない。Keyは`group-policy-digest.ts`の`invitationRecipientIndexDigestInput`（用途`group-invitation-recipient-index/v1`、宛先のActor subjectだけでGroupIdを含めない）とContext単位の`GroupInvitationRecipientIndexKeyPort`で作る。書込は`currentDigest`（現行鍵版だけ）、読取は`candidateDigests`（現行とRetiredの全候補）を使う。Group DEK・Group単位HMAC・locator・Actor単位Group索引・Audit鍵とMaterialを共有せず、用途の型が違うのでActor単位Group索引の鍵Portとは取り違えられない。書込は#334のState Writer（[Infrastructure README](../infrastructure/postgres/README.md)）、読取は#352の一覧（下の節）と#353の受諾の事前認可が担当する。
+
+## #352 本人宛てPending一覧のQuery
+
+[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§5の一覧の読取と§6の表示項目を、`use-cases/list-my-pending-invitations.ts`の`MyPendingInvitationQueryService.listMyPendingInvitations`が実装する。入力は認証で確立した宛先本人だけで、結果は`invitationId`、`groupId`、`groupVersion`、`invitedAt`、`expiresAt`、`activeParticipantCount`の6項目を`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。Group名や他人宛ての招待は返さず、Groupの閲覧権限にもならない。
+
+- `my-pending-invitation-list-read-port.ts`の`MyPendingInvitationListReadPort.readCandidates`へ50件を要求する。Portは1 Transactionで宛先索引のhitを`groupId`昇順に固定版で読み、Groupとその版、索引の候補が50件を超えたか（`moreCandidates`）を返す。Lock後に自分の索引行が消えていたGroupは、並行の受諾・取消等との競合として復号せずに除く。
+- 索引のhitは認可の根拠にしない。候補を読んだ後にClockを1回だけ読み、GroupがActive、自分がActive Participantでない、自分宛てのPendingがある、で再認可する。否のGroupは除いて`MyPendingInvitationListIntegrityAlertPort`へ`groupId`だけを通知する。自分宛てのPendingのうち`now >= expiryAt`のものは不整合ではないので、黙って除く（索引は期限で絞らない）。同じGroupの自分宛てPendingはそれぞれ1件として返す。
+- `hasMore`は、有効な招待が20件を超えたか、Portの`moreCandidates`で決める。
+- Portの`Unavailable`・例外、契約違反（50件の超過、`groupId`の重複、1以上の安全な整数でない版、真偽値でない`moreCandidates`）、Clockと通知の失敗は、一覧全体を`MyPendingInvitationListApplicationError('UNAVAILABLE')`にする。元の例外は原因として保持せず、messageにActorを含めない。
+
+`list-my-pending-invitations.spec.ts`はfake Portで対象・写像・期限の境界・除外と通知・並び・上限・`hasMore`・障害を検証し、実PGの読取は#352の`test/my-pending-invitation-list-reader.integration.spec.ts`で検証する。GraphQL公開は#337、開発Compositionへの接続は#338で、Security auditは書かない（ADR 5-audit）。

@@ -229,7 +229,7 @@ export interface GroupInvitationRecipientIndexKeyPort {
   ): Promise<GroupInvitationRecipientIndexCandidate>;
 
   /**
-   * 読取用（#336）。現行鍵とRetired鍵の全候補でdigestを作る。全候補missなら復号しない。
+   * 読取用（#352の一覧、#353の受諾の事前認可）。現行鍵とRetired鍵の全候補でdigestを作る。全候補missなら復号しない。
    * @param input `invitationRecipientIndexDigestInput`が作った固定入力。
    * @returns 鍵版ごとの候補。
    * @throws Error Provider障害。
