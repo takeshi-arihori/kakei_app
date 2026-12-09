@@ -250,6 +250,8 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
     pool = new Pool({
       connectionString: TEST_DATABASE_URL,
       options: `-c search_path=${schemaName}`,
+      // CIは結合Suiteをファイル並列で実行するので、Lockの待機をこのTestの接続だけで数える。
+      application_name: schemaName,
       max: 5,
     });
     await pool.query(
@@ -517,13 +519,15 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
   };
 
   /**
-   * 指定した数のSessionがLockを待つまで待つ。2つ目以降の待機者は先の待機者の後ろに並ぶので、
-   * Lockを持つ接続を直接の阻害元とは限らない。Testは直列に実行するので、DB内の待機数で数える。
+   * このTestの業務Poolの接続のうち、指定した数がLockを待つまで待つ。2つ目以降の待機者は先の
+   * 待機者の後ろに並ぶので、Lockを持つ接続が直接の阻害元とは限らない。並列に動く他のSuiteの
+   * 待機を数えないよう、Poolに付けた`application_name`で絞る。
    */
   const waitForWaiters = async (count: number) => {
     for (let attempt = 0; attempt < 300; attempt += 1) {
       const waiting = await admin.query(
-        'SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0',
+        'SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND cardinality(pg_blocking_pids(pid)) > 0',
+        [schemaName],
       );
       if (waiting.rowCount === count) return;
       await new Promise((resolveWait) => setTimeout(resolveWait, 10));
@@ -541,7 +545,10 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
     ]);
 
   describe('宛先でない者への非開示（AC-1、V04）', () => {
+    // 各Testで`me`を別GroupのPending宛先として索引に載せ、索引の照会がGroupで絞られている
+    // （どこかのGroupの宛先であるだけでは対象Groupを復号できない）ことを確かめる。
     it('他人宛てのPendingだけのGroupでは、期待版が合っていても違っていてもGroupを復号せずNOT_FOUNDにする', async () => {
+      const elsewhere = await groupInviting(me);
       const { groupId, invitations, version } = await groupInviting(other);
       readKeyCalls = 0;
 
@@ -560,10 +567,12 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
       expect(readKeyCalls).toBe(0);
       expect((await load(groupId)).version).toBe(version);
       expect(await isIndexed(groupId, other)).toBe(true);
+      expect(await isIndexed(elsewhere.groupId, me)).toBe(true);
       expectConnectionsReleased();
     });
 
     it('存在しないGroupでも同じNOT_FOUNDで、復号しない', async () => {
+      await groupInviting(me);
       readKeyCalls = 0;
 
       await expect(
@@ -579,6 +588,7 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
     });
 
     it('宛先でない者はGroupのLockを待たない（Lockを取らずに索引のmissで終わる）', async () => {
+      await groupInviting(me);
       const { groupId, invitations, version } = await groupInviting(other);
       const holder = await lockGroup(groupId);
       try {
@@ -600,6 +610,7 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
     });
 
     it('受諾して自分の索引行が消えた後、新しいoperationでの受諾は復号せずNOT_FOUNDにする', async () => {
+      await groupInviting(me);
       const { groupId, invitations, version } = await groupInviting(me);
       await accept({
         actorSubject: me,
@@ -690,6 +701,26 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
         }),
       ).resolves.toBe('NOT_FOUND');
       expect((await load(groupId)).version).toBe(version);
+    });
+
+    it('自分が宛先のGroupに、別Groupの自分宛ての招待IDを組み合わせるとNOT_FOUNDにし、どちらのGroupも変えない（V20）', async () => {
+      const target = await groupInviting(me);
+      const another = await groupInviting(me);
+
+      await expect(
+        acceptError({
+          actorSubject: me,
+          operationId: operation(),
+          groupId: target.groupId,
+          invitationId: another.invitations[0],
+          expectedVersion: target.version,
+        }),
+      ).resolves.toBe('NOT_FOUND');
+      for (const group of [target, another]) {
+        expect((await load(group.groupId)).version).toBe(group.version);
+        expect(await isIndexed(group.groupId, me)).toBe(true);
+      }
+      await expectNoLockLeft(target.groupId);
     });
 
     it('期限ちょうど（作成の7日後）の受諾はNOT_FOUNDにし、索引行は残る', async () => {
@@ -832,6 +863,8 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
 
   describe('Lock後の再照合（AC-6）', () => {
     it('Lockを待つ間に招待が取り消されて索引行が消えたら、Groupを復号せずNOT_FOUNDにする', async () => {
+      // 別Groupの宛先のままでも、対象Groupの索引行が消えたら復号しない（再照会のGroup絞り込み）。
+      const elsewhere = await groupInviting(me);
       const { groupId, invitations, version } = await groupInviting(me);
       const current = await load(groupId);
       const cancelledAt = at(4);
@@ -881,6 +914,7 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
       expect(readKeyCalls).toBe(0);
       expect((await load(groupId)).version).toBe(version + 1);
       expect(await isIndexed(groupId, me)).toBe(false);
+      expect(await isIndexed(elsewhere.groupId, me)).toBe(true);
     });
 
     it('Lockを待つ間に別の招待で版が進み、自分の索引行が残っていればCONFLICTにする', async () => {
@@ -1016,6 +1050,44 @@ describe('PostgresRecipientInvitationAcceptance（#353）', () => {
       expect(await isIndexed(second.groupId, me)).toBe(true);
       expect(unavailableSignals).toBe(0);
       await expectNoLockLeft(second.groupId);
+    });
+
+    it('別operationの受諾が並行してLockを待つと、一方が保存し、後の受諾は索引行の消失でNOT_FOUNDになり二重に参加しない', async () => {
+      const { groupId, invitations, version } = await groupInviting(me);
+      const outcome = (operationId: OperationId) =>
+        accept({
+          actorSubject: me,
+          operationId,
+          groupId,
+          invitationId: invitations[0],
+          expectedVersion: version,
+        }).then(
+          ({ kind }) => kind,
+          (error: unknown) =>
+            error instanceof RecipientInvitationAcceptanceApplicationError
+              ? error.code
+              : 'unexpected',
+        );
+      const holder = await lockGroup(groupId);
+      let results: Promise<string[]>;
+      try {
+        results = Promise.all([outcome(operation()), outcome(operation())]);
+        await waitForWaiters(2);
+      } finally {
+        await holder.query('ROLLBACK');
+        holder.release();
+      }
+
+      expect((await results).sort()).toEqual([
+        'InvitationAccepted',
+        'NOT_FOUND',
+      ]);
+      const saved = await load(groupId);
+      expect(saved.version).toBe(version + 1);
+      expect(
+        saved.group.participants.filter(({ subject }) => subject.equals(me)),
+      ).toHaveLength(1);
+      expect(await isIndexed(groupId, me)).toBe(false);
     });
 
     it('同じoperationの受諾が並行してLockを待つと、一方が保存し他方は保存済みの結果へ収束する', async () => {

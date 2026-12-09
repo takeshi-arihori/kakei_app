@@ -56,10 +56,10 @@
 
 `test/recipient-invitation-acceptance.integration.spec.ts`は実PostgreSQLで次を検証する。
 
-- 非宛先: Groupの復号0、GroupのLockを待たないこと、期待版によらない`NOT_FOUND`
-- 宛先: Retired鍵版、受諾の保存と自分の索引行だけの削除
+- 非宛先（別Groupの宛先である場合を含む）: Groupの復号0、GroupのLockを待たないこと、期待版によらない`NOT_FOUND`
+- 宛先: Retired鍵版、受諾の保存と自分の索引行だけの削除、別Groupの自分宛て招待IDの組み合わせ（V20）
 - 再送: Mismatch、内部Commandとの共通namespace
-- 2接続でのLock後の競合: 取消、版の進行、削除、同じoperationの並行、別Groupでのlocator競合
+- 2接続でのLock後の競合: 取消、版の進行、削除、別operationの受諾、同じoperationの並行、別Groupでのlocator競合
 - 障害: 鍵・復号・保存・COMMIT前後・ROLLBACKの障害でのrollback、Lockの解放、接続の破棄
 - `decide`: 例外の扱い、事前認可外の計画の拒否
 
