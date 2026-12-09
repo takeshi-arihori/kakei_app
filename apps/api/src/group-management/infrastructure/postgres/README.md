@@ -8,7 +8,7 @@
 - [PostgresGroupRepository](group-repository.ts)はstandaloneのBEGIN/COMMIT/rollback/releaseと、Unique敗者の全rollback後の成功照会を所有する。COMMIT送信後の障害は接続を破棄し、確定失敗とせず同operationで照合する。
 - [State Writer](group-state-writer.ts)と[Preparer](group-record-preparer.ts)はoperation形式に依存せず、既存CAS/Policy版/現在行/追記履歴/在籍索引を共用する。
 - #309: 同じState Writerが、[Actor単位のGroup索引](../../../../../../docs/adr/group-actor-membership-index.md)`group_actor_membership_index`も既存の在籍索引と同じActor集合・同じTransactionで置き換える。digestはContext単位の`GroupActorMembershipIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値は保存全体を`Unavailable`にする。読取は下の#310の節。
-- #334: 同じState Writerが、[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引`group_invitation_recipient_index`も同じTransactionで置き換える。載せるのは、GroupがActiveで、Pendingの宛先のうち、そのGroupのActive Participantでない者（重複なし、期限では絞らない）で、Close・Archive・受諾・取消・Leave等の後も保存のたびに全置換する。digestは`GroupInvitationRecipientIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値・鍵版の混在は保存全体を`Unavailable`にする。鍵Portを注入しないComposition（開発Compositionは#338まで）は宛先索引の表に触れず、宛先が1人以上いる保存を`Unavailable`にする（fail-closed）。実PG検証は`test/group-invitation-recipient-index.integration.spec.ts`。一覧の読取は下の#352の節、受諾の事前認可は#353。
+- #334: 同じState Writerが、[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引`group_invitation_recipient_index`も同じTransactionで置き換える。載せるのは、GroupがActiveで、Pendingの宛先のうち、そのGroupのActive Participantでない者（重複なし、期限では絞らない）で、Close・Archive・受諾・取消・Leave等の後も保存のたびに全置換する。digestは`GroupInvitationRecipientIndexKeyPort.currentDigest`（現行鍵版だけ）で作り、GroupIdを入力に含めない。鍵の失敗・不正値・鍵版の混在は保存全体を`Unavailable`にする。鍵Portを注入しないComposition（開発Compositionは#338まで）は宛先索引の表に触れず、宛先が1人以上いる保存を`Unavailable`にする（fail-closed）。実PG検証は`test/group-invitation-recipient-index.integration.spec.ts`。一覧の読取は下の#352の節、受諾の事前認可は下の#353の節。
 - [共通Reader](group-read-repository.ts)はActor/opの全Command・全Group共通namespaceを読む。[operation codec](group-operation-record.ts)は旧payloadVersion1をbyte不変で使い、新payloadVersion2だけを追加する。Envelope/AAD/schemaVersionは既存形式を維持する。新旧actionの衝突は両側でMismatchにし、新actionを文字列fingerprintへ偽装しない。
 
 ## #310 自分のGroup一覧の読取
@@ -40,6 +40,28 @@
 宛先・Pending・期限・GroupのActive・自分がActive Participantでないことの再認可はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../my-pending-invitation-list-integrity-alert.ts)が固定の種別と`groupId`だけをCompositionの通知先へ渡す。障害は一覧全体を`Unavailable`にしてrollbackする。Security auditは書かない（ADR 5-audit）。開発Compositionへの接続は#338。
 
 `test/my-pending-invitation-list-reader.integration.spec.ts`は実PostgreSQLで、miss時の復号0、他Actor宛てだけのGroupの非開示、Use Caseを通した6項目と期限切れの除外、索引の保存時刻による候補の選択と`moreCandidates`、50件を超えたときの復号件数、Retired鍵版、2接続でのLock後の競合除外（取消・受諾・削除）とcommit後の版、索引の不整合時の除外と通知、各障害の全体失敗と、読取とは別のSessionから見たLock解放を検証する。`my-pending-invitation-list-reader.spec.ts`は件数上限・鍵の失敗で接続を取らないことと、rollback失敗時の接続破棄を検証する。
+
+## #353 受諾の事前認可
+
+[`PostgresRecipientInvitationAcceptance`](recipient-invitation-acceptance.ts)が[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5 受諾の事前認可に従い、Applicationの`RecipientInvitationAcceptancePort`を実装する。業務Poolの接続と1 TransactionのBEGIN／COMMIT／ROLLBACK／releaseを所有し、保存は[共通kernel](group-commit-kernel.ts)とState Writerを使う（自分の宛先索引行の削除もState Writerが同じTransactionで行う）。認証Poolは扱わない。
+
+1. 宛先索引の鍵Portの`candidateDigests`で現行＋Retiredの全候補digestを得る。候補の検証と、鍵Providerの待機中に接続を取らないことは#310・#352と同じ。鍵の障害で`Unavailable`を返しても、Applicationの結果不明の照合が保存済みの成功を返す。
+2. kernelの`prepare`でlocatorの鍵世代を`FOR SHARE`で固定し、同じoperationの保存成功を共通Readerで照合する。同じ内容なら`Replayed`、別内容・別actionなら`OperationMismatch`にする（受諾後に自分の索引行が消えていても再送を返す）。
+3. 全候補のOR条件で、そのGroupの自分の`group_invitation_recipient_index`行を照会する。missならGroupをLockも復号もせず`NotRecipient`にする。
+4. Groupを`FOR UPDATE`で固定し、同じ候補で索引を再照会する。Groupの削除や索引行の消失（並行の取消・受諾・Close等）なら、まず保存成功を再照合して並行した同じoperationの成功へ収束させ、無ければ復号せず`NotRecipient`にする。
+5. Groupを復号し、固定した`aggregate_version`／`access_policy_version`と一致することを確かめ、Applicationの`decide`をLock中に同期で呼ぶ。拒否は保存せず`Rejected`、例外は保存せず`Unavailable`にする。
+6. 受諾計画が事前認可したGroup・Actor・`operationId`・fingerprintと一致し、結果が受諾であることを確かめ、kernelの`stage`で状態・履歴・索引・operation・locatorを保存してCOMMITする。計画の期待版はLock中のGroupに対するCASが、結果のGroupは保存するGroupとの一致をState Writerが強制する。
+
+同じ`operationId`を別Groupの受諾で並行に使い、locatorの一意制約で後になった場合は、全rollback後に勝者を照合し、同じ内容なら`Replayed`、別内容なら`OperationMismatch`にする。鍵・接続・SQL・Lock・復号・版の不一致・保存の失敗は全rollbackして`Unavailable`にし、入力を含まない通知だけを送る。rollbackに失敗した接続と、COMMIT送信後に失敗した接続はPoolへ戻さず破棄する（後者は結果不明として、Applicationが`findOperation`で照合する）。Lock timeout等のTransaction設定はPoolを作るCompositionが持つ。Security auditとAlertは書かない（#353のDecision Check）。開発Compositionへの接続は#338。
+
+`test/recipient-invitation-acceptance.integration.spec.ts`は実PostgreSQLで次を検証する。
+
+- 非宛先: Groupの復号0、GroupのLockを待たないこと、期待版によらない`NOT_FOUND`
+- 宛先: Retired鍵版、受諾の保存と自分の索引行だけの削除
+- 再送: Mismatch、内部Commandとの共通namespace
+- 2接続でのLock後の競合: 取消、版の進行、削除、同じoperationの並行、別Groupでのlocator競合
+- 障害: 鍵・復号・保存・COMMIT前後・ROLLBACKの障害でのrollback、Lockの解放、接続の破棄
+- `decide`: 例外の扱い、事前認可外の計画の拒否
 
 ## 認証Scopeへの参加
 
