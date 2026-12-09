@@ -71,7 +71,7 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 
 ## #334 宛先索引の鍵Port
 
-[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引は、本人Pending一覧の候補列挙（#352）と受諾の事前認可（#353）だけに使う射影で、認可の根拠にしない。Keyは`group-policy-digest.ts`の`invitationRecipientIndexDigestInput`（用途`group-invitation-recipient-index/v1`、宛先のActor subjectだけでGroupIdを含めない）とContext単位の`GroupInvitationRecipientIndexKeyPort`で作る。書込は`currentDigest`（現行鍵版だけ）、読取は`candidateDigests`（現行とRetiredの全候補）を使う。Group DEK・Group単位HMAC・locator・Actor単位Group索引・Audit鍵とMaterialを共有せず、用途の型が違うのでActor単位Group索引の鍵Portとは取り違えられない。書込は#334のState Writer（[Infrastructure README](../infrastructure/postgres/README.md)）、読取は#352の一覧（下の節）と#353の受諾の事前認可が担当する。
+[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§5の宛先索引は、本人Pending一覧の候補列挙（#352）と受諾の事前認可（#353）だけに使う射影で、認可の根拠にしない。Keyは`group-policy-digest.ts`の`invitationRecipientIndexDigestInput`（用途`group-invitation-recipient-index/v1`、宛先のActor subjectだけでGroupIdを含めない）とContext単位の`GroupInvitationRecipientIndexKeyPort`で作る。書込は`currentDigest`（現行鍵版だけ）、読取は`candidateDigests`（現行とRetiredの全候補）を使う。Group DEK・Group単位HMAC・locator・Actor単位Group索引・Audit鍵とMaterialを共有せず、用途の型が違うのでActor単位Group索引の鍵Portとは取り違えられない。書込は#334のState Writer（[Infrastructure README](../infrastructure/postgres/README.md)）、読取は#352の一覧と#353の受諾の事前認可（どちらも下の節）が担当する。
 
 ## #352 本人宛てPending一覧のQuery
 
@@ -83,3 +83,17 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - Portの`Unavailable`・例外、契約違反（50件の超過、`groupId`の重複、1以上の安全な整数でない版、真偽値でない`moreCandidates`）、Clockと通知の失敗は、一覧全体を`MyPendingInvitationListApplicationError('UNAVAILABLE')`にする。元の例外は原因として保持せず、messageにActorを含めない。
 
 `list-my-pending-invitations.spec.ts`はfake Portで対象・写像・期限の境界・除外と通知・並び・上限・`hasMore`・障害を検証し、実PGの読取は#352の`test/my-pending-invitation-list-reader.integration.spec.ts`で検証する。GraphQL公開は#337、開発Compositionへの接続は#338で、Security auditは書かない（ADR 5-audit）。
+
+## #353 公開経路の受諾と事前認可
+
+[招待の公開契約ADR](../../../../../docs/adr/recipient-invitation-public-contract.md)§3の受諾のErrorと§5の受諾の事前認可を、`use-cases/accept-recipient-invitation.ts`の`RecipientInvitationAcceptanceService.accept`が実装する。入力は認証で確立した宛先本人、`operationId`、`groupId`、`invitationId`、本人Pending一覧で得た期待版である。内部Commandの`GroupCommandService.acceptInvitation`は宛先索引で事前認可せず、非宛先にもGroupを復号して`CONFLICT`を返すので、公開経路へ接続しない。
+
+- 期待版が1以上の安全な整数でなければ、I/Oの前に`INVALID_EXPECTED_VERSION`にする。
+- fingerprintは内部Commandと共通の`acceptInvitationFingerprint`で作り、Actor内・全Command共通のnamespaceで再送とMismatchを判定する。内部Commandで保存した同じ内容の受諾も再送として返す。
+- `recipient-invitation-acceptance-port.ts`の`RecipientInvitationAcceptancePort.acceptAsRecipient`は1 Transactionで、成功再送の照合、宛先索引の照会（missなら復号せず`NotRecipient`）、`FOR UPDATE`と索引の再照会（missなら成功再送を再照合し、無ければ`NotRecipient`）、復号と固定版の確認を行い、Lock中に同期の`decide`を呼ぶ。
+- `decide`は版の照合をDomainより前に置き（不一致は`CONFLICT`。#36の内部Commandと同じ順）、一致した場合だけParticipantIdとClockを1回ずつ得て、Domainの`acceptInvitation`で判断する。Groupが非Active、Invitationの不在・Pendingでない・期限切れ（`now >= expiryAt`）・他人宛て、Active Participantの上限（4人）、自分がすでにActive Participant、は`NOT_FOUND`にまとめる。ADRに列挙のない拒否（招待より前の時刻、ParticipantIdの衝突、Clock・ID生成の失敗）は`UNAVAILABLE`にする（#353のDecision Check）。
+- 宛先索引でhitしない者は、期待版が違っても`CONFLICT`ではなく`NOT_FOUND`にする。拒否は確定した失敗なので、結果不明の照合をしない。
+- Portの`Unavailable`・例外（COMMIT結果不明を含む）は、同じoperationの保存成功を`findOperation`で1回だけ照合する。見つかればその結果、別内容・別actionなら`OPERATION_MISMATCH`、無い・読めないなら`UNAVAILABLE`にする。新規処理は再実行しない。
+- Errorのmessageと原因にActor・Group・Invitation・digestを含めない。Security auditとAlertは書かない（既存の受諾Commandと同じで、ADRはAlertを一覧だけに定める。#353のDecision Check）。
+
+`accept-recipient-invitation.spec.ts`はfake Portで入力検査、fingerprintの共有、判断の順序と写像、Clockの読取、再送、結果不明の照合を検証する。PostgreSQLの事前認可・Lock・競合は`test/recipient-invitation-acceptance.integration.spec.ts`で実PG検証する。GraphQL `acceptInvitation`での公開は#337、開発Compositionへの接続は#338。

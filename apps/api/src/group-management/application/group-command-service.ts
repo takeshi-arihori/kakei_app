@@ -105,6 +105,29 @@ export type AcceptInvitationCommand = Readonly<{
   expectedVersion: number;
 }>;
 
+/**
+ * 受諾Commandの再送照合に使うfingerprint。内部Command（`GroupCommandService.acceptInvitation`）と
+ * 公開経路の受諾（`RecipientInvitationAcceptanceService`）が同じ値を使い、Actor内・全Command共通の
+ * namespaceで再送とMismatchを判定する。形式を変えると保存済みの受諾を再送できなくなる。
+ * @param groupId 受諾するInvitationのGroup。
+ * @param invitationId 受諾するInvitation。
+ * @param expectedVersion Clientが期待したGroupの版。
+ * @returns 既存の文字列形式のfingerprint。
+ */
+export const acceptInvitationFingerprint = (
+  groupId: GroupId,
+  invitationId: InvitationId,
+  expectedVersion: number,
+): CommandFingerprint =>
+  CommandFingerprint.from(
+    JSON.stringify([
+      'AcceptInvitation',
+      groupId.value,
+      invitationId.value,
+      expectedVersion,
+    ]),
+  );
+
 export type StartGroupClosingCommand = Readonly<{
   actorSubject: ActorSubject;
   operationId: OperationId;
@@ -422,16 +445,24 @@ export class GroupCommandService {
     return this.expectResultKind(result, ['InvitationCancelled']);
   }
 
+  /**
+   * 内部Commandとしての受諾。宛先索引による事前認可をせず、非宛先にもGroupを復号して版の
+   * 不一致を`CONFLICT`で返すので、公開経路へ接続しない。公開経路の受諾は
+   * `RecipientInvitationAcceptanceService`（#353）を使う。
+   * @param command 受諾するActor、operation、Group、Invitation、期待版。
+   * @returns 保存または再送した受諾の結果。
+   * @throws GroupCommandApplicationError 期待版の形式、Groupの不在、版の不一致、Mismatch、障害。
+   * @throws GroupInvariantViolation Domainが受諾を拒否した場合。
+   */
   async acceptInvitation(
     command: AcceptInvitationCommand,
   ): Promise<InvitationAcceptedResult> {
     this.assertExpectedVersion(command.expectedVersion);
-    const fingerprint = this.fingerprint([
-      'AcceptInvitation',
-      command.groupId.value,
-      command.invitationId.value,
+    const fingerprint = acceptInvitationFingerprint(
+      command.groupId,
+      command.invitationId,
       command.expectedVersion,
-    ]);
+    );
     const replay = await this.findReplay(command, fingerprint);
     if (replay !== null) {
       return this.expectResultKind(replay, ['InvitationAccepted']);
