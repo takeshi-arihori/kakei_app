@@ -11,7 +11,7 @@ import {
 const requestId = '6f1c2f8e-3b1a-4c5d-9e7f-0a1b2c3d4e5f';
 
 describe('公開GraphQL Error', () => {
-  it('許可codeは8種類に限る', () => {
+  it('許可codeは9種類に限る', () => {
     expect(PUBLIC_GRAPHQL_ERROR_CODES).toEqual([
       'INVALID_REQUEST',
       'REQUEST_REJECTED',
@@ -21,6 +21,7 @@ describe('公開GraphQL Error', () => {
       'OPERATION_MISMATCH',
       'INVALID_INPUT',
       'SERVICE_UNAVAILABLE',
+      'RATE_LIMITED',
     ]);
   });
 

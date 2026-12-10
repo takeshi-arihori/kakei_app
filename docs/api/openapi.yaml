@@ -63,7 +63,7 @@ paths:
 
         the actor only from the server-side session and run inside a per-operation
 
-        activity lease. Errors expose only one of eight codes, a fixed message and a
+        activity lease. Errors expose only one of nine codes, a fixed message and a
 
         server request id. All responses are no-store and never set or clear cookies
 
@@ -90,8 +90,9 @@ paths:
         '200':
           description: GraphQL response envelope; inspect errors before data. Execution-time
             errors (AUTHENTICATION_REQUIRED, NOT_FOUND, CONFLICT, OPERATION_MISMATCH,
-            INVALID_INPUT, SERVICE_UNAVAILABLE, and REQUEST_REJECTED for a CSRF mismatch
-            inside the lease) are returned here with data.
+            INVALID_INPUT, SERVICE_UNAVAILABLE, RATE_LIMITED for an exceeded invitation
+            operation budget without any wait time, and REQUEST_REJECTED for a CSRF
+            mismatch inside the lease) are returned here with data.
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
@@ -506,6 +507,7 @@ components:
                       - OPERATION_MISMATCH
                       - INVALID_INPUT
                       - SERVICE_UNAVAILABLE
+                      - RATE_LIMITED
                   requestId:
                     type: string
                     format: uuid
