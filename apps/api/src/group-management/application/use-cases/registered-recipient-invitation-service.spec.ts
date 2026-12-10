@@ -79,6 +79,7 @@ const setup = () => {
     target = recipient,
     authenticated = true,
     csrfRejected = false,
+    rateLimited = false,
     available = true,
     current = 'v1',
     loss: 'before' | 'after' | null = null;
@@ -190,6 +191,7 @@ const setup = () => {
   ) => {
     useCalls(secret, input, clock);
     if (csrfRejected) return { status: 'csrf-rejected' };
+    if (rateLimited) return { status: 'rate-limited' };
     if (!authenticated) return { status: 'unauthenticated' };
     const who = Object.freeze({
       actorSubject: caller,
@@ -296,6 +298,9 @@ const setup = () => {
     },
     set authenticated(value: boolean) {
       authenticated = value;
+    },
+    set rateLimited(value: boolean) {
+      rateLimited = value;
     },
     set csrfRejected(value: boolean) {
       csrfRejected = value;
@@ -537,6 +542,18 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
     });
     expect(f.useCalls).toHaveBeenCalledTimes(1);
     expect(f.useCalls.mock.calls[0][0]).toBe(command.credential);
+    expect(f.repository.loadForInvitation).not.toHaveBeenCalled();
+    expect(f.repository.findOperation).not.toHaveBeenCalled();
+    expect(f.consume).not.toHaveBeenCalled();
+  });
+  it('leaseのRate超過をそのまま返し、Groupを読まず再送照合も消費もしない', async () => {
+    const f = setup();
+    f.rateLimited = true;
+    const command = f.command();
+    expect(await f.service.create(command)).toEqual({
+      status: 'rate-limited',
+    });
+    expect(f.useCalls).toHaveBeenCalledTimes(1);
     expect(f.repository.loadForInvitation).not.toHaveBeenCalled();
     expect(f.repository.findOperation).not.toHaveBeenCalled();
     expect(f.consume).not.toHaveBeenCalled();

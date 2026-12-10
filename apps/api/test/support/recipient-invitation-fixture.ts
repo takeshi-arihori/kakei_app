@@ -205,6 +205,8 @@ export class RecipientInvitationFixture {
     typeof createRecipientInvitationRuntime
   >;
   /** 同じ実能力を負例だけのCompositionへ渡すTest用設定。 */ runtimeOptions!: RecipientInvitationRuntimeOptions;
+  /** 招待Rateの予約（操作/Actor）。実予算は`invitation-rate`と`recipient-code-leases`の結合Testで検証し、ここでは常に許可する。 */ readonly reservations: string[] =
+    [];
   /** 通常Group Commandを競合として実行する実Repository。 */ standalone!: PostgresGroupRepository;
   /** 実Group遷移を作る既存Application。 */ commands!: GroupCommandService;
   /** 宛先索引の現行鍵。索引行のdigestをTestから再計算する（#334）。 */ readonly recipientIndexKeys =
@@ -327,6 +329,7 @@ export class RecipientInvitationFixture {
     this.now = Date.parse('2026-11-01T00:00:00Z');
     this.sqls = [];
     this.released = [];
+    this.reservations.length = 0;
     this.intercept = (_e, run) => run();
     this.alerts = vi.fn();
     this.codeMaterials.clear();
@@ -604,6 +607,12 @@ export class RecipientInvitationFixture {
       proof: this.proof,
       nextInvitationId: () => InvitationId.from(randomUUID()),
       clock: this.clock,
+      rate: {
+        reserve: (operation, actorSubject) => {
+          this.reservations.push(`${operation}/${actorSubject}`);
+          return Promise.resolve({ status: 'allowed' });
+        },
+      },
       limits: {
         lockTimeoutMs: 1500,
         statementTimeoutMs: 3000,
@@ -807,6 +816,7 @@ export class RecipientInvitationFixture {
       ...o.authentication,
       limits: o.limits,
       consume,
+      rate: o.rate,
       onAlert: this.alerts,
     });
     return { scopes, repository, leases };

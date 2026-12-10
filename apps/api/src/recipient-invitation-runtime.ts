@@ -6,6 +6,7 @@ import {
 } from './group-management/infrastructure/postgres/enlisted-group-repository.js';
 import type { InvitationId } from './group-management/domain/group.js';
 import type { AuthenticationClock } from './shared/application/authentication/authentication-ports.js';
+import type { InvitationRate } from './shared/application/authentication/invitation-rate-ports.js';
 import type { RecipientCodeSessionPort } from './shared/application/authentication/recipient-code-ports.js';
 import { createAuthenticationTransactionScopes } from './shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import { createRecipientCodeTransactionScopes } from './shared/infrastructure/authentication/postgres/recipient-code-transaction-scopes.js';
@@ -34,6 +35,7 @@ export interface RecipientInvitationRuntimeOptions {
   /** コードRecord MAC/検索鍵と独立したGM再送proof。 */ readonly proof: RecipientCodeRequestProofPort;
   /** Clientから渡さないServer側Invitation ID生成。 */ readonly nextInvitationId: () => InvitationId;
   /** Group Lock後/serialize前/commit前で共通に再取得するClock。 */ readonly clock: AuthenticationClock;
+  /** 招待操作のResource予算。leaseが接続を保持したまま予約するので、`pool`と別のPoolを使うAdapterを渡す。 */ readonly rate: InvitationRate;
   /** 具体運用値は利用先が明示する。 */ readonly limits: Omit<
     AuthenticationTransactionLimits,
     'signal'
@@ -86,6 +88,7 @@ export const createRecipientInvitationRuntime = (
     crypto,
     limits: options.limits,
     consume,
+    rate: options.rate,
     onAlert: report,
   });
   const store = createPostgresRecipientCodeStore({

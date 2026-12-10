@@ -48,6 +48,12 @@ GM key-state準備/保存証跡と認証の消費WriterはInfrastructure/Composi
 
 `RecipientCodeSessionPort`・`RecipientCodeSessionLeasePort`の本人性の入力は、Session秘密値の文字列ではなく`session-credential.ts`の`SessionCredential`とする。正規形（32 byteを表すbase64url 43文字）のSession秘密値と任意のCSRF Tokenだけを受け付け、値はModule内のWeakMapに置いて列挙・JSON・文字列化・Copyで外へ出さない。開けるのは専用lease Adapterだけで、PresentationやGM Applicationは中身を読まずに渡す。本物のhandleかどうかは`isSessionCredential`で中身を開かずに確かめる。変更系（`withActor`と`use`の各lease）はCSRF Tokenを必須とし（Tokenがなければ接続前に拒否する）、有効Sessionの確認後、Callbackより前にCSRFを照合し、不一致なら型付きの`RecipientCodeCsrfRejected`（`csrf-rejected`）を返す。状態確認の`inspectActor`はCSRFを照合しない。公開契約は[ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)、実PG検証は[認証保存README](../../infrastructure/authentication/postgres/README.md#239-コード専用session-lease)へTraceする。
 
+## 招待操作のRate予約（#332）
+
+`invitation-rate-ports.ts`の`InvitationRate.reserve(operation, actorSubject, signal)`は、[ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§7の招待6操作（`recipient-code-issue`・`recipient-code-inspect`・`recipient-code-revoke`・`recipient-code-use`・`pending-invitation-list`・`invitation-accept`）の予算を、本人性を確立したActorについて1回予約する。結果は`allowed`・`limited`・`unavailable`の3つで、待ち時間を返さない。実装は[認証保存README](../../infrastructure/authentication/postgres/README.md#招待操作のrate332)の`createPostgresInvitationRate`。
+
+`RecipientCodeSessionLeasePort`は予約する操作を引数で受ける（`withActor`は発行か取消、`inspectActor`は状態確認か、業務でない拒否Audit用の`null`）。`use`はpreflightのleaseだけで`recipient-code-use`を予約する。超過は型付きの`RecipientCodeRateLimited`（`rate-limited`）で、`RecipientCodeSessionPort`の発行・取消・状態確認・`use`と、GMのコード入力Use Caseがそのまま返す。公開code`RATE_LIMITED`への写像と、一覧・受諾の`AuthenticatedOperation`への予約は#335が行う。
+
 ## 内部共通commit（#243）
 
 `RecipientCodeSessionPort.use`は任意のAbortSignalを実leaseへ渡せる。GM型/SQLを共有Applicationへ追加せず、[内部Composition](../../../recipient-invitation-runtime.ts)が実lease/消費Writer/GM Serviceを同registryで接続する。消費Policyは一度の終端計画だけを返し、新MAC/CAS/両Audit/commitを自ら実行しない。実PG検証は[認証保存README](../../infrastructure/authentication/postgres/README.md#243-実コード消費と内部composition)へTraceする。#244/#245の保守/復旧、#246以降の公開契約と本番Gateは残る。

@@ -131,6 +131,8 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
   const materials = new Map<string, Uint8Array>();
   const allocated = new Map<string, number>();
   const alerts = vi.fn();
+  // 招待Rateは常に許可し、予約した操作/Actorだけを記録する（実予算はlease結合Testで検証する）。
+  const reservations: string[] = [];
   const sqls: { sql: string; values: unknown[]; pid: number }[] = [];
   const serializedBodies: string[] = [];
   const provision = (
@@ -231,15 +233,22 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
         transactionTimeoutMs: 10000,
       },
       consume: () => Promise.reject(new Error('GMなし')),
+      rate: {
+        reserve: (operation, actorSubject) => {
+          reservations.push(`${operation}/${actorSubject}`);
+          return Promise.resolve({ status: 'allowed' });
+        },
+      },
       onAlert: alerts,
     });
     const observedLeases: Pick<
       RecipientCodeSessionLeasePort,
       'withActor' | 'inspectActor'
     > = {
-      withActor: (credential, clock, callback, signal) =>
+      withActor: (credential, reservation, clock, callback, signal) =>
         leases.withActor(
           credential,
+          reservation,
           clock,
           async (caller, scope) => {
             const value = await callback(caller, scope);
@@ -399,6 +408,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     alerts.mockReset();
     sqls.length = 0;
     serializedBodies.length = 0;
+    reservations.length = 0;
     materials.clear();
     allocated.clear();
     now = 1_000_000;
@@ -545,6 +555,11 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     await store.inspect(credential(10), clock);
     expect(await session()).toEqual(before);
     expect((await rows())[0].expiresAt).toBe(issued.expiresAt);
+    expect(reservations).toEqual([
+      `recipient-code-inspect/${caller}`,
+      `recipient-code-issue/${caller}`,
+      `recipient-code-inspect/${caller}`,
+    ]);
   });
   it('本人取消は一回終端化し、終端/清掃後/他人/不存在を同じAlreadyInactiveにする', async () => {
     const issued = await issue();
@@ -553,6 +568,7 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
     });
     expect((await rows())[0].status).toBe('revoked');
     expect(await crypto.verifyRecord((await rows())[0])).toBe(true);
+    expect(reservations.at(-1)).toBe(`recipient-code-revoke/${caller}`);
     for (const id of [issued.codeId, randomUUID()])
       expect(await store.revoke(credential(10), id, clock)).toEqual({
         status: 'already-inactive',
@@ -767,6 +783,11 @@ describe('コード管理Storeの実PG17原子性 #240（GMと公開経路なし
       expect(await rows()).toEqual(before);
       expect(await session()).toEqual(beforeSession);
       expect((await audits()).some((r) => r.decision === 'deny')).toBe(true);
+      // 拒否Auditの状態確認leaseは予約しない。予約は発行2回だけ。
+      expect(reservations).toEqual([
+        `recipient-code-issue/${caller}`,
+        `recipient-code-issue/${caller}`,
+      ]);
       expect(
         alerts.mock.calls.every(([v]) =>
           JSON.stringify(v).match(

@@ -466,7 +466,13 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
         e.sql.includes('UPDATE authentication.recipient_code'),
       ),
     ).toHaveLength(1);
+    // #332: 回復のleaseを経ても予約は1回。成功再送も1回として数える。
+    const uses = () =>
+      f.reservations.filter((r) => r.startsWith('recipient-code-use/'));
+    expect(f.reservations[0]).toMatch(/^recipient-code-issue\//);
+    expect(uses()).toHaveLength(1);
     expect(await f.runtime.create(input)).toEqual(result);
+    expect(uses()).toHaveLength(2);
   });
 
   it('COMMIT送信前の障害は確実rollback、回復照会で新規処理を再実行しない', async () => {

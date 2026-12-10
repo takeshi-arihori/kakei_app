@@ -15,6 +15,7 @@ import type {
 import type {
   RecipientCodeSessionPort,
   RecipientCodeCsrfRejected,
+  RecipientCodeRateLimited,
   RecipientCodeUnavailableToActor,
 } from '../../../shared/application/authentication/recipient-code-ports.js';
 import {
@@ -145,7 +146,7 @@ export class RegisteredRecipientInvitationService {
   /**
    * @param command Client入力をfactsと区別して同期固定する。原値/Role/Actorを成功結果へ入れない。
    * @param signal 任意の中断。専用leaseが受付終了と接続破棄を所有する。
-   * @returns commit確認後の最小本文、未認証/CSRF拒否/存在非開示の拒否/結果不明を含む障害。
+   * @returns commit確認後の最小本文、未認証/CSRF拒否/Rate超過/存在非開示の拒否/結果不明を含む障害。
    * @throws GroupCommandApplicationError 入力形/期待版不正。Callbackの業務拒否/障害はlease ownerへ委譲する。
    */
   async create(
@@ -155,6 +156,7 @@ export class RegisteredRecipientInvitationService {
     | AuthenticatedActorResult<AuthenticationSerializedValue>
     | RecipientCodeUnavailableToActor
     | RecipientCodeCsrfRejected
+    | RecipientCodeRateLimited
   > {
     const input = snapshot(command);
     const { repository, proof, clock } = this.options;

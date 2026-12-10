@@ -30,6 +30,7 @@ import type {
 } from '../src/shared/application/authentication/recipient-code-crypto-ports.js';
 import type { RecipientCodeRecord } from '../src/shared/application/authentication/recipient-code-record.js';
 import type { RecipientCodeUseCallbacks } from '../src/shared/application/authentication/recipient-code-ports.js';
+import type { InvitationRate } from '../src/shared/application/authentication/invitation-rate-ports.js';
 import { SessionCredential } from '../src/shared/application/authentication/session-credential.js';
 import {
   createAuthenticationDigests,
@@ -43,6 +44,7 @@ import {
 import { createAuthenticationTransactionScopes } from '../src/shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import { createRecipientCodeTransactionScopes } from '../src/shared/infrastructure/authentication/postgres/recipient-code-transaction-scopes.js';
 import { createPostgresRecipientCodeLeases } from '../src/shared/infrastructure/authentication/postgres/postgres-recipient-code-leases.js';
+import { createPostgresInvitationRate } from '../src/shared/infrastructure/authentication/postgres/postgres-invitation-rate.js';
 import {
   insertAuthenticationRecord,
   readStoredAuthenticationActor,
@@ -188,6 +190,14 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       );
     },
   );
+  // Rate以外を検証するTestの既定。予約の呼出しだけを記録して許可する（実PGの予約は#332の節で検証する）。
+  const reservations: [string, string][] = [];
+  const allowAll: InvitationRate = {
+    reserve: (operation, actorSubject) => {
+      reservations.push([operation, actorSubject]);
+      return Promise.resolve({ status: 'allowed' });
+    },
+  };
   const make = (
     connections: AuthenticationConnectionPool = pool,
     limits = {
@@ -195,6 +205,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       statementTimeoutMs: 3000,
       transactionTimeoutMs: 10000,
     },
+    rate: InvitationRate = allowAll,
   ) =>
     createPostgresRecipientCodeLeases({
       pool: connections,
@@ -204,6 +215,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       crypto,
       limits,
       consume,
+      rate,
       onAlert: alerts,
     });
   const callbacks =
@@ -310,10 +322,10 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
     await observer.query('SELECT pg_advisory_lock(1801546597,1635087464)');
     if (
       (
-        await observer.query<{ ns: string | null }>(
-          "SELECT to_regnamespace('authentication') AS ns",
+        await observer.query<{ ns: string | null; http: string | null }>(
+          "SELECT to_regnamespace('authentication') AS ns, to_regnamespace('authentication_http') AS http",
         )
-      ).rows[0].ns !== null
+      ).rows.some((r) => r.ns !== null || r.http !== null)
     )
       throw new Error('既存認証Schemaを変更しない');
     schema = `test_issue239_${randomUUID().replaceAll('-', '')}`;
@@ -323,7 +335,9 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
     const names = [
       '0005_authentication_schema',
       '0006_authentication_inventory',
+      '0007_authentication_http_rate',
       '0008_recipient_code_schema',
+      '0014_invitation_rate',
     ];
     await applySqlMigrations(
       observer,
@@ -356,6 +370,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
     vi.restoreAllMocks();
     alerts.mockClear();
     consume.mockClear();
+    reservations.length = 0;
     await observer.query(`TRUNCATE ${schema}.synthetic_write`);
     await observer.query(
       'TRUNCATE authentication.recipient_code,authentication.audit_event,authentication.session_record,authentication.actor,authentication.key_generation CASCADE',
@@ -465,6 +480,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
     if (owned) {
       await observer.query('SET search_path TO public');
       await observer.query('DROP SCHEMA authentication CASCADE');
+      await observer.query('DROP SCHEMA authentication_http CASCADE');
       await observer.query(`DROP SCHEMA ${schema} CASCADE`);
     }
     await observer.end();
@@ -505,16 +521,21 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
         expect(consume).toHaveBeenCalledOnce();
       } else {
         expect(
-          await leases.withActor(credential(), clock, async (_actor, scope) => {
-            await scopes.scopes.participants.query(
-              scope,
-              `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
-              ['synthetic-manage-write'],
-            );
-            const value = scope.serialize(null);
-            callbackDone = true;
-            return value;
-          }),
+          await leases.withActor(
+            credential(),
+            'recipient-code-issue',
+            clock,
+            async (_actor, scope) => {
+              await scopes.scopes.participants.query(
+                scope,
+                `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
+                ['synthetic-manage-write'],
+              );
+              const value = scope.serialize(null);
+              callbackDone = true;
+              return value;
+            },
+          ),
         ).toEqual({ status: 'unavailable' });
       }
       expect(callbackDone).toBe(true);
@@ -538,17 +559,22 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       transactionTimeoutMs: 3000,
     });
     expect(
-      await leases.withActor(credential(), clock, async (_caller, scope) => {
-        await scopes.scopes.participants.query(
-          scope,
-          `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
-          ['synthetic-before-timeout'],
-        );
-        await scopes.scopes.participants
-          .query(scope, 'SELECT pg_sleep($1)', [0.2])
-          .catch(() => {});
-        return scope.serialize(null);
-      }),
+      await leases.withActor(
+        credential(),
+        'recipient-code-issue',
+        clock,
+        async (_caller, scope) => {
+          await scopes.scopes.participants.query(
+            scope,
+            `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
+            ['synthetic-before-timeout'],
+          );
+          await scopes.scopes.participants
+            .query(scope, 'SELECT pg_sleep($1)', [0.2])
+            .catch(() => {});
+          return scope.serialize(null);
+        },
+      ),
     ).toEqual({ status: 'unavailable' });
     await unchanged();
   });
@@ -561,34 +587,44 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
   });
   it('serialize時のSession期限等値は管理Callbackの途中SQLもrollbackする', async () => {
     expect(
-      await leases.withActor(credential(), clock, async (_actor, scope) => {
-        await scopes.scopes.participants.query(
-          scope,
-          `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
-          ['synthetic-before-expiry'],
-        );
-        now = 86400000;
-        return scope.serialize(null);
-      }),
+      await leases.withActor(
+        credential(),
+        'recipient-code-issue',
+        clock,
+        async (_actor, scope) => {
+          await scopes.scopes.participants.query(
+            scope,
+            `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
+            ['synthetic-before-expiry'],
+          );
+          now = 86400000;
+          return scope.serialize(null);
+        },
+      ),
     ).toEqual({ status: 'unavailable' });
     await unchanged();
   });
   it('未awaitの管理queryとserialization失敗の握り潰しを実PGでもcommitしない', async () => {
     expect(
-      await leases.withActor(credential(), clock, async (_actor, scope) => {
-        void scopes.scopes.participants.query(
-          scope,
-          `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
-          ['synthetic-unawaited'],
-        );
-        try {
-          scope.serialize(undefined);
-        } catch {
-          /* 合成Callbackによる握り潰し */
-        }
-        await Promise.resolve();
-        return scope.serialize(null);
-      }),
+      await leases.withActor(
+        credential(),
+        'recipient-code-issue',
+        clock,
+        async (_actor, scope) => {
+          void scopes.scopes.participants.query(
+            scope,
+            `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
+            ['synthetic-unawaited'],
+          );
+          try {
+            scope.serialize(undefined);
+          } catch {
+            /* 合成Callbackによる握り潰し */
+          }
+          await Promise.resolve();
+          return scope.serialize(null);
+        },
+      ),
     ).toEqual({ status: 'unavailable' });
     await unchanged();
   });
@@ -704,8 +740,11 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
     );
     expect(
       (
-        await leases.withActor(credential(), clock, (_actor, scope) =>
-          Promise.resolve(scope.serialize(null)),
+        await leases.withActor(
+          credential(),
+          'recipient-code-issue',
+          clock,
+          (_actor, scope) => Promise.resolve(scope.serialize(null)),
         )
       ).status,
     ).toBe('authenticated');
@@ -1043,6 +1082,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       );
       const pending = leases.withActor(
         credential(),
+        'recipient-code-issue',
         clock,
         async (_actor, scope) => {
           await scopes.scopes.participants.query(
@@ -1130,7 +1170,12 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       );
       const before = await sessionState();
       expect(
-        await leases.withActor(credential(otherCsrf), clock, callback),
+        await leases.withActor(
+          credential(otherCsrf),
+          'recipient-code-issue',
+          clock,
+          callback,
+        ),
       ).toEqual({ status: 'csrf-rejected' });
       expect(callback).not.toHaveBeenCalled();
       expect(trace.statements.filter((sql) => sql === 'COMMIT')).toHaveLength(
@@ -1147,9 +1192,14 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       const callback = vi.fn();
       const cb = callbacks();
       const replay = vi.spyOn(cb, 'replay');
-      expect(await leases.withActor(credential(null), clock, callback)).toEqual(
-        { status: 'csrf-rejected' },
-      );
+      expect(
+        await leases.withActor(
+          credential(null),
+          'recipient-code-issue',
+          clock,
+          callback,
+        ),
+      ).toEqual({ status: 'csrf-rejected' });
       expect(await leases.use(credential(null), code(), clock, cb)).toEqual({
         status: 'csrf-rejected',
       });
@@ -1164,7 +1214,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
     it('CSRFは有効Sessionの確認後に照合し、無効Sessionは従来どおり未認証にする', async () => {
       const unknown = SessionCredential.parse(secret(40), otherCsrf)!;
       expect(
-        await leases.withActor(unknown, clock, () =>
+        await leases.withActor(unknown, 'recipient-code-issue', clock, () =>
           Promise.reject(new Error('呼ばない')),
         ),
       ).toEqual({ status: 'unauthenticated' });
@@ -1179,7 +1229,12 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       const cb = callbacks();
       const replay = vi.spyOn(cb, 'replay');
       expect(
-        await leases.withActor(credential(otherCsrf), clock, callback),
+        await leases.withActor(
+          credential(otherCsrf),
+          'recipient-code-issue',
+          clock,
+          callback,
+        ),
       ).toEqual({ status: 'unauthenticated' });
       expect(
         await leases.use(credential(otherCsrf), code(), clock, cb),
@@ -1313,6 +1368,7 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       for (const given of [credential(null), credential(otherCsrf)]) {
         const result = await leases.inspectActor(
           given,
+          'recipient-code-inspect',
           clock,
           (_actor, scope) =>
             Promise.resolve(scope.serialize('synthetic-status')),
@@ -1333,12 +1389,12 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
         SessionCredential.prototype,
       ) as SessionCredential;
       expect(
-        await leases.withActor(fake, clock, () =>
+        await leases.withActor(fake, 'recipient-code-issue', clock, () =>
           Promise.reject(new Error('呼ばない')),
         ),
       ).toEqual({ status: 'unavailable' });
       expect(
-        await leases.inspectActor(fake, clock, () =>
+        await leases.inspectActor(fake, 'recipient-code-inspect', clock, () =>
           Promise.reject(new Error('呼ばない')),
         ),
       ).toEqual({ status: 'unavailable' });
@@ -1346,6 +1402,372 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
         status: 'unavailable',
       });
       expect(trace.connects).toBe(0);
+      await unchanged();
+    });
+  });
+
+  describe('lease内の招待Rate予約 #332', () => {
+    const otherCsrf = secret(12);
+    const rateTimeSql =
+      'SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now_ms';
+    // Rateはleaseと別のPoolから接続する（leaseが接続を持ったまま予約するため）。DB時刻は固定する。
+    const ratePool = new Pool({ connectionString: url, max: 2 });
+    const rateConnections: AuthenticationConnectionPool = {
+      connect: async () => {
+        const client = await ratePool.connect();
+        return {
+          query: (sql: string, values?: unknown[]) =>
+            sql === rateTimeSql
+              ? Promise.resolve({
+                  rows: [{ now_ms: '1000000' }],
+                  rowCount: 1,
+                  command: 'SELECT',
+                  oid: 0,
+                  fields: [],
+                })
+              : client.query(sql, values),
+          release: (destroy?: boolean) => client.release(destroy),
+        };
+      },
+    };
+    let rate: ReturnType<typeof createPostgresInvitationRate>;
+    const reserved: string[] = [];
+    // 実Rateへ委譲しつつ、呼出しの順と予約したActorを記録する。
+    const recorded = (order: string[]): InvitationRate => ({
+      reserve: (operation, actorSubject, signal) => {
+        order.push('reserve');
+        reserved.push(`${operation}/${actorSubject}`);
+        return rate.reserve(operation, actorSubject, signal);
+      },
+    });
+    const windows = async () =>
+      (
+        await observer.query<{
+          operation: string;
+          kind: string;
+          count: string;
+        }>(
+          'SELECT operation, kind, count::text FROM authentication_http.invitation_rate_window ORDER BY operation, kind',
+        )
+      ).rows.map((r) => `${r.operation}/${r.kind}/${r.count}`);
+    const audits = async () =>
+      (
+        await observer.query<{
+          action: string;
+          decision: string;
+          reason: string;
+        }>('SELECT action, decision, reason FROM authentication.audit_event')
+      ).rows
+        .map((r) => `${r.action}/${r.decision}/${r.reason}`)
+        .sort();
+    const sessionState = async () =>
+      (
+        await observer.query<{ version: string; idle: string }>(
+          'SELECT version, idle_expires_at_ms AS idle FROM authentication.session_record',
+        )
+      ).rows[0];
+    const serialized = vi.fn(
+      (
+        _actor: unknown,
+        scope: { serialize(v: unknown): AuthenticationSerializedValue },
+      ) => Promise.resolve(scope.serialize(null)),
+    );
+    const replayed = (
+      cb: RecipientCodeUseCallbacks<AuthenticationSerializedValue>,
+    ) =>
+      vi.spyOn(cb, 'replay').mockImplementation((_caller, scope) =>
+        Promise.resolve({
+          status: 'replayed',
+          value: scope.serialize({ groupId: 'synthetic-group' }),
+        }),
+      );
+
+    beforeEach(async () => {
+      await observer.query(
+        'TRUNCATE authentication_http.invitation_rate_window, authentication_http.invitation_rate_policy',
+      );
+      rate = createPostgresInvitationRate({
+        pool: rateConnections,
+        key: Buffer.alloc(32, 33),
+        keyVersion: 'v1',
+        namespace: 'synthetic-332',
+        limits: {
+          lockTimeoutMs: 1000,
+          statementTimeoutMs: 2000,
+          transactionTimeoutMs: 5000,
+        },
+      });
+      await rate.initialize();
+      reserved.length = 0;
+      serialized.mockClear();
+      leases = make(pool, undefined, recorded([]));
+    });
+    afterAll(async () => {
+      await ratePool.end();
+    });
+
+    it('未認証・CSRF不一致・Tokenなしでは予約せず、一致したらCSRF照合の後・Callbackの前にcallerの予算を予約する', async () => {
+      const order: string[] = [];
+      leases = make(pool, undefined, recorded(order));
+      const unknown = SessionCredential.parse(secret(40), secret(11))!;
+      const cb = callbacks();
+      const replay = vi.spyOn(cb, 'replay');
+      expect(
+        await leases.withActor(
+          credential(otherCsrf),
+          'recipient-code-issue',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'csrf-rejected' });
+      expect(
+        await leases.withActor(
+          credential(null),
+          'recipient-code-revoke',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'csrf-rejected' });
+      expect(
+        await leases.withActor(
+          unknown,
+          'recipient-code-issue',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'unauthenticated' });
+      expect(
+        await leases.inspectActor(
+          unknown,
+          'recipient-code-inspect',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'unauthenticated' });
+      expect(
+        await leases.use(credential(otherCsrf), code(), clock, cb),
+      ).toEqual({ status: 'csrf-rejected' });
+      expect(await leases.use(credential(null), code(), clock, cb)).toEqual({
+        status: 'csrf-rejected',
+      });
+      expect(order).toEqual([]);
+      expect(replay).not.toHaveBeenCalled();
+      expect(serialized).not.toHaveBeenCalled();
+      expect(await windows()).toEqual([]);
+      const ordered = vi.fn(
+        (
+          _actor: unknown,
+          scope: { serialize(v: unknown): AuthenticationSerializedValue },
+        ) => {
+          order.push('callback');
+          return Promise.resolve(scope.serialize(null));
+        },
+      );
+      expect(
+        (
+          await leases.withActor(
+            credential(),
+            'recipient-code-issue',
+            clock,
+            ordered,
+          )
+        ).status,
+      ).toBe('authenticated');
+      expect(order).toEqual(['reserve', 'callback']);
+      expect(reserved).toEqual([`recipient-code-issue/${caller}`]);
+      expect(await windows()).toEqual([
+        'recipient-code-issue/actor/1',
+        'recipient-code-issue/global/1',
+      ]);
+    });
+
+    it('発行・取消・状態確認は別の予算で、超過ではCallback・idle延長・Auditをしない', async () => {
+      for (let n = 0; n < 3; n++)
+        expect(
+          (
+            await leases.withActor(
+              credential(),
+              'recipient-code-issue',
+              clock,
+              serialized,
+            )
+          ).status,
+        ).toBe('authenticated');
+      const before = { session: await sessionState(), audits: await audits() };
+      serialized.mockClear();
+      expect(
+        await leases.withActor(
+          credential(),
+          'recipient-code-issue',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'rate-limited' });
+      expect(serialized).not.toHaveBeenCalled();
+      expect(await sessionState()).toEqual(before.session);
+      expect(await audits()).toEqual(before.audits);
+      expect(
+        (
+          await leases.withActor(
+            credential(),
+            'recipient-code-revoke',
+            clock,
+            serialized,
+          )
+        ).status,
+      ).toBe('authenticated');
+      for (let n = 0; n < 30; n++)
+        expect(
+          (
+            await leases.inspectActor(
+              credential(),
+              'recipient-code-inspect',
+              clock,
+              serialized,
+            )
+          ).status,
+        ).toBe('authenticated');
+      const inspected = {
+        session: await sessionState(),
+        audits: await audits(),
+      };
+      serialized.mockClear();
+      expect(
+        await leases.inspectActor(
+          credential(null),
+          'recipient-code-inspect',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'rate-limited' });
+      expect(serialized).not.toHaveBeenCalled();
+      expect(await sessionState()).toEqual(inspected.session);
+      expect(await audits()).toEqual(inspected.audits);
+      expect(await windows()).toEqual([
+        'recipient-code-inspect/actor/31',
+        'recipient-code-inspect/global/31',
+        'recipient-code-issue/actor/4',
+        'recipient-code-issue/global/4',
+        'recipient-code-revoke/actor/1',
+        'recipient-code-revoke/global/1',
+      ]);
+      expect(alerts).not.toHaveBeenCalled();
+    });
+
+    it('状態確認leaseの予約なし（null）は内部の拒否Audit用で、予算を消費しない', async () => {
+      for (let n = 0; n < 31; n++)
+        expect(
+          (await leases.inspectActor(credential(), null, clock, serialized))
+            .status,
+        ).toBe('authenticated');
+      expect(reserved).toEqual([]);
+      expect(await windows()).toEqual([]);
+    });
+
+    it('予約の障害はleaseの障害で、Callback・再送照合・idle延長・Auditをせず、Alertを出す', async () => {
+      await observer.query(
+        'TRUNCATE authentication_http.invitation_rate_policy',
+      );
+      const cb = callbacks();
+      const replay = vi.spyOn(cb, 'replay');
+      const create = vi.spyOn(cb, 'create');
+      const before = { session: await sessionState(), audits: await audits() };
+      expect(
+        await leases.withActor(
+          credential(),
+          'recipient-code-issue',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'unavailable' });
+      expect(
+        await leases.inspectActor(
+          credential(),
+          'recipient-code-inspect',
+          clock,
+          serialized,
+        ),
+      ).toEqual({ status: 'unavailable' });
+      expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+        status: 'unavailable',
+      });
+      expect(serialized).not.toHaveBeenCalled();
+      expect(replay).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(await sessionState()).toEqual(before.session);
+      expect(await audits()).toEqual(before.audits);
+      expect(alerts).toHaveBeenCalledTimes(3);
+      expect(await windows()).toEqual([]);
+      await unchanged();
+    });
+
+    it('useは1つ目のleaseで1回だけ予約し、create・回復のleaseでは予約しない', async () => {
+      expect(
+        (await leases.use(credential(), code(), clock, callbacks())).status,
+      ).toBe('authenticated');
+      expect(reserved).toEqual([`recipient-code-use/${caller}`]);
+      expect(await windows()).toEqual([
+        'recipient-code-use/actor/1',
+        'recipient-code-use/global/1',
+      ]);
+    });
+
+    it('createが結果不明になり回復のleaseへ進んでも、予約は1回だけ', async () => {
+      const begins: string[] = [];
+      const inner = wrap(async (sql, _values, run) => {
+        if (sql.startsWith('BEGIN')) begins.push(sql);
+        return run();
+      });
+      leases = make(inner, undefined, recorded([]));
+      const cb = callbacks();
+      vi.spyOn(cb, 'create').mockRejectedValue(new Error('合成create障害'));
+      const replay = vi.spyOn(cb, 'replay');
+      expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+        status: 'unavailable',
+      });
+      // preflight・create・回復の3つのleaseを開き、再送照合はpreflightと回復とcreate冒頭の3回。
+      expect(begins).toHaveLength(3);
+      expect(replay).toHaveBeenCalledTimes(3);
+      expect(reserved).toEqual([`recipient-code-use/${caller}`]);
+      expect(await windows()).toEqual([
+        'recipient-code-use/actor/1',
+        'recipient-code-use/global/1',
+      ]);
+      await unchanged();
+    });
+
+    it('成功再送がhitしても予算を消費し、超過ではcreateのleaseを開かずコードを消費しない', async () => {
+      const cb = callbacks();
+      const replay = replayed(cb);
+      const create = vi.spyOn(cb, 'create');
+      for (let n = 0; n < 10; n++)
+        expect((await leases.use(credential(), code(), clock, cb)).status).toBe(
+          'authenticated',
+        );
+      expect(replay).toHaveBeenCalledTimes(10);
+      expect(await windows()).toEqual([
+        'recipient-code-use/actor/10',
+        'recipient-code-use/global/10',
+      ]);
+      const begins: string[] = [];
+      leases = make(
+        wrap(async (sql, _values, run) => {
+          if (sql.startsWith('BEGIN')) begins.push(sql);
+          return run();
+        }),
+        undefined,
+        recorded([]),
+      );
+      const auditsBefore = await audits();
+      expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+        status: 'rate-limited',
+      });
+      expect(begins).toHaveLength(1);
+      expect(replay).toHaveBeenCalledTimes(10);
+      expect(create).not.toHaveBeenCalled();
+      expect(consume).not.toHaveBeenCalled();
+      expect(await audits()).toEqual(auditsBefore);
+      expect(alerts).not.toHaveBeenCalled();
       await unchanged();
     });
   });
