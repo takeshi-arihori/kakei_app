@@ -376,17 +376,18 @@ describe('業務GraphQL境界: Session Cookie', () => {
 });
 
 describe('業務GraphQL境界: 公開Errorとmask', () => {
-  it('業務の公開Errorはcode・固定文・requestIdだけを返す', async () => {
-    const { handler } = setup();
-    business.mockRejectedValue(new PublicGraphQLError('NOT_FOUND'));
+  // RATE_LIMITEDも待ち時間を返さず、HTTP 200でcode・固定文・requestIdだけにする（#332）。
+  it.each(['NOT_FOUND', 'RATE_LIMITED'] as const)(
+    '業務の公開Error（%s）はcode・固定文・requestIdだけを返す',
+    async (code) => {
+      const { handler } = setup();
+      business.mockRejectedValue(new PublicGraphQLError(code));
 
-    await expectPublic(
-      await handler(post('{ me }', session)),
-      200,
-      'NOT_FOUND',
-      null,
-    );
-  });
+      const response = await handler(post('{ me }', session));
+      expect(response.headers.get('retry-after')).toBeNull();
+      await expectPublic(response, 200, code, null);
+    },
+  );
 
   it('予期しない例外はdevelopmentでもSERVICE_UNAVAILABLEへmaskし原因を返さない', async () => {
     vi.stubEnv('NODE_ENV', 'development');

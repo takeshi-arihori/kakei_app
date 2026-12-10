@@ -83,6 +83,25 @@ R-DATA-2: 期限到達後のcounterを再利用せず、新Windowへ進む。期
 
 localhost proxy経由は同じPeerへ集約されるため、Peer別上限はBrowser別ではなく開発利用全体へ掛かる。Host/Forwardedで任意Peerへ分散させない。この初期上限をMVP本番の容量保証としない。
 
+## 招待操作のRate limit
+
+招待6操作のResource予算は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)の§7（S1）を正本とする。上の共有Rate limit（R-PRE-1／R-DATA-1）とその表・policy行・鍵は変えず、招待操作だけに別のPolicyを置く（#332）。
+
+| 操作 | 予約名 | Actor別 / 分 | API全体 / 分 |
+| --- | --- | --- | --- |
+| 招待コードの発行 | `recipient-code-issue` | 3 | 60 |
+| 招待コードの状態確認 | `recipient-code-inspect` | 30 | 600 |
+| 招待コードの取消 | `recipient-code-revoke` | 10 | 120 |
+| コード入力（`createInvitationFromRecipientCode`） | `recipient-code-use` | 10 | 120 |
+| 本人Pending一覧 | `pending-invitation-list` | 30 | 600 |
+| 受諾 | `invitation-accept` | 10 | 120 |
+
+- Keyは専用HMAC `invitation-rate-subject/v1`（deployment namespaceを束縛）で仮名化したActor subjectとする。本人性を確立する前の認証HTTPは引き続きActorを使わない（R-PRE-1）。予約するのは有効Sessionを確認できた後だけで、Cookieなし・形式不正・Session無効では予約しない。
+- 予約の位置: 招待コード3操作は専用lease内で、Mutation（発行・取消・コード入力）はCSRF照合の直後、状態確認は有効Sessionの確認の直後に、Callbackより前で予約する。CSRF不一致では予約しない（他サイトからの偽造Requestで本人の予算を減らさせない）。コード入力は`use`の1つ目のlease（preflight）だけで1回予約し、create・回復のleaseでは予約しない。成功再送がhitしても1回として数える。一覧・受諾の予約呼出しは`AuthenticatedOperation`側の#335が置く。
+- 方式はR-POST-1と同じで、DB時刻の1分固定Window、global→actorの固定順、2接続でも最終枠は1回、後続の拒否やrollbackで予算を戻さない。予約はleaseと別のPoolから短い独立Transactionでcommitし、接続の取得順を認証→Rate→業務に固定する（同じPoolを渡すとleaseが接続を持ったまま待つので、Compositionが分ける）。予約のcommitが不明・policy不一致・Lock上限超過ならlease障害（`unavailable`、固定Alert）として業務を呼ばない。プロセス内Mapへfallbackしない。
+- 超過は型付き結果`rate-limited`とし、Callback・idle延長・Auditを行わない。公開code`RATE_LIMITED`（HTTP 200、`extensions`は`code`と`requestId`だけ、`Retry-After`等の待ち時間なし）への写像は#335の入口が行う。業務を実行していないので、同じ`operationId`のまま後で送り直せる。
+- 保存（追加Migration 14）: `authentication_http.invitation_rate_policy`はdeployment namespace・policy版・鍵版と、専用HMAC鍵と上限表から導出した32-byte照合値だけを持つ単一行で、鍵・上限の変更を無条件upsertで受理しない。`authentication_http.invitation_rate_window`は固定operation、kind(global/actor)、32-byte subject digest、window_start_ms、count、expires_at_msだけを保存し、Actor IDを保存しない。清掃はR-DATA-2と同じ（期限行を小Batchで24時間以内に削除し、遅延・障害を固定Codeで返す）。定期実行の接続は#338、Productionの有効化は別Gateである。
+
 ## 開発CompositionとBuild隔離
 
 D-PRE-1 / DC1/DC4: 認証有効化は専用開発entryの明示起動だけ。NODE_ENV=production、非localhost Origin、非loopback listen/DB接続、専用末尾`_auth_dev`でないDB、未設定Google Client ID、複数process、非空の既存認証Dataでは起動拒否する。localhostの`.env`は明示指定した公開可能な変数名だけを検証し、Processへ設定実値をdumpしない。
@@ -114,8 +133,8 @@ Webは同じlocalhost Originの相対`/auth/*`を使い、開発時だけ固定l
 
 - Queryは`X-Kakei-Request: 1`を必須とし、Originは存在すれば完全一致（欠落はServer Component経路として許可）。Mutationは一致Originとcanonical形式の`X-CSRF-Token`を実行前に要求し、認証lease（`activity`）内で`actor.csrf`と照合してから業務を実行する。
 - 本人性は業務Operation単位のleaseから得た`actorSubject`だけで、Clientが渡すActor・Role・Participantを使わない。業務Transactionはlease内でcommitし、その後に認証がcommitする。
-- 公開Errorは8 codeと固定文・Server requestIdだけを返し、許可外の例外を`SERVICE_UNAVAILABLE`へmaskする。全Responseをno-store・nosniffにし、Cookieを発行・削除しない。
-- GraphQL能力が注入されない通常mainでは、認証付きfieldを封鎖し、Origin付きRequestを拒否する。Rate limitはProduction Gateで扱う。
+- 公開Errorは9 code（招待操作の予算超過を表す`RATE_LIMITED`を含む）と固定文・Server requestIdだけを返し、許可外の例外を`SERVICE_UNAVAILABLE`へmaskする。全Responseをno-store・nosniffにし、Cookieを発行・削除しない。
+- GraphQL能力が注入されない通常mainでは、認証付きfieldを封鎖し、Origin付きRequestを拒否する。招待6操作は上記[招待操作のRate limit](#招待操作のrate-limit)で予約し、それ以外の業務GraphQLのRate limitはProduction Gateで扱う。
 
 ## 外部根拠とDecisionの区別
 
@@ -127,8 +146,8 @@ Ownerは本案（非Secure localhost Cookieと再起動で復元できない使�
 
 ## 実装・検証の参照
 
-- [HTTP Adapter/入力検査](../../apps/api/src/presentation/http/authentication/)、[HTTP Port](../../apps/api/src/shared/application/authentication/authentication-http-ports.ts)、[共有Rate](../../apps/api/src/shared/infrastructure/authentication/postgres/postgres-authentication-http-rate.ts)
+- [HTTP Adapter/入力検査](../../apps/api/src/presentation/http/authentication/)、[HTTP Port](../../apps/api/src/shared/application/authentication/authentication-http-ports.ts)、[共有Rate](../../apps/api/src/shared/infrastructure/authentication/postgres/postgres-authentication-http-rate.ts)、[招待Rate Port](../../apps/api/src/shared/application/authentication/invitation-rate-ports.ts)、[招待Rate](../../apps/api/src/shared/infrastructure/authentication/postgres/postgres-invitation-rate.ts)
 - [使い捨て開発入口](../../apps/api/dev/)、[開発Runbook](../operations/authentication-local-development.md)、[Web同一Origin転送](../../apps/web/app/auth/%5B...path%5D/route.ts)
-- [HTTP Unit](../../apps/api/src/presentation/http/authentication/authentication-http.spec.ts)、[入力Unit](../../apps/api/src/presentation/http/authentication/authentication-http-input.spec.ts)、[実Runtime DI](../../apps/api/test/authentication-local-runtime.integration.spec.ts)、[共有Rate競合/故障](../../apps/api/test/authentication-http-rate.integration.spec.ts)、[Migration](../../apps/api/test/authentication-schema-migration.integration.spec.ts)
+- [HTTP Unit](../../apps/api/src/presentation/http/authentication/authentication-http.spec.ts)、[入力Unit](../../apps/api/src/presentation/http/authentication/authentication-http-input.spec.ts)、[実Runtime DI](../../apps/api/test/authentication-local-runtime.integration.spec.ts)、[共有Rate競合/故障](../../apps/api/test/authentication-http-rate.integration.spec.ts)、[Migration](../../apps/api/test/authentication-schema-migration.integration.spec.ts)、[招待Rate競合/故障/Migration](../../apps/api/test/invitation-rate.integration.spec.ts)、[専用lease内の予約位置](../../apps/api/test/recipient-code-leases.integration.spec.ts)
 
 Web転送はdevelopmentだけ固定loopbackへ接続し、Productionでは503。Origin不在/不一致を補わず複数Set-Cookieを保持する。接続障害はURL/原因例外をLogへ出さず、同じno-storeの503 Envelopeで返す。Webもloopback待受を明示する。APIのHeader数/総量/Body上限と5秒期限はNode/API境界で強制する。

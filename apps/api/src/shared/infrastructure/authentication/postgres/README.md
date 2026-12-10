@@ -65,7 +65,7 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 
 `createRecipientCodeTransactionScopes(base)`は既存認証と同じ基礎registryを使う。Compositionだけが最初のlease前に`registerGroupParticipant({ prepare })`を一度呼び、その返却能力を信頼済みGM Adapterへ渡す。`prepare`はGM所有のkey-stateを同じquery限定能力で固定する登録Portで、共有認証はGM型・Table・SQLをimportしない。GMにはquery/操作追跡`run`/新規計画受付/attestだけを渡し、registryのopen/終了・Pool・commit能力や認証Writerを渡さない。`run`はSQL前のProvider待機を含む操作全体を同期登録し、未完了操作への重複受付を拒否する。入力Copyは遅延させず同期開始し、受付前の非SQL検証失敗もScopeへ不可逆に記録する。先行証跡/消費があっても未await/未完了/失敗は全rollbackを要求する。
 
-`createPostgresRecipientCodeLeases({ pool, scopes, codec, digests, crypto, limits, consume })`が`RecipientCodeSessionLeasePort`を実装する。`withActor`は発行/取消保存用に本人Actorを最初からFOR UPDATEで固定する管理leaseであり、状態照会用のidle非更新入口ではない。発行/再発行/取消/状態照会のStore本文は後述の#240が所有する。`use`は次の順序を守る。
+`createPostgresRecipientCodeLeases({ pool, scopes, codec, digests, crypto, limits, consume, rate })`が`RecipientCodeSessionLeasePort`を実装する。`withActor`は発行/取消保存用に本人Actorを最初からFOR UPDATEで固定する管理leaseであり、状態照会用のidle非更新入口ではない。発行/再発行/取消/状態照会のStore本文は後述の#240が所有する。`use`は次の順序を守る。
 
 1. caller-only leaseで認証key-state→登録GM key-state→caller Actor→Sessionを固定し、GM共通operationを照合する。成功再送はコード行/宛先Actor/コードMAC鍵を読まず、GMが検証した保存結果handleを返す。missは内部NoReplay本文だけを確定して終了する。
 2. 別の新規leaseで認証key-state→登録GM key-state→非locking Session/code hint→Actor UUID昇順FOR SHARE→Session FOR UPDATEの順で固定し、再lookupでFK/参照/epoch/検索束縛を照合する。追加Actorが必要なら後付けLockせずrollbackする。同じScopeでoperationを再照合して並行成功へ収束させてから、コードFOR UPDATEとMAC/lookup/公開読取世代/宛先active/期限を検証する。
@@ -73,6 +73,8 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 4. `scope.consume(handle, evidence)`が登録認証Writerを一回だけ呼ぶ。消費handle/証跡/コード/宛先/operation/Responseを非公開Object identityへ束縛し、証跡なし、別Scope/registry、二重消費、計画差替え、未受領/未完了操作、SQL/serialize失敗の握り潰し、受付終了後queryをcommit不可にする。Session/コード期限は全Lock後、serialize直前、保存後のcommit前に再確認し、Session idleと認証Auditも同一Transactionへ保存する。
 
 `withActor`と`use`は、Session秘密値とCSRF Tokenを入れた不透明なcredential handle（`SessionCredential`）を受ける。handleを開けるのはこのAdapterだけで、`openSessionCredential`を呼ぶ本番Codeは`architecture-dependencies.spec.ts`で検査する。handleにCSRF Tokenがなければ接続を開かずに`csrf-rejected`を返す。各leaseは有効Sessionを確認した後、Callback（`use`では再送照合と新規判断）より前に、Session束縛のCSRFとhandleのTokenを定数時間で照合する（#330、[ADR](../../../../../../../docs/adr/recipient-invitation-public-contract.md)）。`use`は上の1・2と、COMMIT結果不明の後の回復照合の3つのleaseすべてで照合する。不一致なら`activity`のdeny Audit（理由`csrf-invalid`）だけをcommitし、Callbackもidle延長も行わず、lease障害Alertを出さずに`csrf-rejected`を返す。回復のleaseでの不一致は元のunavailableを上書きしない。`inspectActor`はCSRFを照合せず、Tokenのないhandleでも動く。公開Errorへの写像は後続の#335が行う。
+
+招待Rateの予約はCSRF照合の直後（`inspectActor`は有効Sessionの確認の直後）、`scopes.guard`とCallbackより前に、注入された`rate`（下記[招待操作のRate](#招待操作のrate332)）でSessionのActorについて1回行う（#332、ADR §7）。Cookieなし・未認証・CSRF拒否では予約しない。予約する操作は呼出し側が引数で渡す（`withActor`は`recipient-code-issue`か`recipient-code-revoke`、`inspectActor`は`recipient-code-inspect`か、予約しない`null`）。`use`は1つ目のlease（preflight）だけが`recipient-code-use`を予約し、create・回復のleaseは予約しない。予算超過はAuditもidle延長もCallbackも行わない空のcommitで`rate-limited`を返し、予約の障害（policy不一致、Lock上限、結果不明）は全rollbackのlease障害（固定Alert）にする。予約はleaseのTransactionの外で別に確定するので、leaseが後でrollbackしても予算を戻さない。
 
 基礎registryの所有者限定extension Hookは通常Scopeでは省略される。専用registryのquery/consumeとGM操作全体はthenableで結果の受領と完了も追跡し、完了が早かった未await操作を受付停止時に見逃さない。await/成功thenによる受領を追跡し、catch/finallyだけを付けた未await操作は受領とみなさない。未完了/失敗も常に拒否する。SQL追跡とGM操作追跡を分け、beginPlan/attestは自身を包む進行中操作を未完了SQLと誤認しない。seal後は新規SQLを拒否するため、rollback前のdrainは開始済みSQLだけを収束させ、未応答Providerを待たない。返却handleの所有確認と証跡の一致は別に行う。
 
@@ -84,7 +86,7 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 
 ## #240 コードの発行・取消・状態確認
 
-`createPostgresRecipientCodeStore`は`issue/revoke/inspect`だけを実装する。本人Sessionから得たActorを使い、Client指定のActorを受け付けない。同じregistryのlease・query参加能力・guardをCompositionで渡す。Pool/BEGIN/COMMIT/releaseはlease ownerだけが所有する。発行/取消はleaseの`csrf-rejected`をそのまま返し、本人の拒否Auditを重ねない（#330）。管理Callbackは先頭で共有Lock済みのkey-stateを`readRecipientCodeManagementKeyState`で再取得し、後付けLockを取らない。新しいlookup/MACは唯一のwrite世代、旧Recordは公開read世代で検証する。
+`createPostgresRecipientCodeStore`は`issue/revoke/inspect`だけを実装する。本人Sessionから得たActorを使い、Client指定のActorを受け付けない。同じregistryのlease・query参加能力・guardをCompositionで渡す。Pool/BEGIN/COMMIT/releaseはlease ownerだけが所有する。発行/取消はleaseの`csrf-rejected`をそのまま返し、本人の拒否Auditを重ねない（#330）。発行/取消/状態確認はleaseの`rate-limited`も同じく拒否Auditなしで返し、業務の失敗後に拒否Auditを書く`inspectActor`は予約しない（`null`、#332）。管理Callbackは先頭で共有Lock済みのkey-stateを`readRecipientCodeManagementKeyState`で再取得し、後付けLockを取らない。新しいlookup/MACは唯一のwrite世代、旧Recordは公開read世代で検証する。
 
 - 発行/再発行: Actor FOR UPDATE→Session FOR UPDATE→本人の旧IssuedをcodeId昇順FOR UPDATE。CSPRNG32byteと独立UUIDv4を生成し、全searchable lookup世代の衝突/複数hitを拒否する。Lock/検索後の判断点+600000msを固定し、旧IssuedのReplaced/CAS/現行MAC、新Issued、用途別コード監査、Session idleと認証監査を同commitする。旧コードが期限超過でも先に終端化する。鍵/SQL/監査/serialize/最終期限失敗は全rollbackする。
 - 取消: 本人Actorを排他Lockし、codeIdと本人Actorの両方で対象を選ぶ。他人/不存在/清掃済みは同じAlreadyInactiveとコード仮名NULLの同じ監査形。本人の終端/期限等値もAlreadyInactive、有効IssuedだけRevoked/CAS/現行MAC。取消判断後の期限跨ぎも最終guardでrollbackする。GM/Invitationは参照・変更しない。
@@ -128,3 +130,14 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 - ActorとコードはSQLで列を明示して読む。将来の列を読み込まず、列の追加でコード行の厳密な形式検証を不一致（封鎖）へ倒さない。
 
 各操作は別Transactionで、保守Portの呼出しをDB Lockの保持中に行わない。`recipient-code-cleanup.integration.spec.ts`が実PG17でLock順、SKIP LOCKED、期限境界、disabledAt、MAC不一致と封鎖、再発行・取消・消費との2接続競合、小Batch、孤立scope、列挙の停止、24時間未達、SQL・Audit・Provider障害、COMMIT応答喪失、部分世代、復元行、key-stateを検証する。Providerは合成で、実Providerの耐久性・破棄の証拠にしない。
+
+## 招待操作のRate（#332）
+
+`createPostgresInvitationRate({ pool, key, keyVersion, namespace, limits })`が[予約Port](../../../application/authentication/invitation-rate-ports.ts)を実装する。[Migration 14](../../../../../migrations/authentication/README.md#version-14-招待操作のrate予算332)の`authentication_http.invitation_rate_policy`と`invitation_rate_window`だけを使い、#218の`rate_policy`・`rate_window`と`postgres-authentication-http-rate.ts`は変更しない。同じ方式を写したが、予算・Key・変更理由が違うので共通化しない。
+
+- 上限表は[ADR](../../../../../../../docs/adr/recipient-invitation-public-contract.md)§7の固定値で、Compositionから変えられない。policy行の照合値は専用HMAC鍵・鍵版・policy版・上限表から導出し、`initialize`は無条件upsertせず、鍵や上限の不一致は例外にする。予約時の不一致・未初期化は`unavailable`。
+- `reserve(operation, actorSubject, signal)`は、未知のoperationや小文字UUIDv4でないActorなら接続せずに`unavailable`を返す。DB時刻（`clock_timestamp()`）の分境界Windowで、globalの後にActorの行を`LEAST(count+1, limit+1)`のUPSERTで同じTransactionに予約する。上限を超えたら`limited`（待ち時間は返さない）。globalで超えたらActorの行を作らない。Digestは`invitation-rate-subject/v1`とdeployment namespaceへ束縛したHMACで、Actor IDを保存しない。
+- 予約は注入`limits`（Lock・statement・transactionの上限）とAbortSignalを持つ短い独立Transactionで、commitを確認できなければ`unavailable`。leaseが接続を持ったまま予約するので、Compositionはleaseと別のPoolを渡す（取得順は認証→Rate→業務）。`pool.connect`自体の待機上限は注入Pool側の責務。
+- `cleanup(limit)`は1〜1000件の小Batchで期限行だけを`FOR UPDATE SKIP LOCKED`で削除し、24時間を超えて残った期限行を`overdue`として返す。現Windowの予算は戻さない。定期実行と固定通知の接続は#338。
+
+`invitation-rate.integration.spec.ts`が実PG17でMigration 14の追加適用・失敗時rollback・制約と、6操作の上限、global→Actorの順、2接続の最終枠、呼出し側rollbackとの独立、Window境界、COMMIT応答喪失、行Lockの`lock_timeout`、接続前の入力拒否、policy不一致、#218の表へ触れないこと、清掃と24時間境界を検証する。専用lease内の予約位置（CSRFの後、`use`は回復を含めて1回、再送hitでも消費、超過時にAuditなし）は`recipient-code-leases.integration.spec.ts`が実Rateで検証する。通常main・開発Composition・Productionへは接続しない（#338、別Gate）。

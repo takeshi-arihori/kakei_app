@@ -16,10 +16,15 @@ import type {
   AuthenticationSerializedValue,
   AuthenticationTransactionScope,
 } from '../../../application/authentication/authentication-transaction-scope.js';
+import type {
+  InvitationRate,
+  InvitationRateOperation,
+} from '../../../application/authentication/invitation-rate-ports.js';
 import type { RecipientCodeCrypto } from '../../../application/authentication/recipient-code-crypto-ports.js';
 import { RecipientCodeSecret } from '../../../application/authentication/recipient-code-input.js';
 import type {
   RecipientCodeCsrfRejected,
+  RecipientCodeRateLimited,
   RecipientCodeSessionLeasePort,
   RecipientCodeUseCallbacks,
   RecipientCodeUnavailableToActor,
@@ -91,6 +96,9 @@ const reject = (): never => {
 const csrfRejected = (): RecipientCodeCsrfRejected => ({
   status: 'csrf-rejected',
 });
+const rateLimited = (): RecipientCodeRateLimited => ({
+  status: 'rate-limited',
+});
 const now = (clock: AuthenticationClock): number =>
   authenticationDatabaseInteger(clock.now(), 0);
 const active = (
@@ -154,6 +162,11 @@ export const createPostgresRecipientCodeLeases = (options: {
     caller: AuthenticatedActor,
   ) => Promise<void>;
   /**
+   * 招待操作のResource予算。leaseと別のPoolで短い独立Transactionをcommitする（ADR §7）。
+   * leaseは接続を保持したまま予約するので、同じPoolを渡さない（接続取得は認証→Rate→業務の順）。
+   */
+  readonly rate: InvitationRate;
+  /**
    * 原因/入力/直接IDなしの固定通知。通知例外も秘密を返さない。
    * @param alert 固定Codeだけの通知。
    */
@@ -188,6 +201,7 @@ export const createPostgresRecipientCodeLeases = (options: {
   /**
    * @param opened 開いたhandleの中身。
    * @param mode 変更系（manage・replay・create）はCSRF Tokenを必須にして照合する。inspectは照合しない。
+   * @param reservation 有効Sessionと（変更系では）CSRFの確認直後、Callbackより前に予約する操作。`null`は予約しない。
    */
   const execute = async <R>(
     opened: {
@@ -196,6 +210,7 @@ export const createPostgresRecipientCodeLeases = (options: {
     },
     clock: AuthenticationClock,
     mode: 'manage' | 'inspect' | 'replay' | 'create',
+    reservation: InvitationRateOperation | null,
     signal: AbortSignal | undefined,
     code: RecipientCodeSecret | undefined,
     callback: (context: Context) => Promise<{
@@ -204,13 +219,17 @@ export const createPostgresRecipientCodeLeases = (options: {
       usage: 'inspect' | 'activity';
     }>,
   ): Promise<
-    R | Unauthenticated | AuthenticationUnavailable | RecipientCodeCsrfRejected
+    | R
+    | Unauthenticated
+    | AuthenticationUnavailable
+    | RecipientCodeCsrfRejected
+    | RecipientCodeRateLimited
   > => {
     // 照合の要否はmodeで決める。変更系でTokenがなければDBを開かずに拒否する。
     const expectedCsrf = mode === 'inspect' ? null : opened.csrfToken;
     if (mode !== 'inspect' && expectedCsrf === null) return csrfRejected();
     const result = await transactions.run<
-      R | Unauthenticated | RecipientCodeCsrfRejected
+      R | Unauthenticated | RecipientCodeCsrfRejected | RecipientCodeRateLimited
     >(
       async (connection, lease) => {
         const state = await readRecipientCodeKeyState(connection);
@@ -325,6 +344,16 @@ export const createPostgresRecipientCodeLeases = (options: {
           });
           return csrfRejected();
         }
+        // CSRF照合の直後に予約する（ADR §7）。超過は業務・idle延長・Auditをせず、予約の障害はlease障害にする。
+        if (reservation !== null) {
+          const decision = await options.rate.reserve(
+            reservation,
+            session.row.actorId,
+            signal,
+          );
+          if (decision.status === 'limited') return rateLimited();
+          if (decision.status !== 'allowed') return reject();
+        }
         const lockedSession = session;
         scopes.guard(lease.scope, () => {
           if (!active(lockedSession, actors, now(clock))) reject();
@@ -383,13 +412,14 @@ export const createPostgresRecipientCodeLeases = (options: {
     return result.status === 'committed' ? result.value : failure();
   };
   return Object.freeze({
-    async inspectActor(credential, clock, callback, signal) {
+    async inspectActor(credential, reservation, clock, callback, signal) {
       try {
         // 状態確認はQueryなので、modeがinspectのexecuteはCSRF Tokenを照合しない。
         const result = await execute(
           open(credential),
           clock,
           'inspect',
+          reservation,
           signal,
           undefined,
           async (ctx) => {
@@ -407,12 +437,13 @@ export const createPostgresRecipientCodeLeases = (options: {
         return failure();
       }
     },
-    async withActor(credential, clock, callback, signal) {
+    async withActor(credential, reservation, clock, callback, signal) {
       try {
         return await execute(
           open(credential),
           clock,
           'manage',
+          reservation,
           signal,
           undefined,
           async (ctx) => {
@@ -445,11 +476,13 @@ export const createPostgresRecipientCodeLeases = (options: {
         if (!copied) return reject();
         const replay = callbacks.replay.bind(callbacks);
         const create = callbacks.create.bind(callbacks);
-        const checkReplay = () =>
+        // 予算は1つ目のlease（preflight）だけで1回消費する。回復の読取は予約しない。
+        const checkReplay = (reservation: 'recipient-code-use' | null) =>
           execute<Success<T> | { status: 'no-replay' }>(
             opened,
             clock,
             'replay',
+            reservation,
             signal,
             undefined,
             async (ctx) => {
@@ -472,11 +505,11 @@ export const createPostgresRecipientCodeLeases = (options: {
               };
             },
           );
-        const preflight = await checkReplay();
+        const preflight = await checkReplay('recipient-code-use');
         if (preflight.status !== 'no-replay') return preflight;
         const created = await execute<
           Success<T> | RecipientCodeUnavailableToActor
-        >(opened, clock, 'create', signal, copied, async (ctx) => {
+        >(opened, clock, 'create', null, signal, copied, async (ctx) => {
           // 並行成功はコード/宛先の現在有効性を要求する前に再照合する。
           const replayed = await replay(ctx.caller, ctx.lease.scope);
           if (replayed.status === 'replayed')
@@ -584,7 +617,7 @@ export const createPostgresRecipientCodeLeases = (options: {
         });
         if (created.status !== 'unavailable') return created;
         // 確実rollback/結果不明の後は一度の読取だけ。新規Callbackや消費を再実行しない。
-        const recovered = await checkReplay();
+        const recovered = await checkReplay(null);
         // 回復時の失効/照合不能/CSRF拒否も元の結果不明を上書きしない。
         return recovered.status === 'authenticated' ? recovered : created;
       } catch {

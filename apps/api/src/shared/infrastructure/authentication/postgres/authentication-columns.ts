@@ -35,3 +35,7 @@ export const authenticationRecipientCodeColumns =
 /** HTTP rate policyの照合入力。 */
 export const authenticationRatePolicyColumns =
   'state_id,policy_version,deployment_namespace,key_version,key_check';
+
+/** 招待Rate policyの照合入力。 */
+export const invitationRatePolicyColumns =
+  'state_id,policy_version,deployment_namespace,key_version,key_check';

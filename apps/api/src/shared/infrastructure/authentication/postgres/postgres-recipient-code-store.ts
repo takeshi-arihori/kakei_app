@@ -19,6 +19,8 @@ import {
 } from '../../../application/authentication/recipient-code-policy.js';
 import type {
   RecipientCodeCsrfRejected,
+  RecipientCodeManageReservation,
+  RecipientCodeRateLimited,
   RecipientCodeSessionPort,
   RecipientCodeSessionLeasePort,
   RecipientCodeIssueResult,
@@ -189,8 +191,10 @@ export const createPostgresRecipientCodeStore = (options: {
     action: AuthenticationStoreAction,
   ) => {
     try {
+      // 業務の再実行ではないので予約しない（予算は元の操作のleaseで消費済み）。
       await options.leases.inspectActor(
         credential,
+        null,
         clock,
         async (caller, scope) => {
           const state = await readRecipientCodeManagementKeyState(query(scope));
@@ -202,31 +206,48 @@ export const createPostgresRecipientCodeStore = (options: {
       /* Audit障害もunavailable。元例外を通知しない。 */
     }
   };
+  /**
+   * @param action 拒否Auditの操作。
+   * @param reservation leaseが予約する操作。状態確認だけidle非更新のinspect leaseを使う。
+   */
   const run = async <R extends Result>(
     credential: SessionCredential,
     clock: AuthenticationClock,
     action: AuthenticationStoreAction,
-    inspect: boolean,
+    reservation: RecipientCodeManageReservation | 'recipient-code-inspect',
     operation: (ctx: Context) => Promise<{ result: R; body: unknown }>,
   ): Promise<R | { status: 'unauthenticated' } | { status: 'unavailable' }> => {
     let candidate: R | undefined;
+    const inspect = reservation === 'recipient-code-inspect';
     try {
-      const lease = inspect
-        ? options.leases.inspectActor.bind(options.leases)
-        : options.leases.withActor.bind(options.leases);
-      const outcome = await lease(
-        credential,
-        clock,
-        async (caller, scope): Promise<AuthenticationSerializedValue> => {
-          const state = await readRecipientCodeManagementKeyState(query(scope));
-          const value = await operation({ caller, scope, state });
-          candidate = value.result;
-          return scope.serialize(value.body);
-        },
-      );
+      const callback = async (
+        caller: AuthenticatedActor,
+        scope: AuthenticationTransactionScope,
+      ): Promise<AuthenticationSerializedValue> => {
+        const state = await readRecipientCodeManagementKeyState(query(scope));
+        const value = await operation({ caller, scope, state });
+        candidate = value.result;
+        return scope.serialize(value.body);
+      };
+      const outcome = inspect
+        ? await options.leases.inspectActor(
+            credential,
+            reservation,
+            clock,
+            callback,
+          )
+        : await options.leases.withActor(
+            credential,
+            reservation,
+            clock,
+            callback,
+          );
       if (outcome.status === 'authenticated' && candidate) return candidate;
       candidate = undefined;
       if (outcome.status === 'unauthenticated') return outcome;
+      // 予算超過はAuditを書かない（ADR §7）。業務も拒否Auditも行わずに返す。
+      if (outcome.status === 'rate-limited')
+        return outcome as Extract<R, RecipientCodeRateLimited>;
       // leaseがdeny Auditをcommit済み、またはTokenがなくDBを開いていない。本人の固定拒否Auditを重ねない。
       if (outcome.status === 'csrf-rejected' && !inspect)
         return outcome as Extract<R, RecipientCodeCsrfRejected>;
@@ -242,7 +263,7 @@ export const createPostgresRecipientCodeStore = (options: {
         credential,
         clock,
         'recipient-code-issue',
-        false,
+        'recipient-code-issue',
         async (ctx) => {
           const rows = await query(ctx.scope).query(
             `SELECT ${authenticationRecipientCodeColumns} FROM authentication.recipient_code WHERE recipient_actor_id=$1 AND state='issued' ORDER BY code_id FOR UPDATE`,
@@ -348,7 +369,7 @@ export const createPostgresRecipientCodeStore = (options: {
         credential,
         clock,
         'recipient-code-revoke',
-        false,
+        'recipient-code-revoke',
         async (ctx) => {
           const codeId = authenticationUuid(inputId);
           const selected = await query(ctx.scope).query(
@@ -380,7 +401,7 @@ export const createPostgresRecipientCodeStore = (options: {
         credential,
         clock,
         'recipient-code-inspect',
-        true,
+        'recipient-code-inspect',
         async (ctx) => {
           const selected = await query(ctx.scope).query(
             `SELECT ${authenticationRecipientCodeColumns} FROM authentication.recipient_code WHERE recipient_actor_id=$1 ORDER BY code_id FOR SHARE`,

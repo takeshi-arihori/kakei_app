@@ -11,6 +11,7 @@ export const PUBLIC_GRAPHQL_ERROR_CODES = [
   'OPERATION_MISMATCH',
   'INVALID_INPUT',
   'SERVICE_UNAVAILABLE',
+  'RATE_LIMITED',
 ] as const;
 
 /** 許可Listに含まれる公開Error code。 */
@@ -29,6 +30,8 @@ export const PUBLIC_GRAPHQL_ERROR_MESSAGES: Readonly<
   OPERATION_MISMATCH: '同じ操作IDで異なる内容が送られました。',
   INVALID_INPUT: '入力内容を確認してください。',
   SERVICE_UNAVAILABLE: '現在処理できません。',
+  // 待ち時間（Retry-After等）を返さない。Clientが待つよう案内する（ADR recipient-invitation-public-contract §7）。
+  RATE_LIMITED: '時間をおいて再度お試しください。',
 });
 const messages = PUBLIC_GRAPHQL_ERROR_MESSAGES;
 
