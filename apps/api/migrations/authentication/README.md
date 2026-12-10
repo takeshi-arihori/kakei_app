@@ -94,3 +94,12 @@ Auditの所有/保持90日/既存期限索引を維持する。コード仮名�
 旧Migrationを修正せず、共有Migration runnerで11を番号順に適用する。Enum追加とCHECKでは新Enumへのcastを同Transactionで行わずtext比較を使う。Backfill不要。旧コードを起動し直しても消費成功の監査行を削除しない。Downは常に拒否するforward-onlyであり、復旧は追加Migrationによるforward-fix。運用接続前には#244/#245のコード用途を含む保守/Restore対応とProvider/Backupの既存Gateを満たす。
 
 統合Suiteで実消費Auditと両Context rollback、既存Audit保持、同checksum再適用、仮名NULL拒否、Down拒否を検証する。正式GM ER図は認証Audit Enumを対象にしないため変更不要。新しい保持Entity/関連を図へ追加しない。
+
+## version 14: 招待操作のRate予算（#332）
+
+`0014_invitation_rate.sql`は[招待の公開契約ADR](../../../../docs/adr/recipient-invitation-public-contract.md)§7のS1に従い、version 7の`authentication_http` Schemaへ招待操作専用の`invitation_rate_policy`と`invitation_rate_window`を追加する。version 7の`rate_policy`・`rate_window`・CHECK・既存行と、ほかの認証・Group Schemaを変更しない。番号はContextをまたいで共通で、version 13（#334）の次である。
+
+- `invitation_rate_policy`: state_id=1の単一行、policy_version=1、公開deployment_namespace/key_version、32-byte照合値だけ。鍵Material・上限値の平文・Actorを保存しない。
+- `invitation_rate_window`: operation（6つの固定名）、kind（global/actor）、32-byte専用HMAC、分境界window_start_ms、count（1〜601）、expires_at_ms（開始+60秒）だけ。PKはoperation/kind/digest/window、expiry Indexを小Batch清掃に使う。Actor IDを保存しない。
+
+共通Migration RunnerのTransactionと台帳で適用し、既存DBでは14だけを追加する。途中故障では表・Index・台帳をすべてrollbackする。再実行は保存済みChecksumでskipし、不一致なら拒否する。Downは常に拒否するforward-onlyで、使用済み予算を消して上限を戻さない。変更は追加Migrationで前進修正する。開発用Migration一覧への追加と清掃の定期実行は開発Compositionへ接続する#338で行う。実DB検証は`test/invitation-rate.integration.spec.ts`。
