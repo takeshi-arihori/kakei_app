@@ -37,6 +37,7 @@ import type {
 import type {
   RecipientCodeCommitEvidence,
   RecipientCodeConsumptionHandle,
+  RecipientCodeCreateRejection,
   RecipientCodeSessionPort,
   RecipientCodeTransactionScope,
 } from '../../../shared/application/authentication/recipient-code-ports.js';
@@ -86,6 +87,7 @@ const setup = () => {
   let now = epoch + 1000,
     committedConsumes = 0;
   const errors: unknown[] = [];
+  const rejections: unknown[] = [];
   let factsUsed: {
     caller: { actorSubject: string; csrf: string; absoluteExpiresAt: number };
     recipientActorId: string;
@@ -204,11 +206,13 @@ const setup = () => {
       const first = await callbacks.replay(who, makeScope());
       if (first.status === 'replayed')
         return { status: 'authenticated', value: first.value };
+      if (first.status === 'operation-mismatch') return first;
       await between();
       active = makeScope();
       const second = await callbacks.replay(who, active);
       if (second.status === 'replayed')
         return { status: 'authenticated', value: second.value };
+      if (second.status === 'operation-mismatch') return second;
       if (!available) return { status: 'unavailable-to-actor' };
       factsUsed = {
         caller: who,
@@ -220,6 +224,12 @@ const setup = () => {
         handle,
         active as RecipientCodeTransactionScope,
       );
+      // 本物のleaseと同じく、業務計画の受付前の型付き拒否だけをcommitする。
+      if (!values.has(value)) {
+        if (pending || consumed) throw new Error('合成: 計画後の拒否');
+        rejections.push(value);
+        return value as RecipientCodeCreateRejection;
+      }
       const plan = pending as RecipientInvitationCommitPlan | null;
       if (
         !plan ||
@@ -270,6 +280,7 @@ const setup = () => {
     records,
     serialized,
     errors,
+    rejections,
     useCalls,
     consume,
     serialize,
@@ -486,7 +497,7 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
     'version',
     'missing',
   ] as const)(
-    '%s拒否はGroup/code/成功operationを変更しない',
+    '%s拒否は型付きで返し、Group/code/成功operationを変更しない #333',
     async (scenario) => {
       const f = setup();
       if (scenario === 'owner') f.caller = member;
@@ -523,9 +534,13 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
         ...(scenario === 'version' ? { expectedVersion: 6 } : {}),
         ...(scenario === 'missing' ? { groupId: otherGid } : {}),
       };
-      expect(await f.service.create(command)).toEqual({
-        status: 'unavailable',
-      });
+      const expected =
+        scenario === 'version'
+          ? { status: 'conflict' }
+          : { status: 'unavailable-to-actor' };
+      expect(await f.service.create(command)).toEqual(expected);
+      expect(f.rejections).toEqual([expected]);
+      expect(f.errors).toEqual([]);
       expect(f.group.toSnapshot()).toEqual(before);
       expect(f.records.size).toBe(0);
       expect(f.repository.stage).not.toHaveBeenCalled();
@@ -599,56 +614,96 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
     'operation',
     'canonical',
     'result',
-  ] as const)('%s不一致は同operationを別成功として保存しない', async (kind) => {
-    const f = setup();
-    const command = f.command();
-    await f.service.create(command);
-    const saved = f.pending!.operation;
-    const requested = { ...command };
-    if (kind === 'group') requested.groupId = otherGid;
-    if (kind === 'version') requested.expectedVersion = 8;
-    if (kind === 'code') requested.code = code(11);
-    if (kind === 'legacy')
-      f.records.set(`${owner}/operation-1`, {
-        actorSubject: saved.actorSubject,
-        operationId: saved.operationId,
-        fingerprint: CommandFingerprint.from('legacy-command'),
-        result: saved.result,
-      });
-    if (kind === 'actor')
-      f.records.set(`${owner}/operation-1`, {
-        ...saved,
-        actorSubject: ActorSubject.from(stranger),
-      });
-    if (kind === 'operation')
-      f.records.set(`${owner}/operation-1`, {
-        ...saved,
-        operationId: OperationId.from('other'),
-      });
-    if (kind === 'canonical') {
-      const input = new Uint8Array(saved.fingerprint.canonicalInput);
-      input[0] ^= 1;
-      f.records.set(`${owner}/operation-1`, {
-        ...saved,
-        fingerprint: { ...saved.fingerprint, canonicalInput: input },
-      });
-    }
-    if (kind === 'result')
-      f.records.set(`${owner}/operation-1`, {
-        ...saved,
-        result: { ...saved.result, version: 99 },
-      });
-    vi.mocked(f.repository.stage).mockClear();
-    f.consume.mockClear();
-    const before = f.group.toSnapshot();
-    expect(await f.service.create(requested)).toEqual({
-      status: 'unavailable',
-    });
-    expect(f.errors.at(-1)).toMatchObject({ code: 'OPERATION_MISMATCH' });
-    expect(f.repository.stage).not.toHaveBeenCalled();
-    expect(f.consume).not.toHaveBeenCalled();
-    expect(f.group.toSnapshot()).toEqual(before);
-  });
+  ] as const)(
+    '%s不一致は同operationを別成功として保存しない #333',
+    async (kind) => {
+      const f = setup();
+      const command = f.command();
+      await f.service.create(command);
+      const saved = f.pending!.operation;
+      const requested = { ...command };
+      if (kind === 'group') requested.groupId = otherGid;
+      if (kind === 'version') requested.expectedVersion = 8;
+      if (kind === 'code') requested.code = code(11);
+      if (kind === 'legacy')
+        f.records.set(`${owner}/operation-1`, {
+          actorSubject: saved.actorSubject,
+          operationId: saved.operationId,
+          fingerprint: CommandFingerprint.from('legacy-command'),
+          result: saved.result,
+        });
+      if (kind === 'actor')
+        f.records.set(`${owner}/operation-1`, {
+          ...saved,
+          actorSubject: ActorSubject.from(stranger),
+        });
+      if (kind === 'operation')
+        f.records.set(`${owner}/operation-1`, {
+          ...saved,
+          operationId: OperationId.from('other'),
+        });
+      if (kind === 'canonical') {
+        const input = new Uint8Array(saved.fingerprint.canonicalInput);
+        input[0] ^= 1;
+        f.records.set(`${owner}/operation-1`, {
+          ...saved,
+          fingerprint: { ...saved.fingerprint, canonicalInput: input },
+        });
+      }
+      if (kind === 'result')
+        f.records.set(`${owner}/operation-1`, {
+          ...saved,
+          result: { ...saved.result, version: 99 },
+        });
+      vi.mocked(f.repository.stage).mockClear();
+      f.consume.mockClear();
+      const before = f.group.toSnapshot();
+      // 別の内容・別Commandだけが照合不一致。保存Recordの自己不整合は障害のまま。
+      if (['group', 'version', 'code', 'legacy'].includes(kind)) {
+        expect(await f.service.create(requested)).toEqual({
+          status: 'operation-mismatch',
+        });
+        expect(f.errors).toEqual([]);
+      } else {
+        expect(await f.service.create(requested)).toEqual({
+          status: 'unavailable',
+        });
+        expect(f.errors.at(-1)).toMatchObject({ code: 'UNAVAILABLE' });
+      }
+      expect(f.repository.stage).not.toHaveBeenCalled();
+      expect(f.consume).not.toHaveBeenCalled();
+      expect(f.group.toSnapshot()).toEqual(before);
+    },
+  );
+  it.each(['canonical', 'result'] as const)(
+    '保存Recordの%s不整合は、要求も別の内容なら照合不一致より先に障害にする #333',
+    async (kind) => {
+      const f = setup();
+      const command = f.command();
+      await f.service.create(command);
+      const saved = f.pending!.operation;
+      if (kind === 'canonical') {
+        const input = new Uint8Array(saved.fingerprint.canonicalInput);
+        input[0] ^= 1;
+        f.records.set(`${owner}/operation-1`, {
+          ...saved,
+          fingerprint: { ...saved.fingerprint, canonicalInput: input },
+        });
+      } else
+        f.records.set(`${owner}/operation-1`, {
+          ...saved,
+          result: { ...saved.result, version: 99 },
+        });
+      vi.mocked(f.repository.stage).mockClear();
+      f.consume.mockClear();
+      expect(await f.service.create({ ...command, groupId: otherGid })).toEqual(
+        { status: 'unavailable' },
+      );
+      expect(f.errors.at(-1)).toMatchObject({ code: 'UNAVAILABLE' });
+      expect(f.repository.stage).not.toHaveBeenCalled();
+      expect(f.consume).not.toHaveBeenCalled();
+    },
+  );
   it('別Actorの同operationから元Actorの成功を再送しない', async () => {
     const f = setup();
     const command = f.command();
@@ -743,7 +798,24 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
       expect(f.consume).not.toHaveBeenCalled();
     },
   );
-  it('保存proof鍵の障害でも既存成功を改変/再作成しない', async () => {
+  it('ADRが列挙しないDomainの拒否（Server生成IDの衝突）は型付けせず障害にする #333', async () => {
+    const f = setup();
+    const first = await f.service.create(f.command());
+    const created = body(first).invitationId as string;
+    f.nextInvitationId.mockReturnValueOnce(InvitationId.from(created));
+    const before = f.group.toSnapshot();
+    expect(
+      await f.service.create({
+        ...f.command(),
+        operationId: OperationId.from('operation-2'),
+      }),
+    ).toEqual({ status: 'unavailable' });
+    expect(f.errors.at(-1)).toMatchObject({ code: 'INVITATION_DUPLICATED' });
+    expect(f.rejections).toEqual([]);
+    expect(f.group.toSnapshot()).toEqual(before);
+    expect(f.committedConsumes).toBe(1);
+  });
+  it('保存proof鍵の障害でも既存成功を改変/再作成せず、照合不一致と型付けしない', async () => {
     const f = setup();
     const command = f.command();
     await f.service.create(command);
@@ -752,6 +824,7 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
     );
     vi.mocked(f.repository.stage).mockClear();
     expect(await f.service.create(command)).toEqual({ status: 'unavailable' });
+    expect(f.errors.at(-1)).not.toMatchObject({ code: 'OPERATION_MISMATCH' });
     expect(f.repository.stage).not.toHaveBeenCalled();
     expect(f.committedConsumes).toBe(1);
   });

@@ -459,3 +459,205 @@ describe('招待コードleaseの登録参加者と消費証跡', () => {
     lease.close();
   });
 });
+
+describe('拒否時の消費権の解放 #333', () => {
+  // 業務計画の受付前（beginPlanなし）まで進めたScope。拒否はこの状態でだけ決まる。
+  const bound = async () => {
+    const registry = createRecipientCodeTransactionScopes(
+      createAuthenticationTransactionScopes(),
+    );
+    const gm = registry.registerGroupParticipant({
+      prepare: () => Promise.resolve(),
+    });
+    const connection = { query: vi.fn(() => Promise.resolve(empty)) };
+    const lease = registry.scopes.open(connection);
+    await registry.prepare(lease.scope);
+    // 専用leaseはCallbackの前にSessionの期限検査を登録する。releaseはこれを外さない。
+    let sessionExpired = false;
+    registry.guard(lease.scope, () => {
+      if (sessionExpired) throw new Error('synthetic session expiry');
+    });
+    const consume = vi.fn(() => Promise.resolve());
+    let expired = false;
+    const guard = vi.fn(() => {
+      if (expired) throw new Error('synthetic code expiry');
+    });
+    const binding = registry.bind(
+      lease.scope,
+      { codeId, recipientActorId },
+      consume,
+      guard,
+    );
+    // GMの認可付き読取（Lock・復号）に当たる完了済みの操作。
+    await gm.run(lease.scope, () =>
+      gm.query(lease.scope, 'SELECT 1 FOR UPDATE'),
+    );
+    return {
+      registry,
+      gm,
+      connection,
+      lease,
+      consume,
+      binding,
+      expire: () => {
+        expired = true;
+      },
+      expireSession: () => {
+        sessionExpired = true;
+      },
+    };
+  };
+
+  it('業務計画の前なら消費権を手放し、消費もコードの期限検査もせずに拒否本文をcommitできる', async () => {
+    const f = await bound();
+    f.registry.release(f.lease.scope, f.binding.handle);
+    // 拒否のcommitにはコードの有効性が要らない（消費しない）。
+    f.expire();
+    const value = f.lease.scope.serialize({ status: 'conflict' });
+    f.lease.seal();
+    expect(() => f.lease.assertResult(value)).not.toThrow();
+    expect(() => f.lease.assertCommittable()).not.toThrow();
+    expect(f.consume).not.toHaveBeenCalled();
+  });
+
+  it.each(['serialize', 'commit'] as const)(
+    '手放した後もSessionの検査は残し、%sの時点でSessionが失効していれば拒否本文をcommitしない',
+    async (at) => {
+      const f = await bound();
+      f.registry.release(f.lease.scope, f.binding.handle);
+      if (at === 'serialize') {
+        f.expireSession();
+        expect(() => f.lease.scope.serialize({ status: 'conflict' })).toThrow();
+        return;
+      }
+      const value = f.lease.scope.serialize({ status: 'conflict' });
+      f.expireSession();
+      f.lease.seal();
+      expect(() => f.lease.assertResult(value)).not.toThrow();
+      expect(() => f.lease.assertCommittable()).toThrow();
+      expect(f.consume).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'beginPlan',
+    'attest',
+    'consume',
+    'GM DML',
+    'bind',
+    'release',
+  ] as const)(
+    '手放した後の%sは拒否し、Scopeをcommit不可にする',
+    async (after) => {
+      const f = await bound();
+      f.registry.release(f.lease.scope, f.binding.handle);
+      const value = f.binding.scope.serialize({ invitation: 'synthetic' });
+      const binding = { codeId, recipientActorId, operationId, value };
+      if (after === 'beginPlan')
+        expect(() =>
+          f.gm.beginPlan(f.lease.scope, f.binding.handle, binding),
+        ).toThrow();
+      if (after === 'attest')
+        expect(() =>
+          f.gm.attest(f.lease.scope, f.binding.handle, binding),
+        ).toThrow();
+      if (after === 'consume')
+        await expect(
+          f.binding.scope.consume(
+            f.binding.handle,
+            {} as RecipientCodeCommitEvidence,
+          ),
+        ).rejects.toThrow();
+      if (after === 'GM DML')
+        await expect(
+          f.gm.query(f.lease.scope, 'INSERT INTO synthetic_gm VALUES (1)'),
+        ).rejects.toThrow();
+      if (after === 'bind')
+        expect(() =>
+          f.registry.bind(
+            f.lease.scope,
+            { codeId, recipientActorId },
+            f.consume,
+            () => {},
+          ),
+        ).toThrow();
+      if (after === 'release')
+        expect(() =>
+          f.registry.release(f.lease.scope, f.binding.handle),
+        ).toThrow();
+      f.lease.seal();
+      expect(() => f.lease.assertCommittable()).toThrow();
+      expect(f.consume).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'beginPlan後',
+    '業務DML後',
+    '認証参加DML後',
+    '消費開始後',
+    '別handle',
+    '未束縛',
+    '未完了GM操作',
+  ] as const)('%sは手放さず、Scopeをcommit不可にする', async (state) => {
+    const f = await bound();
+    let handle = f.binding.handle;
+    const value = f.binding.scope.serialize({ invitation: 'synthetic' });
+    const plan = { codeId, recipientActorId, operationId, value };
+    if (
+      state !== '別handle' &&
+      state !== '未束縛' &&
+      state !== '未完了GM操作' &&
+      state !== '認証参加DML後'
+    )
+      f.gm.beginPlan(f.lease.scope, handle, plan);
+    if (state === '業務DML後' || state === '消費開始後')
+      await f.gm.query(f.lease.scope, 'INSERT INTO synthetic_gm VALUES (1)');
+    if (state === '認証参加DML後')
+      await f.registry.scopes.participants.query(
+        f.lease.scope,
+        'UPDATE synthetic_auth SET n = 1',
+      );
+    if (state === '消費開始後') {
+      let finish: (() => void) | undefined;
+      f.consume.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const consuming = f.binding.scope.consume(
+        handle,
+        f.gm.attest(f.lease.scope, handle, plan),
+      );
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      expect(() => f.registry.release(f.lease.scope, handle)).toThrow();
+      finish!();
+      await consuming.catch(() => {});
+      f.lease.seal();
+      expect(() => f.lease.assertCommittable()).toThrow();
+      return;
+    }
+    if (state === '別handle') handle = {} as typeof handle;
+    if (state === '未完了GM操作')
+      void f.gm.run(f.lease.scope, () => new Promise(() => {}));
+    if (state === '未束縛') {
+      const registry = createRecipientCodeTransactionScopes(
+        createAuthenticationTransactionScopes(),
+      );
+      registry.registerGroupParticipant({ prepare: () => Promise.resolve() });
+      const lease = registry.scopes.open({
+        query: vi.fn(() => Promise.resolve(empty)),
+      });
+      await registry.prepare(lease.scope);
+      expect(() => registry.release(lease.scope, handle)).toThrow();
+      lease.seal();
+      expect(() => lease.assertCommittable()).toThrow();
+      return;
+    }
+    expect(() => f.registry.release(f.lease.scope, handle)).toThrow();
+    f.lease.seal();
+    expect(() => f.lease.assertCommittable()).toThrow();
+    expect(f.consume).not.toHaveBeenCalled();
+  });
+});

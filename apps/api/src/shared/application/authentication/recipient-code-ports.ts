@@ -108,7 +108,11 @@ export type RecipientCodeInspectResult =
       status: 'no-code';
     }>;
 
-/** コード/宛先/Groupの存在を外部へ区別しない内部拒否。 */
+/**
+ * コード/宛先/Groupの存在を外部へ区別しない内部拒否。コードの不在・終端・期限切れ・宛先の無効に加え、
+ * GMが返す非在籍と、期待版の一致後のDomainの拒否（現在Ownerでない、Active以外、自己招待、Active重複、4人）も表す。
+ * 公開Error `NOT_FOUND`への写像は#337が所有する。
+ */
 export interface RecipientCodeUnavailableToActor {
   /** 初回処理を許可しない。成功再送の検索はこの拒否より先に行う。 */
   readonly status: 'unavailable-to-actor';
@@ -119,6 +123,33 @@ export interface RecipientCodeCsrfRejected {
   /** handleにCSRF Tokenがない、またはSession束縛のCSRFと一致しない。Callbackを実行していない。 */
   readonly status: 'csrf-rejected';
 }
+
+/**
+ * 新規作成の業務拒否のうち、期待版の不一致だけを区別する型付き拒否（ADR §3）。
+ * コードは有効で、callerがそのGroupの在籍者であることをGMが確かめた後にだけ返る。
+ * コードを消費せず業務を書かない。公開Error `CONFLICT`への写像は#337が所有する。
+ */
+export interface RecipientCodeConflict {
+  /** GMが期待版の不一致と判断した。 */
+  readonly status: 'conflict';
+}
+
+/**
+ * 同じoperationIdを別の内容（Group、期待版、コード）または別のCommandで使用済み（IC-POST-2）。
+ * 保存Recordの自己不整合や鍵Providerの障害はここに含めず、障害として扱う。
+ * 公開Error `OPERATION_MISMATCH`への写像は#337が所有する。
+ */
+export interface RecipientCodeOperationMismatch {
+  /** 保存済みの成功operationと要求の内容が一致しない。業務を実行していない。 */
+  readonly status: 'operation-mismatch';
+}
+
+/**
+ * createのCallbackが業務を書く前に返す型付き拒否（IC-FAIL-1）。
+ * `unavailable-to-actor`は非在籍・Domainの拒否を、コード・宛先の不正と区別せずに表す。
+ */
+export type RecipientCodeCreateRejection =
+  RecipientCodeUnavailableToActor | RecipientCodeConflict;
 
 /** 専用lease内の招待Rate超過。公開Error `RATE_LIMITED`への写像は共通GraphQLの入口が所有する。 */
 export interface RecipientCodeRateLimited {
@@ -149,7 +180,8 @@ export type RecipientCodeReplay<T extends AuthenticationSerializedValue> =
   | Readonly<{
       /** 保存成功なし。内部NoReplayをserializeしてpreflightを終了する。 */
       status: 'no-replay';
-    }>;
+    }>
+  | RecipientCodeOperationMismatch;
 
 /** GMの内容を知らず、成功再送と初回作成の受付順だけを調整する。 */
 export interface RecipientCodeUseCallbacks<
@@ -159,8 +191,8 @@ export interface RecipientCodeUseCallbacks<
    * caller-only preflightと新規lease内の両方でGM共通operationを照合する。
    * @param caller 現在有効Sessionの本人。元Actor一致もGMが検証する。
    * @param scope 同じregistryのScope。再送ではコード行/宛先Actorを読まない。
-   * @returns 保存世代のproof/内容照合後の最小結果またはNoReplay。MismatchはGMの契約で拒否する。
-   * @throws 保存/認証不整合。全rollback/unavailableへ写像し、秘密値を返さない。
+   * @returns 保存世代のproof/内容照合後の最小結果、NoReplay、または別内容・別Commandの照合不一致。
+   * @throws 保存Recordの自己不整合/鍵Provider障害/保存障害。全rollback/unavailableへ写像し、秘密値を返さない。
    */
   replay(
     caller: AuthenticatedActor,
@@ -171,14 +203,15 @@ export interface RecipientCodeUseCallbacks<
    * @param facts callerとMAC/epoch/期限を検証した宛先。本人性をClientへ返さない。
    * @param handle 同一Scopeだけで一度使える消費handle。
    * @param scope query限定GM参加Adapterに渡すScope。失敗計画で消費しない。
-   * @returns GM保存証跡・両Audit・Session更新と共通commitする確定本文。
-   * @throws 業務拒否/保存障害。部分保存や新operationでの自動再作成を行わない。
+   * @returns GM保存証跡・両Audit・Session更新と共通commitする確定本文、または業務を書く前に判断した型付き拒否。
+   *   拒否ではleaseが消費権を手放し、コードを消費せず拒否Auditだけをcommitする。
+   * @throws 想定外の拒否/保存障害。部分保存や新operationでの自動再作成を行わない。
    */
   create(
     facts: RecipientCodeLeaseFacts,
     handle: RecipientCodeConsumptionHandle,
     scope: RecipientCodeTransactionScope,
-  ): Promise<T>;
+  ): Promise<T | RecipientCodeCreateRejection>;
 }
 
 /**
@@ -225,7 +258,7 @@ export interface RecipientCodeSessionPort {
    * @param clock Lock後とserialize前のClock。期限等値を初回作成で拒否する。
    * @param callbacks GMが所有する共通operation照合と新規保存。保存proof世代を用いた再送には現コード/宛先active/Owner/現在版を要求しない。
    * @param signal 任意の中断。commit送信後は結果不明として同operation照合だけを許す。
-   * @returns 共通commit後の本文、未認証、CSRF拒否、Rate超過、存在非開示の拒否、または結果不明を含む障害。
+   * @returns 共通commit後の本文、未認証、CSRF拒否、Rate超過、存在非開示の拒否、期待版の不一致、照合不一致、または結果不明を含む障害。
    */
   use<T extends AuthenticationSerializedValue>(
     credential: SessionCredential,
@@ -233,13 +266,17 @@ export interface RecipientCodeSessionPort {
     clock: AuthenticationClock,
     callbacks: RecipientCodeUseCallbacks<T>,
     signal?: AbortSignal,
-  ): Promise<
-    | AuthenticatedActorResult<T>
-    | RecipientCodeUnavailableToActor
-    | RecipientCodeCsrfRejected
-    | RecipientCodeRateLimited
-  >;
+  ): Promise<RecipientCodeUseResult<T>>;
 }
+
+/** コード入力の結果。拒否と照合不一致は業務を書かずに拒否Auditだけをcommitした後に返る。 */
+export type RecipientCodeUseResult<T extends AuthenticationSerializedValue> =
+  | AuthenticatedActorResult<T>
+  | RecipientCodeUnavailableToActor
+  | RecipientCodeConflict
+  | RecipientCodeOperationMismatch
+  | RecipientCodeCsrfRejected
+  | RecipientCodeRateLimited;
 
 /** #239の本人性lease基盤。発行/取消Store本文と実消費Writerは後続Taskが所有する。 */
 export interface RecipientCodeSessionLeasePort {
@@ -287,13 +324,16 @@ export interface RecipientCodeSessionLeasePort {
   >;
   /**
    * caller-only成功再送後のmissだけ専用複合leaseへ進む。Callbackを自動retryしない。
-   * 1つ目のlease（preflight）だけがCSRF照合の直後に`recipient-code-use`を1回予約し、成功再送がhitしても予算を消費する。create・回復のleaseは予約しない。
+   * 1つ目のlease（preflight）だけがCSRF照合の直後に`recipient-code-use`を1回予約し、成功再送や照合不一致でも予算を消費する。create・回復のleaseは予約しない。
+   * 照合不一致はpreflight・create leaseの冒頭・コード拒否時・回復の4箇所で型付きで返す。拒否と照合不一致は業務を書かず、
+   * idleを延長せず（usage `inspect`）、拒否Audit（`recipient-code-consume`／`deny`）だけをcommitする（#333）。
    * @param credential 現在のSessionとCSRF Tokenのhandle。preflight・create・回復の各leaseでCallbackより前に照合する。
    * @param code await前に独立Copyするコード入力。
    * @param clock 全blocking Lock後/serialize前の期限判断。
    * @param callbacks GM-owned成功再送と新規作成計画。実Adapterは#242。
    * @param signal 任意の中断要求。COMMIT送信後は結果不明として扱う。
-   * @returns commit済み本文、未認証、CSRF拒否、Rate超過（create leaseを開かない）、存在非開示の拒否、または障害。回復leaseのCSRF拒否は元の結果不明を上書きしない。
+   * @returns commit済み本文、未認証、CSRF拒否、Rate超過（create leaseを開かない）、存在非開示の拒否、期待版の不一致、照合不一致、または障害。
+   *   回復leaseでは成功再送と照合不一致だけが元の結果不明を上書きし、CSRF拒否・Session失効・miss・照合障害は上書きしない。
    */
   use<T extends AuthenticationSerializedValue>(
     credential: SessionCredential,
@@ -301,10 +341,5 @@ export interface RecipientCodeSessionLeasePort {
     clock: AuthenticationClock,
     callbacks: RecipientCodeUseCallbacks<T>,
     signal?: AbortSignal,
-  ): Promise<
-    | AuthenticatedActorResult<T>
-    | RecipientCodeUnavailableToActor
-    | RecipientCodeCsrfRejected
-    | RecipientCodeRateLimited
-  >;
+  ): Promise<RecipientCodeUseResult<T>>;
 }

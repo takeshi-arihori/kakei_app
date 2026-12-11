@@ -6,22 +6,24 @@ import {
 import type {
   AuthenticationClock,
   AuthenticatedActor,
-  AuthenticatedActorResult,
 } from '../../../shared/application/authentication/authentication-ports.js';
 import type {
   AuthenticationSerializedValue,
   AuthenticationTransactionScope,
 } from '../../../shared/application/authentication/authentication-transaction-scope.js';
 import type {
+  RecipientCodeConflict,
+  RecipientCodeOperationMismatch,
   RecipientCodeSessionPort,
-  RecipientCodeCsrfRejected,
-  RecipientCodeRateLimited,
   RecipientCodeUnavailableToActor,
+  RecipientCodeUseResult,
 } from '../../../shared/application/authentication/recipient-code-ports.js';
 import {
   ActorSubject,
   GroupId,
+  GroupInvariantViolation,
   UtcInstant,
+  type GroupInvariantViolationCode,
   type InvitationId,
 } from '../../domain/group.js';
 import { GroupCommandApplicationError } from '../group-command-service.js';
@@ -46,12 +48,25 @@ export interface CreateInvitationFromRecipientCodeCommand {
   /** Actor内・全Command/全Group共通。 */ readonly operationId: OperationId;
 }
 
-const mismatch = (): never => {
-  throw new GroupCommandApplicationError(
-    'OPERATION_MISMATCH',
-    'Stored operation does not match the command',
-  );
-};
+// 同じoperationIdを別の内容・別Commandで使用済み。業務を書かずにleaseが拒否Auditだけをcommitする（#333）。
+const mismatch = (): RecipientCodeOperationMismatch =>
+  Object.freeze({ status: 'operation-mismatch' });
+const notFound = (): RecipientCodeUnavailableToActor =>
+  Object.freeze({ status: 'unavailable-to-actor' });
+const conflict = (): RecipientCodeConflict =>
+  Object.freeze({ status: 'conflict' });
+/**
+ * 期待版の一致後に`unavailable-to-actor`（公開`NOT_FOUND`）へまとめるDomainの拒否（ADR §3）。
+ * 現在Ownerでない、Active以外（Closing・Archived）、Active 4人、自己招待を含む宛先のActive重複。
+ * これ以外（Owner不在の不整合、Server生成IDの衝突等）は想定外として障害にする（#353と同じ）。
+ */
+const notFoundViolations: ReadonlySet<GroupInvariantViolationCode> =
+  new Set<GroupInvariantViolationCode>([
+    'NOT_CURRENT_OWNER',
+    'GROUP_NOT_ACTIVE',
+    'GROUP_CAPACITY_REACHED',
+    'ACTIVE_SUBJECT_DUPLICATED',
+  ]);
 const unavailable = (): never => {
   throw new GroupCommandApplicationError(
     'UNAVAILABLE',
@@ -146,18 +161,14 @@ export class RegisteredRecipientInvitationService {
   /**
    * @param command Client入力をfactsと区別して同期固定する。原値/Role/Actorを成功結果へ入れない。
    * @param signal 任意の中断。専用leaseが受付終了と接続破棄を所有する。
-   * @returns commit確認後の最小本文、未認証/CSRF拒否/Rate超過/存在非開示の拒否/結果不明を含む障害。
-   * @throws GroupCommandApplicationError 入力形/期待版不正。Callbackの業務拒否/障害はlease ownerへ委譲する。
+   * @returns commit確認後の最小本文、未認証/CSRF拒否/Rate超過、存在非開示の拒否（非在籍・Domain拒否を含む）、
+   *   期待版の不一致、照合不一致、または結果不明を含む障害。拒否と照合不一致はleaseが拒否Auditだけをcommitした後に返る。
+   * @throws GroupCommandApplicationError 入力形/期待版不正。Callbackの障害はlease ownerへ委譲する。
    */
   async create(
     command: CreateInvitationFromRecipientCodeCommand,
     signal?: AbortSignal,
-  ): Promise<
-    | AuthenticatedActorResult<AuthenticationSerializedValue>
-    | RecipientCodeUnavailableToActor
-    | RecipientCodeCsrfRejected
-    | RecipientCodeRateLimited
-  > {
+  ): Promise<RecipientCodeUseResult<AuthenticationSerializedValue>> {
     const input = snapshot(command);
     const { repository, proof, clock } = this.options;
     const replay = async (
@@ -171,22 +182,23 @@ export class RegisteredRecipientInvitationService {
         input.operationId,
       );
       if (!saved) return { status: 'no-replay' as const };
+      // 照会したActor・operationと違う保存Recordは照合不一致ではなく保存の不整合（障害）。
       if (
         !saved.actorSubject.equals(actor) ||
-        !saved.operationId.equals(input.operationId) ||
-        saved.fingerprint instanceof CommandFingerprint
+        !saved.operationId.equals(input.operationId)
       )
-        return mismatch();
+        return unavailable();
+      // 同じoperationIdを別のCommandで使用済み。
+      if (saved.fingerprint instanceof CommandFingerprint) return mismatch();
       const fp = recipientCodeInvitationFingerprint(
         saved.fingerprint.groupId,
         saved.fingerprint.expectedVersion,
         saved.fingerprint.proof,
       );
+      // 保存Recordの自己整合（保存fingerprintと再計算、結果の形）が崩れていれば障害にする。
       if (
         saved.fingerprint.action !== fp.action ||
         saved.fingerprint.version !== 1 ||
-        !fp.groupId.equals(input.groupId) ||
-        fp.expectedVersion !== input.expectedVersion ||
         !(saved.fingerprint.canonicalInput instanceof Uint8Array) ||
         saved.fingerprint.canonicalInput.length !== fp.canonicalInput.length ||
         !saved.fingerprint.canonicalInput.every(
@@ -196,8 +208,15 @@ export class RegisteredRecipientInvitationService {
         !saved.result.groupId.equals(fp.groupId) ||
         saved.result.version !== fp.expectedVersion + 1
       )
+        return unavailable();
+      // 同じoperationIdを別の内容（Group、期待版）で使用済み。
+      if (
+        !fp.groupId.equals(input.groupId) ||
+        fp.expectedVersion !== input.expectedVersion
+      )
         return mismatch();
       const result = { ...saved.result };
+      // 別のコード。鍵Providerの障害はverifyが例外を投げ、照合不一致と型付けしない。
       if (!(await proof.verify({ secret: input.code, saved: fp.proof })))
         return mismatch();
       return {
@@ -223,25 +242,31 @@ export class RegisteredRecipientInvitationService {
             input.groupId,
             actor,
           );
-          if (!loaded) return unavailable();
-          if (
-            !loaded.group.id.equals(input.groupId) ||
-            loaded.version !== input.expectedVersion
-          )
-            throw new GroupCommandApplicationError(
-              'CONFLICT',
-              'Group version changed',
-            );
+          // 非在籍（Group不在を含む）はGroupを復号せずに存在非開示の拒否にする。
+          if (!loaded) return notFound();
+          if (!loaded.group.id.equals(input.groupId)) return unavailable();
+          // 判定順は版→Domain（#36）。版の不一致は在籍者だけが受ける。
+          if (loaded.version !== input.expectedVersion) return conflict();
           const now = clock.now();
           if (!Number.isSafeInteger(now) || now < 0) return unavailable();
           const invitationId = this.options.nextInvitationId();
           const createdAt = UtcInstant.from(new Date(now));
-          const invited = loaded.group.inviteParticipant({
-            actorSubject: actor,
-            invitationId,
-            targetSubject: recipient,
-            createdAt,
-          });
+          let invited: ReturnType<typeof loaded.group.inviteParticipant>;
+          try {
+            invited = loaded.group.inviteParticipant({
+              actorSubject: actor,
+              invitationId,
+              targetSubject: recipient,
+              createdAt,
+            });
+          } catch (error) {
+            if (
+              error instanceof GroupInvariantViolation &&
+              notFoundViolations.has(error.code)
+            )
+              return notFound();
+            throw error;
+          }
           const keyVersion = await repository.currentProofKeyVersion(scope);
           const fp = recipientCodeInvitationFingerprint(
             input.groupId,
