@@ -234,3 +234,7 @@ Ownerは2026-10-27、提示済みADR案Aの7点（10分/一Actor一つ/再表示
 実PG17の`recipient-invitation-atomicity.integration.spec.ts`はV02/V04〜V15の統合Evidenceを持つ。実Session/Record MAC/GM Domain/両Auditを使い、合成境界はProvider/Clock/IDと通信障害/Lock barrierに限定する。caller-only再送はコード行/宛先/current proof鍵を読まず、コードLock待機後とrollback/結果不明後も同operation照合だけで収束する。後者は新規処理の自動retryではなく、照会missで結果不明を失敗確定へ読み替えない。
 
 公開HTTP/UI・通常main/Dev/Productionには接続しない。V16〜V18の清掃/全世代closure/Restoreは#244/#245、V19/V20の公開接続/本人受諾journeyは#246以降と既存Gateへ残す。具体Provider耐久性/鍵退役・破棄、Backup/監視・退会業務を実証済みとは扱わない。
+
+## コード入力の型付き拒否のTrace（#333）
+
+IC-FAIL-1の「業務拒否」と再送の照合不一致を、全rollbackのunavailableではなく型付きの結果で返す（[公開契約ADR](../adr/recipient-invitation-public-contract.md) Implementation、[Issue #333](https://github.com/takeshi-arihori/kakei_app/issues/333)）。在籍者の版の不一致は`conflict`、非在籍とADRが列挙するDomain拒否は存在非開示の`unavailable-to-actor`、保存operationとの照合不一致は`operation-mismatch`にする。拒否は業務計画の前だけで受け付け、コード・Invitation・Group・operationを変えず、Session idleを延長せず、#240と同じ形の拒否Audit（`recipient-code-consume`／`deny`／`restart-required`、Actor仮名だけ）を残す。照合の障害（proof鍵など）と計画後の拒否は、IC-FAIL-2のunavailableのままにする。実装と検証の詳細は[認証のpostgres README](../../apps/api/src/shared/infrastructure/authentication/postgres/README.md#333-コード入力の型付き拒否と照合不一致)。公開Errorへの写像は#337が行う。

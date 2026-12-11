@@ -15,7 +15,13 @@
 3. createだけ認可付きGroup load/純粋判断/current proof作成を行う。`RecipientInvitationCommitPlan`は新Group/期待版、Invitation Created履歴、空のmembership/Closing変更、typed fingerprintと最小成功結果、codeId/recipient binding、同scopeの確定本文handleを持つ。
 4. GM-owned `stage(scope, handle, plan)`が保存とGM Auditをstageして同scopeの登録Adapterによる証跡を返し、Applicationが`scope.consume(handle, evidence)`を一度だけ要求する。standalone commit/別Poolへfallbackしない。実コードWriter/Invitation/両Context Auditの原子性は下記#243の内部統合で検証する。
 
-失敗/Conflict/Mismatchでは成功operationを保存せず、業務状態の部分commitを認めない。Callback障害/結果不明はlease ownerのrollback/unavailableへ委譲する。新operationや新規処理の自動retryは行わず、明示再送で保存成功を再照会する。Responseはkind/groupId/invitationId/versionだけで、codeId/宛先/Profile/原コード/proofを展開しない。
+失敗/Conflict/Mismatchでは成功operationを保存せず、業務状態の部分commitを認めない。業務拒否と照合不一致は例外ではなく型付きの結果で返す（#333、[ADR](../../../../../docs/adr/recipient-invitation-public-contract.md) Implementation）。
+
+- 再送照合: 保存operationが別Commandのもの（legacy `CommandFingerprint`）か、Group・要求版・コード（保存世代のproofでverifyがfalse）が違えば`operation-mismatch`を返す。照会したActor・operationと違う保存Recordや、保存fingerprintの自己整合の崩れは保存の不整合なので障害にする。proof鍵の障害はverifyの例外のまま伝え、照合不一致と型付けしない。
+- 新規判断: 判定順は在籍→版→Domain（#36と同じ）。非在籍（Group不在を含む）はGroupを復号せずに`unavailable-to-actor`、在籍者の版の不一致は`conflict`、版の一致後のDomain拒否のうち現在Ownerでない・Active以外（Closing、Archived）・Active 4人・宛先のActive重複（自己招待を含む）は`unavailable-to-actor`にまとめる。ADRが列挙しない拒否（Owner不在の不整合、Server生成IDの衝突等）は障害にする。
+- 拒否はどれも業務計画（`beginPlan`）の前に返すので、lease ownerが消費権を手放し、拒否Auditだけをcommitする（[認証のpostgres README](../../shared/infrastructure/authentication/postgres/README.md#333-コード入力の型付き拒否と照合不一致)）。公開Error（`NOT_FOUND`、`CONFLICT`、`OPERATION_MISMATCH`）への写像は#337が行う。
+
+Callback障害/結果不明はlease ownerのrollback/unavailableへ委譲する。新operationや新規処理の自動retryは行わず、明示再送で保存成功を再照会する。Responseはkind/groupId/invitationId/versionだけで、codeId/宛先/Profile/原コード/proofを展開しない。
 
 ### fingerprintと共通namespace
 
