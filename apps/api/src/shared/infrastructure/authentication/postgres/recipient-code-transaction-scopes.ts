@@ -114,6 +114,18 @@ export interface RecipientCodeTransactionScopes {
     /** 本文と消費だけの制限された操作受付。 */ readonly scope: RecipientCodeTransactionScope;
     /** このleaseだけで一度消費できるObject identity。 */ readonly handle: RecipientCodeConsumptionHandle;
   };
+  /**
+   * 業務計画の受付前にGMが型付きの拒否を返したとき、認証ownerが未使用の消費権を手放す。
+   * 以後、同じScopeでは消費・計画受付・証跡発行・再束縛を受け付けず、bindの期限検査も外す。
+   * 拒否本文は業務を書かずにcommitできる（IC-FAIL-1、#333）。GM参加Adapterには渡さない。
+   * @param scope 同じregistryのopen Scope。
+   * @param handle `bind`が返した消費権。
+   * @throws RecipientCodeUnavailable 未束縛/別handle/計画受付・業務DML・消費開始の後/未完了操作。Scopeはcommit不可になる。
+   */
+  release(
+    scope: AuthenticationTransactionScope,
+    handle: RecipientCodeConsumptionHandle,
+  ): void;
 }
 
 type Task = { observed: boolean; settled: boolean; promise: Promise<unknown> };
@@ -133,9 +145,11 @@ type Frame = {
     recipientActorId: string;
     handle: RecipientCodeConsumptionHandle;
     consume: () => Promise<void>;
+    guard: () => void;
     started: boolean;
     attested: boolean;
     consumed: boolean;
+    released: boolean;
     operationId?: string;
     value?: AuthenticationSerializedValue;
     writePlan?: { operationId: string; value: AuthenticationSerializedValue };
@@ -306,6 +320,7 @@ export const createRecipientCodeTransactionScopes = (
                       if (
                         !binding ||
                         binding.handle !== handle ||
+                        binding.released ||
                         binding.started ||
                         !proof ||
                         proof.frame !== frame ||
@@ -351,7 +366,12 @@ export const createRecipientCodeTransactionScopes = (
           },
           assertResult(value) {
             check(frame, () => {
-              if (frame.binding && frame.binding.value !== value) reject();
+              if (
+                frame.binding &&
+                !frame.binding.released &&
+                frame.binding.value !== value
+              )
+                reject();
             });
           },
           assertCommittable() {
@@ -363,6 +383,7 @@ export const createRecipientCodeTransactionScopes = (
                   (t) => !t.observed || !t.settled,
                 ) ||
                 (frame.binding &&
+                  !frame.binding.released &&
                   (!frame.binding.consumed || !frame.binding.operationId))
               )
                 reject();
@@ -417,6 +438,7 @@ export const createRecipientCodeTransactionScopes = (
               frame.failed ||
               !bound ||
               bound.handle !== handle ||
+              bound.released ||
               bound.started ||
               bound.attested ||
               bound.writePlan !== undefined ||
@@ -443,6 +465,7 @@ export const createRecipientCodeTransactionScopes = (
               frame.failed ||
               !bound ||
               bound.handle !== handle ||
+              bound.released ||
               bound.started ||
               bound.attested ||
               !bound.writePlan ||
@@ -509,12 +532,38 @@ export const createRecipientCodeTransactionScopes = (
           recipientActorId: authenticationUuid(facts.recipientActorId),
           handle,
           consume,
+          guard,
           started: false,
           attested: false,
           consumed: false,
+          released: false,
         };
         frame.guards.push(guard);
         return Object.freeze({ scope: frame.scope, handle });
+      });
+    },
+    release(scope, handle) {
+      const frame = openFrame(scope);
+      check(frame, () => {
+        const bound = frame.binding;
+        if (
+          !frame.prepared ||
+          frame.failed ||
+          !bound ||
+          bound.handle !== handle ||
+          bound.released ||
+          bound.started ||
+          bound.attested ||
+          bound.writePlan !== undefined ||
+          frame.writes !== 0 ||
+          [...frame.tasks, ...frame.operations].some(
+            (t) => !t.observed || !t.settled,
+          )
+        )
+          return reject();
+        bound.released = true;
+        // 消費しないので、コードの期限検査はcommitの条件にしない。Sessionの検査は残す。
+        frame.guards = frame.guards.filter((g) => g !== bound.guard);
       });
     },
   } satisfies RecipientCodeTransactionScopes);

@@ -23,11 +23,12 @@ import type {
 import type { RecipientCodeCrypto } from '../../../application/authentication/recipient-code-crypto-ports.js';
 import { RecipientCodeSecret } from '../../../application/authentication/recipient-code-input.js';
 import type {
+  RecipientCodeCreateRejection,
   RecipientCodeCsrfRejected,
+  RecipientCodeOperationMismatch,
   RecipientCodeRateLimited,
   RecipientCodeSessionLeasePort,
   RecipientCodeUseCallbacks,
-  RecipientCodeUnavailableToActor,
 } from '../../../application/authentication/recipient-code-ports.js';
 import { recipientCodeState } from '../../../application/authentication/recipient-code-policy.js';
 import {
@@ -80,6 +81,9 @@ import {
 type Session = StoredAuthenticationRecord<AuthenticationSessionRow>;
 type KeyState = Awaited<ReturnType<typeof readRecipientCodeKeyState>>;
 type Success<T> = { status: 'authenticated'; value: T };
+/** 業務を書かずに拒否Auditだけをcommitする型付き結果（存在非開示、期待版の不一致、照合不一致）。 */
+type RecipientCodeUseDenial =
+  RecipientCodeCreateRejection | RecipientCodeOperationMismatch;
 type Context = {
   connection: AuthenticationQueryConnection;
   lease: AuthenticationTransactionLease;
@@ -99,6 +103,25 @@ const csrfRejected = (): RecipientCodeCsrfRejected => ({
 const rateLimited = (): RecipientCodeRateLimited => ({
   status: 'rate-limited',
 });
+/**
+ * createのCallbackが返した値のうち、Scopeの本文でない型付き拒否だけを新しいObjectへ写す。
+ * 余分なfield、accessor、別prototype、未知のstatusは拒否と認めない（呼出し側が障害にする）。
+ */
+const createRejection = (
+  value: unknown,
+): RecipientCodeCreateRejection | null => {
+  if (value === null || typeof value !== 'object') return null;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return null;
+  const keys = Reflect.ownKeys(value);
+  // accessorのdescriptorはvalueを持たないので、getterを呼ばずに下の比較で外れる。
+  const status = Object.getOwnPropertyDescriptor(value, 'status');
+  if (keys.length !== 1 || !status) return null;
+  if (status.value === 'unavailable-to-actor')
+    return { status: 'unavailable-to-actor' };
+  if (status.value === 'conflict') return { status: 'conflict' };
+  return null;
+};
 const now = (clock: AuthenticationClock): number =>
   authenticationDatabaseInteger(clock.now(), 0);
 const active = (
@@ -217,6 +240,8 @@ export const createPostgresRecipientCodeLeases = (options: {
       result: R;
       value: AuthenticationSerializedValue;
       usage: 'inspect' | 'activity';
+      /** コード入力の拒否・照合不一致。業務を書かず、usage `inspect`で拒否Auditを足してcommitする（#333）。 */
+      denied?: true;
     }>,
   ): Promise<
     | R
@@ -376,6 +401,17 @@ export const createPostgresRecipientCodeLeases = (options: {
         lease.assertResult(response.value);
         lease.assertCommittable();
         const finalNow = now(clock);
+        if (response.denied) {
+          // 拒否はidleを延長しない。#240のStoreと同じ形の拒否Auditを、Session確認のAuditと同じcommitに残す。
+          if (response.usage !== 'inspect') return reject();
+          await insertAuthenticationAudit(connection, digests, state, {
+            action: 'recipient-code-consume',
+            decision: 'deny',
+            reason: 'restart-required',
+            now: finalNow,
+            subjects: { actorId: session.row.actorId },
+          });
+        }
         if (response.usage === 'activity') {
           const updated: AuthenticationSessionRow = {
             ...session.row,
@@ -476,9 +512,26 @@ export const createPostgresRecipientCodeLeases = (options: {
         if (!copied) return reject();
         const replay = callbacks.replay.bind(callbacks);
         const create = callbacks.create.bind(callbacks);
+        // 拒否・照合不一致は業務を書かず、idleを延長せず、拒否Auditだけをcommitする（IC-FAIL-1、#333）。
+        const deny = <D extends RecipientCodeUseDenial>(
+          ctx: Context,
+          result: D,
+        ) => ({
+          result,
+          value: ctx.lease.scope.serialize(result),
+          usage: 'inspect' as const,
+          denied: true as const,
+        });
+        const mismatch = (): RecipientCodeOperationMismatch => ({
+          status: 'operation-mismatch',
+        });
         // 予算は1つ目のlease（preflight）だけで1回消費する。回復の読取は予約しない。
         const checkReplay = (reservation: 'recipient-code-use' | null) =>
-          execute<Success<T> | { status: 'no-replay' }>(
+          execute<
+            | Success<T>
+            | { status: 'no-replay' }
+            | RecipientCodeOperationMismatch
+          >(
             opened,
             clock,
             'replay',
@@ -496,6 +549,8 @@ export const createPostgresRecipientCodeLeases = (options: {
                   value: result.value,
                   usage: 'inspect' as const,
                 };
+              if (result.status === 'operation-mismatch')
+                return deny(ctx, mismatch());
               if (result.status !== 'no-replay') return reject();
               const value = ctx.lease.scope.serialize({ status: 'no-replay' });
               return {
@@ -508,7 +563,9 @@ export const createPostgresRecipientCodeLeases = (options: {
         const preflight = await checkReplay('recipient-code-use');
         if (preflight.status !== 'no-replay') return preflight;
         const created = await execute<
-          Success<T> | RecipientCodeUnavailableToActor
+          | Success<T>
+          | RecipientCodeCreateRejection
+          | RecipientCodeOperationMismatch
         >(opened, clock, 'create', null, signal, copied, async (ctx) => {
           // 並行成功はコード/宛先の現在有効性を要求する前に再照合する。
           const replayed = await replay(ctx.caller, ctx.lease.scope);
@@ -521,6 +578,8 @@ export const createPostgresRecipientCodeLeases = (options: {
               value: replayed.value,
               usage: 'inspect' as const,
             };
+          if (replayed.status === 'operation-mismatch')
+            return deny(ctx, mismatch());
           if (replayed.status !== 'no-replay') return reject();
           const selected = await findRecipientCode(
             ctx.connection,
@@ -545,15 +604,10 @@ export const createPostgresRecipientCodeLeases = (options: {
                 value: saved.value,
                 usage: 'inspect' as const,
               };
+            if (saved.status === 'operation-mismatch')
+              return deny(ctx, mismatch());
             if (saved.status !== 'no-replay') return reject();
-            const value = ctx.lease.scope.serialize({
-              status: 'unavailable-to-actor',
-            });
-            return {
-              result: { status: 'unavailable-to-actor' as const },
-              value,
-              usage: 'inspect' as const,
-            };
+            return deny(ctx, { status: 'unavailable-to-actor' as const });
           };
           if (!ctx.hint) return denied();
           const rows = await ctx.connection.query(
@@ -600,7 +654,7 @@ export const createPostgresRecipientCodeLeases = (options: {
               options.consume(ctx.lease.scope, record, now(clock), ctx.caller),
             guard,
           );
-          const value = await create(
+          const outcome = await create(
             Object.freeze({
               caller: ctx.caller,
               recipientActorId: record.recipientActorId,
@@ -609,6 +663,20 @@ export const createPostgresRecipientCodeLeases = (options: {
             bound.handle,
             bound.scope,
           );
+          if (!ctx.lease.ownsResult(outcome)) {
+            // 業務計画の受付前の型付き拒否だけを、消費権を手放してcommitする。DML・計画・消費の後はreleaseが拒否する。
+            const rejection = createRejection(outcome);
+            if (!rejection) return reject();
+            scopes.release(ctx.lease.scope, bound.handle);
+            // 判定順はコードの検証が先。Group Lock待機中などにコードが無効になっていれば存在非開示の拒否にする。
+            return deny(
+              ctx,
+              usable()
+                ? rejection
+                : { status: 'unavailable-to-actor' as const },
+            );
+          }
+          const value = outcome as T;
           return {
             result: { status: 'authenticated' as const, value },
             value,
@@ -618,8 +686,12 @@ export const createPostgresRecipientCodeLeases = (options: {
         if (created.status !== 'unavailable') return created;
         // 確実rollback/結果不明の後は一度の読取だけ。新規Callbackや消費を再実行しない。
         const recovered = await checkReplay(null);
-        // 回復時の失効/照合不能/CSRF拒否も元の結果不明を上書きしない。
-        return recovered.status === 'authenticated' ? recovered : created;
+        // 保存済みの別内容が分かれば自分のcommitは成立していないので照合不一致を返す。
+        // 回復時の失効/miss/照合障害/CSRF拒否は元の結果不明を上書きしない。
+        return recovered.status === 'authenticated' ||
+          recovered.status === 'operation-mismatch'
+          ? recovered
+          : created;
       } catch {
         return failure();
       }

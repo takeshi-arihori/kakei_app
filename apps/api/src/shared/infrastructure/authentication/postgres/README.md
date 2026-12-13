@@ -112,11 +112,22 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 
 `createPostgresRecipientCodeConsumer`はregistryがGM成功証跡を検証した後だけ呼ばれる。Lock/MAC検証済みRecordとcallerを同期固定し、先頭で共有Lockしたkey-stateを後付けLockなしで再取得する。epoch/読取世代/旧MACと純粋consume Policyを確認し、current MACへの必要なRecord鍵確保、Issued/版CAS、新MAC、`recipient-code-consume`成功Auditを同じ借用queryで保存する。AuditのActor仮名は行為者caller、コード仮名は独立用途であり、直接宛先/Group/Invitation/原値を監査へ入れない。置換/取消/消費の鍵確保と終端CASは`recipient-code-transition-writer`を共有し、PolicyとTransaction所有を混在させない。
 
-新規leaseのコードLock待機後に不在/終端/期限超過を拒否する前にも、同Scopeのoperationを再照合する。確実rollback/COMMIT結果不明からは、新しいcaller-only leaseで一回の照合だけを行う。保存済み同内容なら最小結果、miss/照合障害/回復時のSession失効なら元のunavailableを維持する。新規create/コード消費/再発行は自動再実行しない。COMMIT送信後は接続を破棄し、照会missだけで「確実に失敗」と断定しない。AbortSignalは内部createからleaseまで伝播する。
+新規leaseのコードLock待機後に不在/終端/期限超過を拒否する前にも、同Scopeのoperationを再照合する。確実rollback/COMMIT結果不明からは、新しいcaller-only leaseで一回の照合だけを行う。保存済み同内容なら最小結果、保存済みの別内容なら照合不一致（`operation-mismatch`、下記#333）を返し、miss/照合障害/回復時のSession失効なら元のunavailableを維持する。新規create/コード消費/再発行は自動再実行しない。COMMIT送信後は接続を破棄し、照会missだけで「確実に失敗」と断定しない。AbortSignalは内部createからleaseまで伝播する。
 
 `recipient-invitation-atomicity.integration.spec.ts`は実Actor/Session/コードStore/lease/MAC/GM Application/保存kernel/両Auditを組む。別Owner/別Groupの同コード、同operation、再発行/取消の両順序、Actor無効化、Session失効、GroupのOwner譲渡/Closing/人数/受諾、locator Unique敗者、期限、各保存/暗号/監査/serialize障害、COMMIT前後/応答喪失、timeout/cancel、偽Scope/証跡/二重消費/完了済み未awaitを検証する。既存#239/#240/#242の独立Suiteは各境界の補助Evidenceとして保持する。
 
 追加[Migration11](../../../../../migrations/authentication/README.md#version-11-コード消費監査243)はEnum/CHECKだけを拡張する。コードAuditは90日保持、Record鍵の終端後24h全世代closureとGM proofの参照0件+Backup35日保持を混同しない。具体Provider耐久性/鍵破棄、清掃/Restore、公開API/本番配置は未実証のまま。
+
+## #333 コード入力の型付き拒否と照合不一致
+
+`use`はコード入力の業務拒否と再送の照合不一致を、全rollbackの`unavailable`ではなく型付きの結果で返す（[ADR](../../../../../../../docs/adr/recipient-invitation-public-contract.md) Implementation、[コードのLifecycle](../../../../../../../docs/security/invitation-code-lifecycle.md) IC-FAIL-1）。公開Errorへの写像は後続の#337が行う。
+
+- 照合不一致: GMの再送照合が`operation-mismatch`を返したら、そのleaseで`operation-mismatch`を返す。照合はpreflight、createのlease冒頭、コード拒否の直前、回復の4箇所で、回復では元のunavailableを上書きする（保存済みの別内容が分かれば自分のcommitは成立していない）。照合の障害（proof鍵など）は型付けせず、従来どおりunavailableにする。
+- コードの拒否: コードの不在・終端・期限切れ・宛先の無効は、従来どおり`unavailable-to-actor`を返す。
+- createの拒否: GM Callbackが業務計画（`beginPlan`）の前に返した`unavailable-to-actor`か`conflict`だけを受け付ける。値は`status`だけを持つplainなObjectに限り、余分なkey・accessor・別prototype・未知のstatusは障害にする。受け付けたら、registryの`release(scope, handle)`で消費権を手放す。手放した後はコードの期限をcommitの条件にせず、Sessionの検査だけを残す。計画・業務DML・消費の開始の後は`release`が拒否し、全rollbackのunavailableになる。拒否の判定時にコードが使えなくなっていれば（Group Lockの待機中に期限を迎えた等）、判定順に合わせて`conflict`ではなく`unavailable-to-actor`にする。
+- 拒否のcommit: どの拒否・照合不一致も、業務を書かず、idleを延長せず、#240のStoreと同じ形の`recipient-code-consume`／`deny`／`restart-required`（Actor仮名だけ）と、leaseの`inspect`／`allow`／`success`を同じcommitに残す。lease障害のAlertは出さない。Rateの予約はpreflightの1回のままで、拒否でも予算を戻さない。
+
+`recipient-code-transaction-scopes.spec.ts`が`release`の受付条件を、`recipient-code-leases.integration.spec.ts`が4箇所の照合不一致・型付き拒否のcommit・計画後の拒否と形の不正のrollback・期限切れ時の読み替えを、`recipient-invitation-atomicity.integration.spec.ts`が実GMでの判定順（古い版の在籍者は`conflict`、非在籍・非Owner・Closing・Archived・宛先のActive重複・自己招待・Active 4人は`unavailable-to-actor`）を検証する。
 
 ## コードの清掃（#258、#259）
 

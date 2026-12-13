@@ -394,10 +394,20 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
       if (field === 'groupId') changed.groupId = f.otherGroupId;
       if (field === 'expectedVersion') changed.expectedVersion = 2;
       if (field === 'actor') changed.credential = sessionCredential(30);
-      expect((await f.runtime.create(changed)).status).not.toBe(
-        'authenticated',
-      );
+      // 別本人は自分のoperationとして照会し、消費済みコードで存在非開示の拒否になる（#333）。
+      expect(await f.runtime.create(changed)).toEqual({
+        status:
+          field === 'actor' ? 'unavailable-to-actor' : 'operation-mismatch',
+      });
       expect(await f.snapshot()).toEqual(before);
+      expect(
+        (
+          await f.admin.query(
+            "SELECT decision FROM authentication.audit_event WHERE action::text = 'recipient-code-consume' ORDER BY decision",
+          )
+        ).rows,
+      ).toEqual([{ decision: 'allow' }, { decision: 'deny' }]);
+      expect(f.alerts).not.toHaveBeenCalled();
     },
   );
 
@@ -967,7 +977,8 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
         held.release();
       }
       const changed = await changing;
-      expect((await consuming).status).not.toBe('authenticated');
+      // 古い版の在籍者なので、Domainより先に版の不一致を返す（#333）。
+      expect(await consuming).toEqual({ status: 'conflict' });
       expect((await f.codes())[0].status).toBe('issued');
       expect((await f.standalone.load(f.groupId))?.version).toBe(
         changed.version,
@@ -1074,7 +1085,7 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
           command(issued.code, f.groupId, `forbidden-${randomUUID()}`, 30),
         )
       ).status,
-    ).not.toBe('authenticated');
+    ).toBe('unavailable-to-actor');
     expect(opens).not.toHaveBeenCalled();
     expect(await f.snapshot()).toEqual(before);
   });
@@ -1458,6 +1469,221 @@ describe('実Session・コード消費・Invitation・両Auditの共通commit #2
       }
     },
   );
+
+  describe('コード入力の型付き拒否（実GMの判定順） #333', () => {
+    const sessionIds: Record<number, string> = {
+      10: '20000000-0000-4000-8000-000000000010',
+      40: '20000000-0000-4000-8000-000000000040',
+    };
+    const callerSession = (byte: number) =>
+      f.admin
+        .query<{ version: string; idle_expires_at_ms: string }>(
+          'SELECT version, idle_expires_at_ms FROM authentication.session_record WHERE session_id = $1',
+          [sessionIds[byte]],
+        )
+        .then((r) => r.rows);
+    const consumeAudits = () =>
+      f.admin
+        .query<{
+          decision: string;
+          reason: string;
+          actor: boolean;
+          no_session: boolean;
+          no_code: boolean;
+        }>(
+          "SELECT decision, reason, actor_digest IS NOT NULL AS actor, session_digest IS NULL AS no_session, code_digest IS NULL AS no_code FROM authentication.audit_event WHERE action::text = 'recipient-code-consume'",
+        )
+        .then((r) => r.rows);
+    const denied = [
+      {
+        decision: 'deny',
+        reason: 'restart-required',
+        actor: true,
+        no_session: true,
+        no_code: true,
+      },
+    ];
+    const currentVersion = async () =>
+      (await f.standalone.load(f.groupId))!.version;
+    const archive = async () => {
+      const started = await f.commands.startGroupClosing({
+        actorSubject: ActorSubject.from(actors.owner),
+        operationId: OperationId.from(`close-${randomUUID()}`),
+        groupId: f.groupId,
+        expectedVersion: await currentVersion(),
+      });
+      const closing = (await f.standalone.load(f.groupId))!.group.closing!;
+      for (const context of ['ExpenseRecording', 'Settlement'] as const)
+        await f.commands.recordGroupCloseFenceReceipt({
+          actorSubject: ActorSubject.from(actors.owner),
+          operationId: OperationId.from(`fence-${randomUUID()}`),
+          groupId: f.groupId,
+          expectedVersion: await currentVersion(),
+          receipt: {
+            kind: 'CloseFenceInstalled',
+            groupId: f.groupId,
+            closeIntentId: started.closeIntentId,
+            context,
+            cutoff: closing.cutoff,
+            fenceVersion: 1,
+            eligible: true,
+            completedAt: closing.cutoff,
+          },
+        });
+      await f.commands.archiveGroup({
+        actorSubject: ActorSubject.from(actors.owner),
+        operationId: OperationId.from(`archive-${randomUUID()}`),
+        groupId: f.groupId,
+        closeIntentId: started.closeIntentId,
+        expectedVersion: await currentVersion(),
+      });
+    };
+    /** 各状況を作り、使う本人（Session）・期待版・期待結果を返す。コードは最後に発行する。 */
+    const scenarios = {
+      古い版のOwner: async () => {
+        const stale = await currentVersion();
+        await join(actors.member);
+        return { byte: 10, version: stale, status: 'conflict' as const };
+      },
+      古い版の非Owner在籍者: async () => {
+        await join(actors.member);
+        const stale = await currentVersion();
+        await join(actors.otherOwner);
+        return { byte: 40, version: stale, status: 'conflict' as const };
+      },
+      現在版の非Owner在籍者: async () => {
+        await join(actors.member);
+        return {
+          byte: 40,
+          version: await currentVersion(),
+          status: 'unavailable-to-actor' as const,
+        };
+      },
+      'Owner譲渡後の旧Owner（現在版）': async () => {
+        const member = await join(actors.member);
+        await f.commands.transferGroupOwnership({
+          actorSubject: ActorSubject.from(actors.owner),
+          operationId: OperationId.from(`transfer-${randomUUID()}`),
+          groupId: f.groupId,
+          expectedVersion: await currentVersion(),
+          targetParticipantId: member.participantId,
+        });
+        return {
+          byte: 10,
+          version: await currentVersion(),
+          status: 'unavailable-to-actor' as const,
+        };
+      },
+      Closing: async () => {
+        await f.commands.startGroupClosing({
+          actorSubject: ActorSubject.from(actors.owner),
+          operationId: OperationId.from(`close-${randomUUID()}`),
+          groupId: f.groupId,
+          expectedVersion: await currentVersion(),
+        });
+        return {
+          byte: 10,
+          version: await currentVersion(),
+          status: 'unavailable-to-actor' as const,
+        };
+      },
+      Archived: async () => {
+        await archive();
+        return {
+          byte: 10,
+          version: await currentVersion(),
+          status: 'unavailable-to-actor' as const,
+        };
+      },
+      宛先のActive重複: async () => {
+        await join(actors.recipient);
+        return {
+          byte: 10,
+          version: await currentVersion(),
+          status: 'unavailable-to-actor' as const,
+        };
+      },
+      Active4人: async () => {
+        await join(actors.otherOwner);
+        await join(actors.member);
+        await join(randomUUID());
+        return {
+          byte: 10,
+          version: await currentVersion(),
+          status: 'unavailable-to-actor' as const,
+        };
+      },
+    };
+
+    it.each(Object.keys(scenarios) as (keyof typeof scenarios)[])(
+      '%sは型付きで拒否し、コード・業務・idleを変えず拒否Auditだけを残す',
+      async (name) => {
+        const { byte, version, status } = await scenarios[name]();
+        const issued = await f.issue();
+        const before = await f.snapshot(),
+          session = await callerSession(byte);
+        f.reservations.length = 0;
+        expect(
+          await f.runtime.create(
+            command(
+              issued.code,
+              f.groupId,
+              `typed-${randomUUID()}`,
+              byte,
+              version,
+            ),
+          ),
+        ).toEqual({ status });
+        expect((await f.codes()).map((c) => c.status)).toEqual(['issued']);
+        expect(await f.snapshot()).toEqual(before);
+        expect(await callerSession(byte)).toEqual(session);
+        expect(await consumeAudits()).toEqual(denied);
+        expect(f.reservations).toHaveLength(1);
+        expect(f.alerts).not.toHaveBeenCalled();
+      },
+    );
+
+    it('自己招待（自分のコードを自分のGroupで使う）はunavailable-to-actorにする', async () => {
+      const own = await f.runtime.issue(sessionCredential(10), f.clock);
+      if (own.status !== 'issued') throw new Error('合成: 発行失敗');
+      const before = await f.snapshot(),
+        session = await callerSession(10);
+      expect(await f.runtime.create(command(own.code))).toEqual({
+        status: 'unavailable-to-actor',
+      });
+      expect((await f.codes()).map((c) => c.status)).toEqual(['issued']);
+      expect(await f.snapshot()).toEqual(before);
+      expect(await callerSession(10)).toEqual(session);
+      expect(await consumeAudits()).toEqual(denied);
+      expect(f.alerts).not.toHaveBeenCalled();
+    });
+
+    it('拒否の後に同じコードで正しい版を送れば作成できる（コードは消費されていない）', async () => {
+      const issued = await f.issue();
+      const stale = await currentVersion();
+      await join(actors.member);
+      expect(
+        await f.runtime.create(
+          command(issued.code, f.groupId, `stale-${randomUUID()}`, 10, stale),
+        ),
+      ).toEqual({ status: 'conflict' });
+      const retried = await f.runtime.create(
+        command(
+          issued.code,
+          f.groupId,
+          `retry-${randomUUID()}`,
+          10,
+          await currentVersion(),
+        ),
+      );
+      expect(retried.status).toBe('authenticated');
+      expect((await f.codes()).map((c) => c.status)).toEqual(['consumed']);
+      expect((await consumeAudits()).map((r) => r.decision).sort()).toEqual([
+        'allow',
+        'deny',
+      ]);
+    });
+  });
 
   it('Migration11は既存Audit/Checksumを保持し、消費成功のコード仮名を必須にしてDownを拒否する', async () => {
     await create();

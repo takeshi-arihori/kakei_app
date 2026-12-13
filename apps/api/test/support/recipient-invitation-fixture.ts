@@ -749,7 +749,7 @@ export class RecipientInvitationFixture {
       )
     ).rows.map(readRecipientCode);
   }
-  /** @returns 全業務Tableのbyte同一性を確認する。許可される認証確認Audit/idle更新は別検証。 */
+  /** @returns 全業務Tableのbyte同一性を確認する。許可される認証確認Audit/idle更新と、コード入力の拒否Audit（#333）は別検証。 */
   async snapshot() {
     const names = [
       'group_aggregate_record',
@@ -774,7 +774,7 @@ export class RecipientInvitationFixture {
       ).rows;
     result.consumeAudit = (
       await this.admin.query(
-        "SELECT to_jsonb(t) AS row FROM authentication.audit_event t WHERE action::text='recipient-code-consume' ORDER BY event_id",
+        "SELECT to_jsonb(t) AS row FROM authentication.audit_event t WHERE action::text='recipient-code-consume' AND decision::text='allow' ORDER BY event_id",
       )
     ).rows;
     return result;

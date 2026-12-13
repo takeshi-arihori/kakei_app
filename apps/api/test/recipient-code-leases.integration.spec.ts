@@ -337,6 +337,9 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       '0006_authentication_inventory',
       '0007_authentication_http_rate',
       '0008_recipient_code_schema',
+      // #333: コード入力の拒否Audit（recipient-code-consume/deny）に必要なEnumとCHECK。
+      '0009_recipient_code_audit',
+      '0011_recipient_code_consumption_audit',
       '0014_invitation_rate',
     ];
     await applySqlMigrations(
@@ -1770,5 +1773,353 @@ describe('コード専用Session leaseの実PG17境界（GM/消費Writerは合�
       expect(alerts).not.toHaveBeenCalled();
       await unchanged();
     });
+  });
+
+  describe('コード入力の型付き拒否と照合不一致 #333', () => {
+    const denied = 'recipient-code-consume/deny/restart-required';
+    const audits = async () =>
+      (
+        await observer.query<{
+          action: string;
+          decision: string;
+          reason: string;
+        }>('SELECT action, decision, reason FROM authentication.audit_event')
+      ).rows
+        .map((r) => `${r.action}/${r.decision}/${r.reason}`)
+        .sort();
+    // 拒否Auditは#240のStoreと同じ形で、Actor仮名だけを持つ（Session・コード・Attemptの仮名を持たない）。
+    const deniedSubjects = async () => {
+      const rows = (
+        await observer.query<{
+          actor: Buffer | null;
+          session: Buffer | null;
+          code: Buffer | null;
+          attempt: Buffer | null;
+        }>(
+          "SELECT actor_digest AS actor, session_digest AS session, code_digest AS code, attempt_digest AS attempt FROM authentication.audit_event WHERE action='recipient-code-consume'",
+        )
+      ).rows;
+      const callers = (
+        await observer.query<{ actor: Buffer }>(
+          "SELECT DISTINCT actor_digest AS actor FROM authentication.audit_event WHERE action='inspect'",
+        )
+      ).rows;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        session: null,
+        code: null,
+        attempt: null,
+      });
+      expect(callers).toHaveLength(1);
+      expect(rows[0].actor).toEqual(callers[0].actor);
+    };
+    // コード・業務・Sessionの版に加え、拒否がidleを延長しないことも確かめる。
+    const untouched = async () => {
+      await unchanged();
+      expect(
+        (
+          await observer.query<{ idle: string }>(
+            'SELECT idle_expires_at_ms AS idle FROM authentication.session_record',
+          )
+        ).rows,
+      ).toEqual([{ idle: '86400000' }]);
+      expect(consume).not.toHaveBeenCalled();
+    };
+    const traced = () => {
+      const trace = { begins: 0, commits: 0 };
+      leases = make(
+        wrap(async (sql, _values, run) => {
+          if (sql.startsWith('BEGIN')) trace.begins += 1;
+          if (sql === 'COMMIT') trace.commits += 1;
+          return run();
+        }),
+      );
+      return trace;
+    };
+    // 実GMと同じく、業務計画の前にGroupを読取Lockして判定する合成。
+    const lockGroup = (scope: AuthenticationTransactionScope) =>
+      gm.query(
+        scope,
+        `SELECT * FROM ${schema}.synthetic_key_state WHERE id = 1 FOR UPDATE`,
+      );
+
+    it.each([
+      {
+        at: 'preflight',
+        replays: ['operation-mismatch'] as const,
+        begins: 1,
+        inspects: 1,
+      },
+      {
+        at: 'createのlease冒頭',
+        replays: ['no-replay', 'operation-mismatch'] as const,
+        begins: 2,
+        inspects: 2,
+      },
+      {
+        at: '期限切れコードの拒否時',
+        replays: ['no-replay', 'no-replay', 'operation-mismatch'] as const,
+        begins: 2,
+        inspects: 2,
+        code: 'expired',
+      },
+      {
+        at: '不在コードの拒否時',
+        replays: ['no-replay', 'no-replay', 'operation-mismatch'] as const,
+        begins: 2,
+        inspects: 2,
+        code: 'missing',
+      },
+      {
+        at: '回復',
+        replays: ['no-replay', 'no-replay', 'operation-mismatch'] as const,
+        begins: 3,
+        inspects: 2,
+        failCreate: true,
+      },
+    ])(
+      '$atの照合不一致はoperation-mismatchを返し、業務・idle延長をせず拒否Auditだけをcommitする',
+      async ({ replays, begins, inspects, code: kind, failCreate }) => {
+        const trace = traced();
+        if (kind === 'expired') now = row.expiresAt;
+        const cb = callbacks();
+        const replay = vi.spyOn(cb, 'replay');
+        for (const status of replays) replay.mockResolvedValueOnce({ status });
+        replay.mockRejectedValue(new Error('想定外の再送照合'));
+        const create = vi.spyOn(cb, 'create');
+        if (failCreate) create.mockRejectedValue(new Error('合成create障害'));
+        const secret =
+          kind === 'missing'
+            ? RecipientCodeSecret.parse(
+                Buffer.alloc(32, 32).toString('base64url'),
+              )!
+            : code();
+        expect(await leases.use(credential(), secret, clock, cb)).toEqual({
+          status: 'operation-mismatch',
+        });
+        expect(replay).toHaveBeenCalledTimes(replays.length);
+        expect(create).toHaveBeenCalledTimes(failCreate ? 1 : 0);
+        expect(trace.begins).toBe(begins);
+        // 失敗したcreateのleaseだけがcommitしない。
+        expect(trace.commits).toBe(failCreate ? begins - 1 : begins);
+        expect(await audits()).toEqual([
+          ...Array<string>(inspects).fill('inspect/allow/success'),
+          denied,
+        ]);
+        await deniedSubjects();
+        // 予算はpreflightの1回だけ。照合不一致でも返金しない。
+        expect(reservations).toEqual([['recipient-code-use', caller]]);
+        // 回復の型付けは元の結果不明のAlertを取り消さない。照合不一致自体はAlertを出さない。
+        expect(alerts).toHaveBeenCalledTimes(failCreate ? 1 : 0);
+        await untouched();
+      },
+    );
+
+    it.each(['conflict', 'unavailable-to-actor'] as const)(
+      'createの型付き拒否%sは消費権を手放し、業務を書かずに拒否Auditだけをcommitする',
+      async (status) => {
+        const trace = traced();
+        const cb = callbacks();
+        const replay = vi.spyOn(cb, 'replay');
+        const create = vi
+          .spyOn(cb, 'create')
+          .mockImplementation(async (_facts, _handle, scope) => {
+            await lockGroup(scope);
+            return { status };
+          });
+        expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+          status,
+        });
+        expect(create).toHaveBeenCalledOnce();
+        // 回復のleaseへ進まない。
+        expect(replay).toHaveBeenCalledTimes(2);
+        expect(trace).toEqual({ begins: 2, commits: 2 });
+        expect(await audits()).toEqual([
+          'inspect/allow/success',
+          'inspect/allow/success',
+          denied,
+        ]);
+        await deniedSubjects();
+        expect(reservations).toEqual([['recipient-code-use', caller]]);
+        expect(alerts).not.toHaveBeenCalled();
+        await untouched();
+      },
+    );
+
+    it.each(['preflightの照合不一致', 'createの型付き拒否'] as const)(
+      '%sで拒否Auditの保存に失敗すれば、そのleaseを全rollbackしunavailableにする',
+      async (at) => {
+        leases = make(
+          wrap(async (sql, values, run) => {
+            if (
+              sql.includes('INSERT INTO authentication.audit_event') &&
+              values?.[3] === 'recipient-code-consume'
+            )
+              throw new Error('合成拒否Audit障害');
+            return run();
+          }),
+        );
+        const cb = callbacks();
+        if (at === 'preflightの照合不一致')
+          vi.spyOn(cb, 'replay').mockResolvedValueOnce({
+            status: 'operation-mismatch',
+          });
+        else
+          vi.spyOn(cb, 'create').mockImplementation(
+            async (_facts, _handle, scope) => {
+              await lockGroup(scope);
+              return { status: 'conflict' as const };
+            },
+          );
+        expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+          status: 'unavailable',
+        });
+        // 拒否Auditも、同じleaseのSession確認Auditも残らない（fail closed）。
+        expect(await audits()).not.toContain(denied);
+        expect(await audits()).toEqual(
+          at === 'preflightの照合不一致'
+            ? []
+            : ['inspect/allow/success', 'inspect/allow/success'],
+        );
+        expect(alerts).toHaveBeenCalled();
+        await untouched();
+      },
+    );
+
+    it('拒否の判定時にコードが失効していれば、conflictでなく存在非開示のunavailable-to-actorにする', async () => {
+      const cb = callbacks();
+      vi.spyOn(cb, 'create').mockImplementation(
+        async (_facts, _handle, scope) => {
+          await lockGroup(scope);
+          // Group Lockの待機中にコードの期限を迎える。Sessionはまだ有効。
+          now = row.expiresAt;
+          return { status: 'conflict' as const };
+        },
+      );
+      expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+        status: 'unavailable-to-actor',
+      });
+      expect(await audits()).toEqual([
+        'inspect/allow/success',
+        'inspect/allow/success',
+        denied,
+      ]);
+      await deniedSubjects();
+      expect(alerts).not.toHaveBeenCalled();
+      await untouched();
+    });
+
+    it.each(['業務計画', 'GM業務DML', 'コード消費'] as const)(
+      '%sの後に返した拒否はcommitせず、全rollbackのunavailableにする',
+      async (after) => {
+        const cb = callbacks();
+        const replay = vi.spyOn(cb, 'replay');
+        vi.spyOn(cb, 'create').mockImplementation(
+          async (facts, handle, scope) => {
+            const binding = {
+              codeId: facts.codeId,
+              recipientActorId: facts.recipientActorId,
+              operationId,
+              value: scope.serialize({ groupId: 'synthetic-group' }),
+            };
+            gm.beginPlan(scope, handle, binding);
+            if (after !== '業務計画')
+              await gm.query(
+                scope,
+                `INSERT INTO ${schema}.synthetic_write (label) VALUES ($1)`,
+                ['synthetic-gm'],
+              );
+            if (after === 'コード消費')
+              await scope.consume(handle, gm.attest(scope, handle, binding));
+            return { status: 'conflict' as const };
+          },
+        );
+        expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+          status: 'unavailable',
+        });
+        // 回復の読取は別内容を見つけないので、元の結果不明を返す。
+        expect(replay).toHaveBeenCalledTimes(3);
+        expect(await audits()).toEqual([
+          'inspect/allow/success',
+          'inspect/allow/success',
+        ]);
+        expect(alerts).toHaveBeenCalledOnce();
+        expect(consume).toHaveBeenCalledTimes(after === 'コード消費' ? 1 : 0);
+        consume.mockClear();
+        await untouched();
+      },
+    );
+
+    // accessorは値を読まずに外す。getterの副作用で拒否を偽装させない。
+    const getter = vi.fn(() => 'conflict');
+    const shapes: [string, () => unknown][] = [
+      ['余分なkey', () => ({ status: 'conflict', reason: 'synthetic' })],
+      ['未知のstatus', () => ({ status: 'not-found' })],
+      [
+        'accessor',
+        () =>
+          Object.defineProperty({}, 'status', {
+            get: getter,
+            enumerable: true,
+          }),
+      ],
+      [
+        '別prototype',
+        () =>
+          Object.assign(Object.create({ kind: 'synthetic' }) as object, {
+            status: 'conflict',
+          }),
+      ],
+      ['Symbol key', () => ({ status: 'conflict', [Symbol('synthetic')]: 1 })],
+      ['文字列', () => 'conflict'],
+      ['null', () => null],
+    ];
+    it.each(shapes)(
+      '形の不正な拒否（%s）は型付けせず、全rollbackのunavailableにする',
+      async (_kind, shape) => {
+        const cb = callbacks();
+        const replay = vi.spyOn(cb, 'replay');
+        vi.spyOn(cb, 'create').mockImplementation(
+          async (_facts, _handle, scope) => {
+            await lockGroup(scope);
+            return shape() as { status: 'conflict' };
+          },
+        );
+        expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+          status: 'unavailable',
+        });
+        expect(replay).toHaveBeenCalledTimes(3);
+        expect(await audits()).toEqual([
+          'inspect/allow/success',
+          'inspect/allow/success',
+        ]);
+        expect(alerts).toHaveBeenCalledOnce();
+        expect(getter).not.toHaveBeenCalled();
+        await untouched();
+      },
+    );
+
+    it.each(['preflight', '回復'] as const)(
+      '%sの再送照合の障害（proof鍵など）は照合不一致として型付けしない',
+      async (at) => {
+        const cb = callbacks();
+        const replay = vi.spyOn(cb, 'replay');
+        if (at === '回復') {
+          replay
+            .mockResolvedValueOnce({ status: 'no-replay' })
+            .mockResolvedValueOnce({ status: 'no-replay' });
+          vi.spyOn(cb, 'create').mockRejectedValue(new Error('合成create障害'));
+        }
+        replay.mockRejectedValue(new Error('合成proof鍵障害'));
+        expect(await leases.use(credential(), code(), clock, cb)).toEqual({
+          status: 'unavailable',
+        });
+        expect(await audits()).toEqual(
+          at === 'preflight' ? [] : ['inspect/allow/success'],
+        );
+        expect(alerts).toHaveBeenCalledTimes(at === 'preflight' ? 1 : 2);
+        await untouched();
+      },
+    );
   });
 });
