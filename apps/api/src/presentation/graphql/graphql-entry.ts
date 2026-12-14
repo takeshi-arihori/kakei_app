@@ -16,6 +16,7 @@ import {
   GraphQLEntryRejection,
   readGraphQLRequestBody,
 } from './graphql-request-body.js';
+import { createSessionBoundOperation } from './session-bound-operation.js';
 import {
   GraphQLRequestRejection,
   checkGraphQLRequestHeaders,
@@ -107,7 +108,8 @@ export interface GraphQLEntryOptions extends GraphQLDocumentPolicy {
 /**
  * `/graphql`の入口を組み立てる。POST＋JSONの単一Operationを上限内でだけ実行し、
  * 違反はResolver（以後の認証leaseを含む）を呼ぶ前に固定形で拒否する。
- * 本人性・Origin・CSRF・公開Errorもここで扱い、Resolverへは`AuthenticatedOperation`だけを渡す。
+ * 本人性・Origin・CSRF・公開Errorもここで扱い、Resolverへは`AuthenticatedOperation`と、招待コードの
+ * 専用leaseへcredential handleを渡す`SessionBoundOperation`だけを渡す。
  * 全Compositionで同じ挙動にし、`NODE_ENV`で応答を変えない。
  * @param options Schema、認証付きfieldの判定方針、注入された本人性能力。
  * @returns 未検証RequestからResponseを返す関数。
@@ -171,6 +173,12 @@ export const createGraphQLEntry = (
         authenticated: createAuthenticatedOperation({
           service: capability?.service,
           security: capability?.security,
+          rate: capability?.rate,
+          sessionSecret,
+          csrfToken,
+        }),
+        sessionBound: createSessionBoundOperation({
+          enabled: capability !== undefined,
           sessionSecret,
           csrfToken,
         }),

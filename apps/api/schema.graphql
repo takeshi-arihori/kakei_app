@@ -1,10 +1,13 @@
 type Query {
   apiStatus: ApiStatus!
   myGroups: MyGroupList!
+  myRecipientCode: RecipientCodeStatus
 }
 
 type Mutation {
   createGroup(input: CreateGroupInput!): CreateGroupResult!
+  issueRecipientCode: IssueRecipientCodeResult!
+  revokeRecipientCode(input: RevokeRecipientCodeInput!): RevokeRecipientCodeResult!
 }
 
 type ApiStatus {
@@ -44,4 +47,37 @@ enum GroupLifecycle {
 enum GroupRole {
   OWNER
   PARTICIPANT
+}
+
+type IssueRecipientCodeResult {
+  code: String!
+  codeId: ID!
+  expiresAt: String!
+}
+
+type RecipientCodeStatus {
+  codeId: ID!
+  state: RecipientCodeState!
+  expiresAt: String!
+}
+
+enum RecipientCodeState {
+  ISSUED
+  CONSUMED
+  REPLACED
+  REVOKED
+  EXPIRED
+}
+
+input RevokeRecipientCodeInput {
+  codeId: ID!
+}
+
+type RevokeRecipientCodeResult {
+  status: RecipientCodeRevokeStatus!
+}
+
+enum RecipientCodeRevokeStatus {
+  REVOKED
+  ALREADY_INACTIVE
 }

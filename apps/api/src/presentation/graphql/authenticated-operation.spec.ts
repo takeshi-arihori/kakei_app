@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AuthenticatedActor } from '../../shared/application/authentication/authentication-ports.js';
+import type {
+  InvitationRate,
+  InvitationRateDecision,
+} from '../../shared/application/authentication/invitation-rate-ports.js';
 import { createAuthenticationTransactionScopes } from '../../shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import {
   createAuthenticatedOperation,
@@ -268,5 +272,241 @@ describe('AuthenticatedOperation', () => {
       ),
     ).resolves.toBe('SERVICE_UNAVAILABLE');
     expect(service.calls).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthenticatedOperationの招待Rate予約（ADR recipient-invitation-public-contract §7）', () => {
+  /**
+   * 予約を記録し、指定の判断を返す偽のRate。予約の引数は呼出し後に`reserve.mock.calls`で確かめる
+   * （ここでassertすると、失敗が予約の障害として吸収されるため）。
+   */
+  const fakeRate = (
+    events: string[],
+    decision: InvitationRateDecision['status'] | 'throws' = 'allowed',
+  ) => {
+    const reserve = vi.fn<InvitationRate['reserve']>((operation) => {
+      events.push(`reserve:${operation}`);
+      if (decision === 'throws')
+        return Promise.reject(new Error('rate db down'));
+      return Promise.resolve({ status: decision });
+    });
+    return { reserve };
+  };
+
+  it('受諾（Mutation）はlease内のCSRF照合の後、業務の前に予約する', async () => {
+    const { service, events } = leaseService();
+    const rate = fakeRate(events);
+    const csrf = vi.fn((left: string, right: string) => {
+      events.push('csrf');
+      return left === right;
+    });
+    const operation = createAuthenticatedOperation({
+      service,
+      security: { equalSecrets: csrf },
+      rate,
+      sessionSecret: secret(9),
+      csrfToken: secret(5),
+    });
+
+    await expect(
+      operation.run(
+        mutation,
+        () => {
+          events.push('business');
+          return Promise.resolve('accepted');
+        },
+        'invitation-accept',
+      ),
+    ).resolves.toBe('accepted');
+    expect(events).toEqual([
+      'lease:activity',
+      'csrf',
+      'reserve:invitation-accept',
+      'business',
+      'auth-commit',
+    ]);
+    // 予算のKeyはClientの値ではなく、lease内で確かめた本人のactorSubject。
+    expect(rate.reserve).toHaveBeenCalledExactlyOnceWith(
+      'invitation-accept',
+      actor.actorSubject,
+    );
+  });
+
+  it('一覧（Query）はCSRFを照合せず、本人性の確立後・業務の前に予約する', async () => {
+    const { service, events } = leaseService();
+    const rate = fakeRate(events);
+    const operation = createAuthenticatedOperation({
+      service,
+      security,
+      rate,
+      sessionSecret: secret(9),
+      csrfToken: null,
+    });
+
+    await operation.run(
+      query,
+      () => {
+        events.push('business');
+        return Promise.resolve([]);
+      },
+      'pending-invitation-list',
+    );
+    expect(events).toEqual([
+      'lease:activity',
+      'reserve:pending-invitation-list',
+      'business',
+      'auth-commit',
+    ]);
+    expect(rate.reserve).toHaveBeenCalledExactlyOnceWith(
+      'pending-invitation-list',
+      actor.actorSubject,
+    );
+  });
+
+  it('CSRF不一致では予約せず業務も実行しない（本人の予算を減らさせない）', async () => {
+    const { service, events } = leaseService();
+    const rate = fakeRate(events);
+    const work = vi.fn();
+    const operation = createAuthenticatedOperation({
+      service,
+      security,
+      rate,
+      sessionSecret: secret(9),
+      csrfToken: secret(6),
+    });
+
+    await expect(
+      code(operation.run(mutation, work, 'invitation-accept')),
+    ).resolves.toBe('REQUEST_REJECTED');
+    expect(rate.reserve).not.toHaveBeenCalled();
+    expect(work).not.toHaveBeenCalled();
+    expect(events).toEqual(['lease:activity', 'auth-rollback']);
+  });
+
+  it('本人性がなければ予約しない', async () => {
+    const { service, events } = leaseService('unauthenticated');
+    const rate = fakeRate(events);
+    const operation = createAuthenticatedOperation({
+      service,
+      security,
+      rate,
+      sessionSecret: undefined,
+      csrfToken: null,
+    });
+
+    await expect(
+      code(operation.run(query, vi.fn(), 'pending-invitation-list')),
+    ).resolves.toBe('AUTHENTICATION_REQUIRED');
+    expect(rate.reserve).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['limited', 'RATE_LIMITED'],
+    ['unavailable', 'SERVICE_UNAVAILABLE'],
+    ['throws', 'SERVICE_UNAVAILABLE'],
+  ] as const)(
+    '予約が%sなら業務を実行せず、認証leaseをrollbackして%s',
+    async (decision, expected) => {
+      const { service, events } = leaseService();
+      const rate = fakeRate(events, decision);
+      const work = vi.fn();
+      const operation = createAuthenticatedOperation({
+        service,
+        security,
+        rate,
+        sessionSecret: secret(9),
+        csrfToken: secret(5),
+      });
+
+      await expect(
+        code(operation.run(mutation, work, 'invitation-accept')),
+      ).resolves.toBe(expected);
+      expect(work).not.toHaveBeenCalled();
+      expect(rate.reserve).toHaveBeenCalledExactlyOnceWith(
+        'invitation-accept',
+        actor.actorSubject,
+      );
+      // rollbackなのでidleを延長せず、allow Auditも書かない。
+      expect(events).toEqual([
+        'lease:activity',
+        'reserve:invitation-accept',
+        'auth-rollback',
+      ]);
+    },
+  );
+
+  it('予約の判断が想定外の形なら業務を実行せずSERVICE_UNAVAILABLE', async () => {
+    const { service, events } = leaseService();
+    const work = vi.fn();
+    const operation = createAuthenticatedOperation({
+      service,
+      security,
+      rate: {
+        reserve: () =>
+          Promise.resolve({ status: 'ok' } as unknown as {
+            status: 'allowed';
+          }),
+      },
+      sessionSecret: secret(9),
+      csrfToken: null,
+    });
+
+    await expect(
+      code(operation.run(query, work, 'pending-invitation-list')),
+    ).resolves.toBe('SERVICE_UNAVAILABLE');
+    expect(work).not.toHaveBeenCalled();
+    expect(events).toEqual(['lease:activity', 'auth-rollback']);
+  });
+
+  it('予約を求めたのにRate能力が未注入なら、leaseを開かずSERVICE_UNAVAILABLE', async () => {
+    const { service } = leaseService();
+    const work = vi.fn();
+    const operation = createAuthenticatedOperation({
+      service,
+      security,
+      sessionSecret: secret(9),
+      csrfToken: secret(5),
+    });
+
+    await expect(
+      code(operation.run(mutation, work, 'invitation-accept')),
+    ).resolves.toBe('SERVICE_UNAVAILABLE');
+    expect(service.calls).not.toHaveBeenCalled();
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it('予約を指定しない業務（既存のcreateGroup・myGroups）はRateを呼ばない', async () => {
+    const { service, events } = leaseService();
+    const rate = fakeRate(events);
+    const operation = createAuthenticatedOperation({
+      service,
+      security,
+      rate,
+      sessionSecret: secret(9),
+      csrfToken: secret(5),
+    });
+
+    await operation.run(mutation, () => Promise.resolve('created'));
+    await operation.run(query, () => Promise.resolve('listed'));
+    expect(rate.reserve).not.toHaveBeenCalled();
+  });
+
+  it('予約できる操作は一覧・受諾だけに型で限る', () => {
+    const operation = createAuthenticatedOperation({
+      sessionSecret: secret(9),
+      csrfToken: null,
+    });
+    // `run`の第3引数の型をそのまま使い、`run`のSignatureが広がったら使われない指示としてtypecheckで落とす。
+    const reserveFor = (reservation: Parameters<typeof operation.run>[2]) =>
+      operation.run(query, vi.fn(), reservation).catch(() => {});
+    // コード3操作とコード入力は専用lease内で予約するので、ここでは指定できない。
+    // @ts-expect-error 発行は専用leaseで予約する
+    void reserveFor('recipient-code-issue');
+    // @ts-expect-error 状態確認は専用leaseで予約する
+    void reserveFor('recipient-code-inspect');
+    // @ts-expect-error 取消は専用leaseで予約する
+    void reserveFor('recipient-code-revoke');
+    // @ts-expect-error コード入力は専用leaseで予約する
+    void reserveFor('recipient-code-use');
   });
 });

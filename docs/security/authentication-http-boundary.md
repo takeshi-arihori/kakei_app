@@ -97,9 +97,9 @@ localhost proxy経由は同じPeerへ集約されるため、Peer別上限はBro
 | 受諾 | `invitation-accept` | 10 | 120 |
 
 - Keyは専用HMAC `invitation-rate-subject/v1`（deployment namespaceを束縛）で仮名化したActor subjectとする。本人性を確立する前の認証HTTPは引き続きActorを使わない（R-PRE-1）。予約するのは有効Sessionを確認できた後だけで、Cookieなし・形式不正・Session無効では予約しない。
-- 予約の位置: 招待コード3操作は専用lease内で、Mutation（発行・取消・コード入力）はCSRF照合の直後、状態確認は有効Sessionの確認の直後に、Callbackより前で予約する。CSRF不一致では予約しない（他サイトからの偽造Requestで本人の予算を減らさせない）。コード入力は`use`の1つ目のlease（preflight）だけで1回予約し、create・回復のleaseでは予約しない。成功再送がhitしても1回として数える。一覧・受諾の予約呼出しは`AuthenticatedOperation`側の#335が置く。
+- 予約の位置: 招待コード3操作は専用lease内で、Mutation（発行・取消・コード入力）はCSRF照合の直後、状態確認は有効Sessionの確認の直後に、Callbackより前で予約する。CSRF不一致では予約しない（他サイトからの偽造Requestで本人の予算を減らさせない）。コード入力は`use`の1つ目のlease（preflight）だけで1回予約し、create・回復のleaseでは予約しない。成功再送がhitしても1回として数える。一覧・受諾の予約は`AuthenticatedOperation`がlease内のCSRF照合（受諾だけ）の直後・業務の前に1回呼ぶ（#335。一覧・受諾のfieldへの適用は#337）。超過・予約障害では業務を実行せず、idleを延長せず、認証leaseをrollbackする。
 - 方式はR-POST-1と同じで、DB時刻の1分固定Window、global→actorの固定順、2接続でも最終枠は1回、後続の拒否やrollbackで予算を戻さない。予約はleaseと別のPoolから短い独立Transactionでcommitし、接続の取得順を認証→Rate→業務に固定する（同じPoolを渡すとleaseが接続を持ったまま待つので、Compositionが分ける）。予約のcommitが不明・policy不一致・Lock上限超過ならlease障害（`unavailable`、固定Alert）として業務を呼ばない。プロセス内Mapへfallbackしない。
-- 超過は型付き結果`rate-limited`とし、Callback・idle延長・Auditを行わない。公開code`RATE_LIMITED`（HTTP 200、`extensions`は`code`と`requestId`だけ、`Retry-After`等の待ち時間なし）への写像は#335の入口が行う。業務を実行していないので、同じ`operationId`のまま後で送り直せる。
+- 超過は型付き結果`rate-limited`とし、Callback・idle延長・Auditを行わない。公開code`RATE_LIMITED`（HTTP 200、`extensions`は`code`と`requestId`だけ、`Retry-After`等の待ち時間なし）への写像は共通GraphQLの入口（招待コード3操作は`SessionBoundOperation`、一覧・受諾は`AuthenticatedOperation`）が行う（#335）。業務を実行していないので、同じ`operationId`のまま後で送り直せる。
 - 保存（追加Migration 14）: `authentication_http.invitation_rate_policy`はdeployment namespace・policy版・鍵版と、専用HMAC鍵と上限表から導出した32-byte照合値だけを持つ単一行で、鍵・上限の変更を無条件upsertで受理しない。`authentication_http.invitation_rate_window`は固定operation、kind(global/actor)、32-byte subject digest、window_start_ms、count、expires_at_msだけを保存し、Actor IDを保存しない。清掃はR-DATA-2と同じ（期限行を小Batchで24時間以内に削除し、遅延・障害を固定Codeで返す）。定期実行の接続は#338、Productionの有効化は別Gateである。
 
 ## 開発CompositionとBuild隔離
@@ -131,8 +131,8 @@ Webは同じlocalhost Originの相対`/auth/*`を使い、開発時だけ固定l
 
 業務GraphQL（`/graphql`）は、本書のOrigin・`X-Kakei-Request`・`Sec-Fetch-Site`・固定名Cookie選択・Session束縛CSRFの定数時間照合を、共通`src/presentation/graphql`で同じ規則として適用する。差分と詳細は[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)（#304、#317）を正本とする。
 
-- Queryは`X-Kakei-Request: 1`を必須とし、Originは存在すれば完全一致（欠落はServer Component経路として許可）。Mutationは一致Originとcanonical形式の`X-CSRF-Token`を実行前に要求し、認証lease（`activity`）内で`actor.csrf`と照合してから業務を実行する。
-- 本人性は業務Operation単位のleaseから得た`actorSubject`だけで、Clientが渡すActor・Role・Participantを使わない。業務Transactionはlease内でcommitし、その後に認証がcommitする。
+- Queryは`X-Kakei-Request: 1`を必須とし、Originは存在すれば完全一致（欠落はServer Component経路として許可）。Mutationは一致Originとcanonical形式の`X-CSRF-Token`を実行前に要求し、認証lease内で`actor.csrf`と照合してから業務を実行する。leaseは、業務Operationでは`AuthenticatedOperation`の`activity` lease、招待コード3操作（[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md) §1、#335）では共有認証の専用lease（発行・取消は`activity`、状態確認はidleを延長しない`inspect`）とする。
+- 本人性は業務Operation単位のleaseから得た`actorSubject`だけで、Clientが渡すActor・Role・Participantを使わない。業務Transactionはlease内でcommitし、その後に認証がcommitする。招待コード3操作では、共通GraphQLの`SessionBoundOperation`がSession CookieとCSRF Token（Mutationだけ）を不透明なcredential handleのまま専用leaseへ渡し、ResolverはActorも秘密値も読まない。
 - 公開Errorは9 code（招待操作の予算超過を表す`RATE_LIMITED`を含む）と固定文・Server requestIdだけを返し、許可外の例外を`SERVICE_UNAVAILABLE`へmaskする。全Responseをno-store・nosniffにし、Cookieを発行・削除しない。
 - GraphQL能力が注入されない通常mainでは、認証付きfieldを封鎖し、Origin付きRequestを拒否する。招待6操作は上記[招待操作のRate limit](#招待操作のrate-limit)で予約し、それ以外の業務GraphQLのRate limitはProduction Gateで扱う。
 

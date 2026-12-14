@@ -96,6 +96,101 @@ describe('Hono API', () => {
     });
   });
 
+  describe('招待コード3操作のGraphQL能力（#335）', () => {
+    const graphqlRequest = (
+      query: string,
+      headers: Record<string, string> = {},
+    ) => ({
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-kakei-request': '1',
+        cookie: 'kakei_dev_auth_session=session',
+        ...headers,
+      },
+      body: JSON.stringify({ query }),
+    });
+    const bodyOf = async (response: Response) =>
+      (await response.json()) as {
+        data?: unknown;
+        errors: { extensions: { code: string } }[];
+      };
+
+    it('通常main（能力なし）ではmyRecipientCodeをSERVICE_UNAVAILABLEで封鎖する', async () => {
+      const response = await app.request(
+        '/graphql',
+        graphqlRequest('{ myRecipientCode { codeId } }'),
+      );
+
+      expect(response.status).toBe(200);
+      const body = await bodyOf(response);
+      expect(body.errors[0]?.extensions.code).toBe('SERVICE_UNAVAILABLE');
+      expect(body.data).toEqual({ myRecipientCode: null });
+    });
+
+    it('通常mainでは発行・取消のMutationを照合先のないOriginとして実行前に403で拒否する', async () => {
+      for (const query of [
+        'mutation { issueRecipientCode { codeId } }',
+        'mutation { revokeRecipientCode(input: { codeId: "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e" }) { status } }',
+      ]) {
+        const response = await app.request(
+          '/graphql',
+          graphqlRequest(query, {
+            origin: 'http://localhost:3000',
+            'x-csrf-token': Buffer.alloc(32, 5).toString('base64url'),
+          }),
+        );
+        expect(response.status).toBe(403);
+        expect((await bodyOf(response)).errors[0]?.extensions.code).toBe(
+          'REQUEST_REJECTED',
+        );
+      }
+    });
+
+    it('注入した能力は、GraphQLの本人性能力とともに専用leaseへ接続され、認証leaseを開かない', async () => {
+      const calls: string[] = [];
+      const configured = createApp({
+        graphql: {
+          origin: 'http://localhost:3000',
+          profile: 'local-development',
+          service: {
+            withAuthenticatedActor: () => {
+              calls.push('authenticated-operation');
+              return Promise.resolve({ status: 'unauthenticated' });
+            },
+          },
+          security: {
+            createRequestId: () => randomUUID(),
+            equalSecrets: () => false,
+          },
+        },
+        recipientCodes: {
+          sessions: {
+            inspect: () => {
+              calls.push('inspect');
+              return Promise.resolve({ status: 'unauthenticated' });
+            },
+            issue: () => Promise.reject(new Error('unused')),
+            revoke: () => Promise.reject(new Error('unused')),
+          },
+          clock: { now: () => 0 },
+        },
+      });
+
+      const response = await configured.request(
+        '/graphql',
+        graphqlRequest('{ myRecipientCode { codeId } }', {
+          cookie: `kakei_dev_auth_session=${Buffer.alloc(32, 9).toString('base64url')}`,
+        }),
+      );
+
+      expect((await bodyOf(response)).errors[0]?.extensions.code).toBe(
+        'AUTHENTICATION_REQUIRED',
+      );
+      expect(calls).toEqual(['inspect']);
+    });
+  });
+
   it('POST /graphqlはX-Kakei-Requestなしを403で拒否する（#304）', async () => {
     const response = await app.request('/graphql', {
       method: 'POST',
