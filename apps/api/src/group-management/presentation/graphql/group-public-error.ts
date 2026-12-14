@@ -1,5 +1,14 @@
-import { PublicGraphQLError } from '../../../presentation/graphql/public-graphql-error.js';
+import {
+  PublicGraphQLError,
+  type PublicGraphQLErrorCode,
+} from '../../../presentation/graphql/public-graphql-error.js';
+import type { SessionBoundRejection } from '../../../presentation/graphql/session-bound-operation.js';
 import { GroupCommandApplicationError } from '../../application/group-command-service.js';
+import {
+  RecipientInvitationAcceptanceApplicationError,
+  type RecipientInvitationAcceptanceApplicationErrorCode,
+} from '../../application/use-cases/accept-recipient-invitation.js';
+import type { RegisteredRecipientInvitationService } from '../../application/use-cases/registered-recipient-invitation-service.js';
 
 /**
  * Group ManagementのApplication Errorを公開Errorへ写像する唯一のModule（#304 §5、#305 §1・§2）。
@@ -14,3 +23,74 @@ export const toPublicGroupError = (error: unknown): PublicGraphQLError =>
   error.code === 'OPERATION_MISMATCH'
     ? new PublicGraphQLError('OPERATION_MISMATCH')
     : new PublicGraphQLError('SERVICE_UNAVAILABLE');
+
+/**
+ * 原因によらず`SERVICE_UNAVAILABLE`へmaskする。本人Pending一覧はADR recipient-invitation-public-contract §3で
+ * 追加のcodeを持たず、障害・版不一致・写像の失敗を一覧全体の失敗にする。
+ * @returns `SERVICE_UNAVAILABLE`の公開Error。
+ */
+export const toPublicUnavailableError = (): PublicGraphQLError =>
+  new PublicGraphQLError('SERVICE_UNAVAILABLE');
+
+const acceptanceCodes: Readonly<
+  Record<
+    RecipientInvitationAcceptanceApplicationErrorCode,
+    PublicGraphQLErrorCode
+  >
+> = Object.freeze({
+  // 宛先索引のmiss、Invitationの不在・取消・受諾済み・期限切れ、Group非Active、満員、重複（ADR §3）。
+  NOT_FOUND: 'NOT_FOUND',
+  // 宛先索引でhitし、期待版が一致しない。
+  CONFLICT: 'CONFLICT',
+  OPERATION_MISMATCH: 'OPERATION_MISMATCH',
+  // Presentationで期待版を先に検査するので通常は届かないが、届けば入力の誤りとして返す。
+  INVALID_EXPECTED_VERSION: 'INVALID_INPUT',
+  UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+});
+
+/**
+ * 受諾のApplication Errorを公開Errorへ写像する（ADR recipient-invitation-public-contract §3）。
+ * Domainの拒否と権限外を`NOT_FOUND`へまとめ、版の不一致だけを`CONFLICT`にする。
+ * 原因例外・入力値・IDは公開Errorへ引き継がない。
+ * @param error Use Caseまたは結果の写像から届いた未検証の例外。
+ * @returns 許可Listのcodeだけを持つ公開Error。想定外は`SERVICE_UNAVAILABLE`。
+ */
+export const toPublicAcceptanceError = (error: unknown): PublicGraphQLError =>
+  error instanceof RecipientInvitationAcceptanceApplicationError &&
+  Object.hasOwn(acceptanceCodes, error.code)
+    ? new PublicGraphQLError(acceptanceCodes[error.code])
+    : new PublicGraphQLError('SERVICE_UNAVAILABLE');
+
+/**
+ * コード入力の業務拒否（#333の型付き結果）。Use Caseの結果から、成功と、`SessionBoundOperation`が先に写像する
+ * 共通の結果（本人性・CSRF・予約・障害）を除いて導くので、拒否の追加や綴りの誤りを型検査で検出できる。
+ */
+export type CodeEntryRejectionStatus = Exclude<
+  Awaited<ReturnType<RegisteredRecipientInvitationService['create']>>['status'],
+  'authenticated' | SessionBoundRejection['status']
+>;
+
+const codeEntryRejections: Readonly<
+  Record<CodeEntryRejectionStatus, PublicGraphQLErrorCode>
+> = Object.freeze({
+  // コード・宛先・在籍・Ownerの拒否と権限外を区別しない（IC-PRE-3／4）。取消と違いNOT_FOUNDを公開する。
+  'unavailable-to-actor': 'NOT_FOUND',
+  // 有効なコードを持つそのGroupの在籍者だけが受ける期待版の不一致。コードは消費していない。
+  conflict: 'CONFLICT',
+  'operation-mismatch': 'OPERATION_MISMATCH',
+});
+
+/**
+ * コード入力の業務拒否（#333の型付き結果）を公開Errorへ写像する（ADR §3）。共通の結果（本人性・CSRF・予約・障害）は
+ * `SessionBoundOperation`が先に写像するので、ここには届かない。
+ * @param status 専用leaseが返した、成功以外の操作固有の結果。
+ * @returns 許可Listのcodeだけを持つ公開Error。想定外の結果は`SERVICE_UNAVAILABLE`。
+ */
+export const toPublicCodeEntryRejection = (
+  status: CodeEntryRejectionStatus,
+): PublicGraphQLError =>
+  new PublicGraphQLError(
+    Object.hasOwn(codeEntryRejections, status)
+      ? codeEntryRejections[status]
+      : 'SERVICE_UNAVAILABLE',
+  );

@@ -65,7 +65,7 @@ export class PostgresMyGroupListReader implements MyGroupListReadPort {
 
   /**
    * @param input 一覧を読むActor（認証で確立したActor）と、索引から引く上限件数（1〜51）。
-   * @returns Lock後にも自分の索引行が残っていたGroup（GroupId昇順）と、競合で除いた分を含む
+   * @returns Lock後にも自分の索引行が残っていたGroupと固定した版（GroupId昇順）と、競合で除いた分を含む
    *   索引のhit数。上限外の件数、鍵・接続・SQL・Lock・復号・版の不一致の障害では
    *   `Unavailable`（一部だけは返さない）。
    */
@@ -126,7 +126,7 @@ export class PostgresMyGroupListReader implements MyGroupListReadPort {
     }
     return Object.freeze({
       kind: 'Read',
-      groups: Object.freeze(read.value.groups.map(({ group }) => group)),
+      groups: Object.freeze(read.value.groups),
       indexHitCount: read.value.indexHitCount,
     });
   }

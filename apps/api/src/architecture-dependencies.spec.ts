@@ -183,9 +183,13 @@ const validateProductionModuleLocation = (path: string): string | null => {
   return null;
 };
 
-/** Context Presentationが参照できる共通GraphQLの契約（認証能力の型と公開Error）。 */
+/**
+ * Context Presentationが参照できる共通GraphQLの契約（認証能力の型、専用leaseの入口の型、公開Error）。
+ * 専用leaseの入口はADR recipient-invitation-public-contract §13（#337）で足した。
+ */
 const sharedGraphQLContracts: readonly string[] = [
   'presentation/graphql/authenticated-operation.ts',
+  'presentation/graphql/session-bound-operation.ts',
   'presentation/graphql/public-graphql-error.ts',
 ];
 
@@ -949,7 +953,7 @@ describe('API architecture dependencies', () => {
       ),
     ).not.toBeNull();
   });
-  it('共通GraphQLは認証Applicationだけに依存し、Context Presentationは共通の認証型・公開Errorだけを使う', () => {
+  it('共通GraphQLは認証Applicationだけに依存し、Context Presentationは共通の認証型・専用leaseの入口の型・公開Errorだけを使う', () => {
     const endpoint = fixturePath('presentation/graphql/graphql-entry.ts');
     for (const target of [
       'shared/application/authentication/google-authentication-service.ts',
@@ -973,6 +977,8 @@ describe('API architecture dependencies', () => {
     );
     for (const target of [
       'presentation/graphql/authenticated-operation.ts',
+      // 専用leaseの入口の型（ADR recipient-invitation-public-contract §13、#337）。
+      'presentation/graphql/session-bound-operation.ts',
       'presentation/graphql/public-graphql-error.ts',
       'presentation/graphql/generated/resolvers.ts',
     ])
@@ -981,8 +987,13 @@ describe('API architecture dependencies', () => {
       ).toBeNull();
     for (const target of [
       'presentation/graphql/graphql-entry.ts',
+      // #335の招待コードResolverは共有認証の実装なので、Context Presentationから参照しない。
+      'presentation/graphql/recipient-code-resolvers.ts',
       'shared/application/authentication/google-authentication-service.ts',
       'shared/application/authentication/authentication-ports.ts',
+      // handleの型・中身は共有認証が所有し、Context Presentationは直接参照しない（ADR §1）。
+      'shared/application/authentication/session-credential.ts',
+      'shared/application/authentication/recipient-code-input.ts',
       'presentation/http/authentication/authentication-http.ts',
     ])
       expect(

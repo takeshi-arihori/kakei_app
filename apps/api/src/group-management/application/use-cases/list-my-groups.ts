@@ -16,16 +16,27 @@ export const MY_GROUP_LIST_LIMIT = 50;
 export type MyGroupLifecycle = 'Active' | 'Closing' | 'Canceling' | 'Archived';
 export type MyGroupRole = 'Owner' | 'Participant';
 
+/** 自分のGroup一覧の1件。表示属性（名前等）を持たず、再認可したGroupだけから作る。 */
 export type MyGroupSummary = Readonly<{
+  /** 一覧に出すGroup。索引のhitではなく、再認可を通ったGroupだけ。 */
   groupId: GroupId;
+  /** Groupの状態から導いた段階。 */
   lifecycle: MyGroupLifecycle;
+  /** 自分のParticipantの役割。Archivedは一覧に出るのがownerAtArchiveだけなので常にOwner。 */
   myRole: MyGroupRole;
+  /** Active Participantの人数（上限4）。 */
   activeParticipantCount: number;
   /** joinOrder 1の参加者の参加時刻。`Group.create`が作成時刻を入れる。 */
   createdAt: UtcInstant;
   /** 一覧の対象になった自分のParticipantの参加時刻。 */
   joinedAt: UtcInstant;
+  /** Archivedで削除できるようになる時刻。Archived以外はnull。 */
   deleteEligibleAt: UtcInstant | null;
+  /**
+   * 読取PortがLock後に照合したGroupの版。Ownerがコード入力の期待版に使う（#246 §4）。
+   * 一覧の時点の値で、後続の変更で古くなりうる。
+   */
+  version: number;
 }>;
 
 export type MyGroupList = Readonly<{
@@ -108,7 +119,11 @@ const createdAtOf = (group: Group): UtcInstant => {
   return creator.joinedAt;
 };
 
-const summarize = (group: Group, viewer: ParticipantSnapshot): MyGroupSummary =>
+const summarize = (
+  group: Group,
+  version: number,
+  viewer: ParticipantSnapshot,
+): MyGroupSummary =>
   Object.freeze({
     groupId: group.id,
     lifecycle: lifecycleOf(group),
@@ -118,7 +133,11 @@ const summarize = (group: Group, viewer: ParticipantSnapshot): MyGroupSummary =>
     joinedAt: viewer.joinedAt,
     deleteEligibleAt:
       group.status === 'Archived' ? group.deleteEligibleAt : null,
+    version,
   });
+
+const isValidVersion = (version: unknown): version is number =>
+  typeof version === 'number' && Number.isSafeInteger(version) && version >= 1;
 
 const newestFirst = (left: MyGroupSummary, right: MyGroupSummary): number => {
   if (right.createdAt.isBefore(left.createdAt)) {
@@ -176,19 +195,22 @@ export class MyGroupQueryService {
         'The read port returned an inconsistent candidate count',
       );
     }
-    const groupIds = new Set(candidates.map(({ id }) => id.value));
+    const groupIds = new Set(candidates.map(({ group }) => group.id.value));
     if (groupIds.size !== candidates.length) {
       throw unavailable('The read port returned a Group more than once');
+    }
+    if (!candidates.every(({ version }) => isValidVersion(version))) {
+      throw unavailable('The read port returned an invalid Group version');
     }
 
     const summaries: MyGroupSummary[] = [];
     const denied: GroupId[] = [];
-    for (const group of candidates) {
+    for (const { group, version } of candidates) {
       const viewer = viewerParticipant(group, actorSubject);
       if (viewer === null) {
         denied.push(group.id);
       } else {
-        summaries.push(summarize(group, viewer));
+        summaries.push(summarize(group, version, viewer));
       }
     }
 

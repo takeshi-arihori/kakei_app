@@ -57,14 +57,14 @@ Knowledge Stateは次の3値だけを使う。
 - Actor: 認証lease（`activity`）の`actorSubject`だけ。引数なし
 - Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。一覧の対象と再認可（Archived以外は自分のActive Participant、ArchivedはownerAtArchiveだけ）はApplicationが行う
 - Input: なし
-- Result: `MyGroupList`（`items`と`hasMore`）。各要素は`groupId`、`lifecycle`（ACTIVE／CLOSING／CANCELING／ARCHIVED）、`myRole`（OWNER／PARTICIPANT）、`activeParticipantCount`、`createdAt`、`joinedAt`、`deleteEligibleAt`（Archivedだけ値あり）。時刻はRFC 3339 UTC（ミリ秒）。作成の新しい順（同時刻は`groupId`昇順）に最大50件。空は`items: []`・`hasMore: false`
-- Error: `AUTHENTICATION_REQUIRED`、`REQUEST_REJECTED`、`SERVICE_UNAVAILABLE`（読取障害、Application Error、写像できない値、想定外例外、Use Case未注入。一部だけは返さない）。非在籍のGroupは含まれないだけで、`NOT_FOUND`を使わない
+- Result: `MyGroupList`（`items`と`hasMore`）。各要素は`groupId`、`lifecycle`（ACTIVE／CLOSING／CANCELING／ARCHIVED）、`myRole`（OWNER／PARTICIPANT）、`activeParticipantCount`、`createdAt`、`joinedAt`、`deleteEligibleAt`（Archivedだけ値あり）、`version`（読取PortがLock後に照合したGroupの版。Ownerのコード入力の期待版に使う。[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md) §4、#337）。時刻はRFC 3339 UTC（ミリ秒）。作成の新しい順（同時刻は`groupId`昇順）に最大50件。空は`items: []`・`hasMore: false`
+- Error: `AUTHENTICATION_REQUIRED`、`REQUEST_REJECTED`、`SERVICE_UNAVAILABLE`（読取障害、Application Error、写像できない値（`Int`の範囲外の版・人数を含む）、想定外例外、Use Case未注入。一部だけは返さない）。非在籍のGroupは含まれないだけで、`NOT_FOUND`を使わない
 - Idempotency: 状態を変更しないQuery。認証leaseのidle延長だけが起こる
 - Concurrency / Retry: 同じQueryを再実行できる。読取の固定版照合は読取Port（#310）が行う
-- Compatibility: cursor pagination（`after`引数と`endCursor`）は後から互換的に追加できる。Group名等の表示属性は未提供
+- Compatibility: cursor pagination（`after`引数と`endCursor`）は後から互換的に追加できる。Group名等の表示属性は未提供。`version`は#337で互換的に追加した（#305 §2のAmends）
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`list-my-groups.ts`](../../apps/api/src/group-management/application/use-cases/list-my-groups.ts)。PostgreSQLの読取Adapterは#310、開発Compositionへの注入は#314
-- Test: [`group-management-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-graphql.spec.ts)、[`list-my-groups.spec.ts`](../../apps/api/src/group-management/application/use-cases/list-my-groups.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。実DBでの一覧は#310・#314
+- Test: [`group-management-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-graphql.spec.ts)、[`list-my-groups.spec.ts`](../../apps/api/src/group-management/application/use-cases/list-my-groups.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。実DBでの一覧は#310・#314、`version`の固定版は[`my-group-list-reader.integration.spec.ts`](../../apps/api/test/my-group-list-reader.integration.spec.ts)
 - Web Client（#315）: `/groups`のServer Componentが[`my-groups-server.ts`](../../apps/web/src/features/groups/graphql/my-groups-server.ts)（`server-only`）からServer間で送る。開発Session Cookie 1つだけを転送し、`X-Kakei-Request: 1`を付け、Originを付けず、no-store。development以外ではAPIへ接続しない
 
 ## Query.myRecipientCode
@@ -118,6 +118,57 @@ Knowledge Stateは次の3値だけを使う。
 - Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)
 - Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)
 
+## Mutation.createInvitationFromRecipientCode
+
+- Knowledge State: Confirmed
+- Context: Group Management（[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md) §1〜§3、§7、#337）。コードの本人性・消費は共有認証の専用leaseが行う
+- Use Case: Groupの現在Ownerが、宛先本人から受け取った招待コードを入力し、宛先本人へのPending Invitationを作る（`RegisteredRecipientInvitationService.create`）
+- Actor: 専用leaseが確かめた本人だけ（usageは新規作成の成功だけ`activity`。成功再送・拒否・照合不一致は`inspect`で、idleを延長しない。ADR §1）。Resolverは`SessionBoundOperation`でCSRF付きのcredential handleを作って渡すだけで、中身を読まない。Inputに`actorSubject`・Role・宛先を持たせない（宛先はコードから得る）
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、一致Origin必須、canonical形式の`X-CSRF-Token`）を通り、専用leaseの最初でSession束縛CSRFと一致した本人。Groupの在籍索引のhit、期待版、現在Owner・Active・自己招待・重複・4人はUse Caseが判定する（判定順は#36のまま）
+- Input: `CreateInvitationFromRecipientCodeInput`（`code`、`groupId`、`expectedVersion`、`operationId`）。`code`は`[A-Za-z0-9_-]`の43文字の正規形（正本は共有認証の`RecipientCodeSecret`。Applicationの組立関数が使う）、`groupId`・`operationId`は小文字canonicalのUUIDv4、`expectedVersion`は1以上。違反は専用leaseより前に（未認証でも）`INVALID_INPUT`とし、入力値をErrorへ返さない。`Int`の範囲を超える値は入口の`INVALID_REQUEST`
+- Result: `CreateInvitationFromRecipientCodeResult`（`groupId`、`invitationId`）だけ。内部の保存結果（`version`を含む）はApplicationの読取関数で厳格に読み、`version`を返さない（成功再送で作成直後の版を現在の版と誤認させない）。形が違う、または`groupId`が入力と違えば`SERVICE_UNAVAILABLE`。Ownerの画面は成功後に`myGroups`を取り直す
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`（Request前提・Origin・CSRF形式の違反は実行前の403、専用lease内のCSRF不一致は200）、`AUTHENTICATION_REQUIRED`、`RATE_LIMITED`（Actor別10／分、全体120／分。専用leaseで1回だけ予約）、`NOT_FOUND`（#333の`unavailable-to-actor`。コードの不在・終端・期限切れ、宛先が非active、非在籍、Group不在、現在Ownerでない・Closing／Archived・自己招待・Active重複・4人。区別しない）、`CONFLICT`（#333の`conflict`。有効なコードを持つそのGroupの在籍者で期待版が不一致。コードは消費しない）、`OPERATION_MISMATCH`（#333の`operation-mismatch`）、`SERVICE_UNAVAILABLE`（障害、commit結果不明、想定外の結果・例外、能力未注入）。業務拒否の写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)。取消（`revokeRecipientCode`）は`unavailable-to-actor`を`SERVICE_UNAVAILABLE`にするが、コード入力はADR §3の表で`NOT_FOUND`を公開する
+- Idempotency: 同じ本人・同じ`operationId`の再送は、最初と同じ`groupId`・`invitationId`を返す（Use Caseのcaller-onlyの再送照合）。別の内容・別Commandでの再使用は`OPERATION_MISMATCH`
+- Concurrency / Retry: Clientは入力の操作ごとに`crypto.randomUUID()`で生成し、結果不明（`SERVICE_UNAVAILABLE`、通信断）では同じ値で再送する。`RATE_LIMITED`は自動で再試行しない（同じ`operationId`のまま後で送り直せる）。`CONFLICT`の後は`myGroups`を取り直す
+- Compatibility: Field名・型の変更はSDL変更としてReviewする
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`registered-recipient-invitation-service.ts`](../../apps/api/src/group-management/application/use-cases/registered-recipient-invitation-service.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`groupManagement.recipientInvitations`へ一覧・受諾と1組で注入する（開発Compositionへの注入は#338）。通常mainは未注入で封鎖する
+- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)（Fakeの能力とUse Case）、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`registered-recipient-invitation-service.spec.ts`](../../apps/api/src/group-management/application/use-cases/registered-recipient-invitation-service.spec.ts)。専用leaseとRateの実PGは#330・#332・#333、HTTP経由の実PGは#338
+
+## Query.myPendingInvitations
+
+- Knowledge State: Confirmed
+- Context: Group Management（[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md) §2・§5・§6・§7、#352・#337）
+- Use Case: ログインした本人が、自分宛てのPending Invitationを一覧で確認する（`MyPendingInvitationQueryService.listMyPendingInvitations`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ。引数なし
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。宛先索引での事前認可とLock後の再認可（宛先が自分・Pending・期限内・Group Active・自分がActive Participantでない）はApplicationと読取Portが行う。一覧はGroupの閲覧権限にならない
+- Input: なし
+- Result: `MyPendingInvitationList`（`items`と`hasMore`）。各要素は`invitationId`、`groupId`、`groupVersion`（受諾の期待版）、`invitedAt`、`expiresAt`、`activeParticipantCount`だけ。Group名・Owner・ParticipantIdは返さない。時刻はRFC 3339 UTC（ミリ秒）。`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件
+- Error: `AUTHENTICATION_REQUIRED`、`REQUEST_REJECTED`、`RATE_LIMITED`（Actor別30／分、全体600／分。`AuthenticatedOperation`のlease内で本人性の確立後に1回予約）、`SERVICE_UNAVAILABLE`（読取障害、Application Error、写像できない値（`Int`の範囲外を含む）、想定外例外、能力未注入、招待Rate未注入。一部だけは返さない）。対象外は含まれないだけで、`NOT_FOUND`を使わない
+- Idempotency: 状態を変更しないQuery。認証leaseのidle延長と予約だけが起こる
+- Concurrency / Retry: 同じQueryを再実行できる。`RATE_LIMITED`は自動で再試行しない
+- Compatibility: cursor paginationは後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`list-my-pending-invitations.ts`](../../apps/api/src/group-management/application/use-cases/list-my-pending-invitations.ts)、[`authenticated-operation.ts`](../../apps/api/src/presentation/graphql/authenticated-operation.ts)（予約）。注入は`Mutation.createInvitationFromRecipientCode`と同じ
+- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと宛先索引の読取は#352、HTTP経由の実PGは#338
+
+## Mutation.acceptInvitation
+
+- Knowledge State: Confirmed
+- Context: Group Management（[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md) §2・§3・§5・§7、#353・#337）
+- Use Case: 宛先本人が自分宛てのPending Invitationを受諾し、GroupのActive Participantになる（`RecipientInvitationAcceptanceService.accept`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ。Inputに`actorSubject`・Participantを持たせない
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、一致Origin必須、canonical形式の`X-CSRF-Token`、lease内のSession束縛CSRF照合）を通った本人。宛先索引での事前認可、期待版、Domainの受諾（宛先本人、Pending、期限、Active、4人、Active重複）はUse Caseが判定する
+- Input: `AcceptInvitationInput`（`groupId`、`invitationId`、`expectedVersion`、`operationId`）。ID類は小文字canonicalのUUIDv4、`expectedVersion`は1以上。違反は本人性・CSRF照合・予約の後に`INVALID_INPUT`（形式不正も予算を消費する）。`Int`の範囲を超える値は入口の`INVALID_REQUEST`
+- Result: `AcceptInvitationResult.groupId`だけ。`participantId`・`version`は返さない
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`RATE_LIMITED`（Actor別10／分、全体120／分。CSRF照合の直後に1回予約）、`NOT_FOUND`（宛先索引のmiss、Invitationの不在・取消・受諾済み・期限切れ・他人宛て、Group非Active、満員、Active重複。区別しない）、`CONFLICT`（宛先索引でhitし、期待版が不一致）、`OPERATION_MISMATCH`、`SERVICE_UNAVAILABLE`（障害、業務commit後の認証commit失敗による結果不明、想定外例外、能力未注入、招待Rate未注入）。Applicationの`INVALID_EXPECTED_VERSION`は`INVALID_INPUT`、`UNAVAILABLE`は`SERVICE_UNAVAILABLE`。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
+- Idempotency: 同じ本人・同じ`operationId`の再送は最初と同じ結果を返す（Use Caseの再送照合を索引の照合より先に行う）
+- Concurrency / Retry: Clientは受諾の操作ごとに`crypto.randomUUID()`で生成し、結果不明では同じ値で再送する。`RATE_LIMITED`は自動で再試行しない。`CONFLICT`の後は`myPendingInvitations`を取り直す
+- Compatibility: Field名・型の変更はSDL変更としてReviewする
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`accept-recipient-invitation.ts`](../../apps/api/src/group-management/application/use-cases/accept-recipient-invitation.ts)。注入は`Mutation.createInvitationFromRecipientCode`と同じ
+- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)。Use Caseと宛先索引の照合は#353、HTTP経由の実PGは#338
+
 ## 入口制限
 
 - Knowledge State: Confirmed（[Accepted ADR](../adr/graphql-entry-hardening.md)、#293・#316）
@@ -131,9 +182,9 @@ Knowledge Stateは次の3値だけを使う。
 
 ## Open Questions / Gate
 
-- Group Managementのその他のOperation（概要、Membership、招待等）、Expense Recording、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
-- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
-- Pagination、N+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335。一覧・受諾への適用は#337）
+- Group Managementのその他のOperation（概要、Membership等）、Expense Recording、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
+- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
+- Pagination、N+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335、一覧・受諾への適用は#337）
 - 未決事項をこのcatalogだけでAcceptedにせず、必要なDecisionと実装Evidenceが揃うまで`Confirmed`にしない
 
 関連Task: [#142](https://github.com/takeshi-arihori/kakei_app/issues/142)

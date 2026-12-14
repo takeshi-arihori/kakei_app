@@ -145,6 +145,7 @@ const myGroupsQuery = /* GraphQL */ `
         createdAt
         joinedAt
         deleteEligibleAt
+        version
       }
       hasMore
     }
@@ -198,6 +199,7 @@ const summary = (
     createdAt: at('2026-11-20T01:02:03.004Z'),
     joinedAt: at('2026-11-20T01:02:03.004Z'),
     deleteEligibleAt: null,
+    version: 1,
     ...overrides,
   });
 const groupIdOf = (n: number) =>
@@ -437,6 +439,7 @@ describe('Query.myGroups（#305 §2）', () => {
             activeParticipantCount: 3,
             createdAt: at('2026-11-20T03:00:00.000Z'),
             joinedAt: at('2026-11-20T03:00:00.000Z'),
+            version: 7,
           }),
           summary({
             groupId: groupIdOf(2),
@@ -457,6 +460,7 @@ describe('Query.myGroups（#305 §2）', () => {
             myRole: 'Owner',
             activeParticipantCount: 0,
             deleteEligibleAt: at('2027-11-20T00:00:00.000Z'),
+            version: 2 ** 31 - 1,
           }),
         ],
         hasMore: true,
@@ -480,6 +484,7 @@ describe('Query.myGroups（#305 §2）', () => {
               createdAt: '2026-11-20T03:00:00.000Z',
               joinedAt: '2026-11-20T03:00:00.000Z',
               deleteEligibleAt: null,
+              version: 7,
             },
             {
               groupId: groupIdOf(2).value,
@@ -489,6 +494,7 @@ describe('Query.myGroups（#305 §2）', () => {
               createdAt: '2026-11-20T02:00:00.000Z',
               joinedAt: '2026-11-20T02:30:00.500Z',
               deleteEligibleAt: null,
+              version: 1,
             },
             {
               groupId: groupIdOf(3).value,
@@ -498,6 +504,7 @@ describe('Query.myGroups（#305 §2）', () => {
               createdAt: '2026-11-20T01:02:03.004Z',
               joinedAt: '2026-11-20T01:02:03.004Z',
               deleteEligibleAt: null,
+              version: 1,
             },
             {
               groupId: groupIdOf(4).value,
@@ -507,6 +514,7 @@ describe('Query.myGroups（#305 §2）', () => {
               createdAt: '2026-11-20T01:02:03.004Z',
               joinedAt: '2026-11-20T01:02:03.004Z',
               deleteEligibleAt: '2027-11-20T00:00:00.000Z',
+              version: 2 ** 31 - 1,
             },
           ],
           hasMore: true,
@@ -587,6 +595,32 @@ describe('Query.myGroups（#305 §2）', () => {
     );
     expect(body).not.toContain(groupIdOf(1).value);
   });
+});
+
+describe('Query.myGroups.version（ADR recipient-invitation-public-contract §4）', () => {
+  it.each([
+    ['Intを超える', 2 ** 31],
+    ['0', 0],
+    ['小数', 1.5],
+  ])(
+    '写像できない版（%s）を含む一覧は一部だけ返さずSERVICE_UNAVAILABLE',
+    async (_label, version) => {
+      listMyGroups.mockResolvedValue({
+        items: [
+          summary({ groupId: groupIdOf(1) }),
+          summary({ groupId: groupIdOf(2), version }),
+        ],
+        hasMore: false,
+      });
+      const { handler } = setup();
+
+      const body = await expectPublicError(
+        await handler(post(myGroupsQuery, session)),
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(body).not.toContain(groupIdOf(1).value);
+    },
+  );
 });
 
 describe('Group Managementの能力が未注入の構成', () => {

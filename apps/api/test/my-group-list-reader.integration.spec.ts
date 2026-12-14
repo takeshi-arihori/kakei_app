@@ -354,7 +354,7 @@ describe('PostgresMyGroupListReader（#310）', () => {
     const result = await readMine(limit);
     if (result.kind !== 'Read') throw new Error('expected Read');
     return {
-      ids: result.groups.map(({ id }) => id.value),
+      ids: result.groups.map(({ group }) => group.id.value),
       indexHitCount: result.indexHitCount,
     };
   };
@@ -490,16 +490,22 @@ describe('PostgresMyGroupListReader（#310）', () => {
       const result = await readMine();
       expect(result.kind).toBe('Read');
       if (result.kind !== 'Read') return;
-      const [group] = result.groups;
-      const stored = await pool.query<{ access_policy_version: string }>(
-        'SELECT access_policy_version FROM group_aggregate_record WHERE group_id = $1',
+      const [loaded] = result.groups;
+      const stored = await pool.query<{
+        aggregate_version: string;
+        access_policy_version: string;
+      }>(
+        'SELECT aggregate_version, access_policy_version FROM group_aggregate_record WHERE group_id = $1',
         [groupIdOf(1).value],
       );
-      expect(group?.id.equals(groupIdOf(1))).toBe(true);
-      expect(group?.activeParticipantCount).toBe(2);
-      expect(String(group?.accessPolicyVersion)).toBe(
+      expect(loaded?.group.id.equals(groupIdOf(1))).toBe(true);
+      expect(loaded?.group.activeParticipantCount).toBe(2);
+      expect(String(loaded?.group.accessPolicyVersion)).toBe(
         stored.rows[0]?.access_policy_version,
       );
+      // `myGroups.version`（#246 §4）として返す、Lock後に照合した保存版。
+      expect(loaded?.version).toBe(2);
+      expect(String(loaded?.version)).toBe(stored.rows[0]?.aggregate_version);
     });
 
     it('Retired鍵版の行もhitし、候補から外れた鍵版の行はhitしない', async () => {
@@ -557,7 +563,7 @@ describe('PostgresMyGroupListReader（#310）', () => {
         const result = await pending;
         expect(result.kind).toBe('Read');
         if (result.kind !== 'Read') return;
-        expect(result.groups.map(({ id }) => id.value)).toEqual([
+        expect(result.groups.map(({ group }) => group.id.value)).toEqual([
           groupIdOf(2).value,
         ]);
         expect(result.indexHitCount).toBe(2);
@@ -615,7 +621,9 @@ describe('PostgresMyGroupListReader（#310）', () => {
         expect(result.kind).toBe('Read');
         if (result.kind !== 'Read') return;
         expect(result.groups).toHaveLength(1);
-        expect(result.groups[0]?.activeParticipantCount).toBe(2);
+        expect(result.groups[0]?.group.activeParticipantCount).toBe(2);
+        // 版も待機後のcommitに追従する（古い版を期待版として返さない）。
+        expect(result.groups[0]?.version).toBe(2);
       } finally {
         holder.release();
       }

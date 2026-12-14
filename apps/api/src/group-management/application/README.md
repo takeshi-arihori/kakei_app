@@ -59,9 +59,9 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 
 ## #308 自分のGroup一覧のQuery
 
-[Group一覧ADR](../../../../../docs/adr/group-create-and-my-group-list-contract.md)の論点2〜4を、`use-cases/list-my-groups.ts`の`MyGroupQueryService.listMyGroups`が実装する。入力は信頼済みActorだけで、結果は表示属性なしの要約（`groupId`、`lifecycle`、`myRole`、`activeParticipantCount`、`createdAt`、`joinedAt`、`deleteEligibleAt`）を作成の新しい順（同時刻は`groupId`昇順）に最大50件と`hasMore`で返す。
+[Group一覧ADR](../../../../../docs/adr/group-create-and-my-group-list-contract.md)の論点2〜4を、`use-cases/list-my-groups.ts`の`MyGroupQueryService.listMyGroups`が実装する。入力は信頼済みActorだけで、結果は表示属性なしの要約（`groupId`、`lifecycle`、`myRole`、`activeParticipantCount`、`createdAt`、`joinedAt`、`deleteEligibleAt`、#337の`version`）を作成の新しい順（同時刻は`groupId`昇順）に最大50件と`hasMore`で返す。
 
-- `my-group-list-read-port.ts`の`MyGroupListReadPort.readCandidates`へ51件を要求する。Portは1 Transactionで索引のhitを`groupId`昇順に固定版で読み、版を確かめた`Group`と索引のhit数を返す。Lock後に自分の索引行が消えていたGroupは、退出等との競合として復号せずに除く（#306 2A）。障害は`Unavailable`にし、一部だけは返さない。
+- `my-group-list-read-port.ts`の`MyGroupListReadPort.readCandidates`へ51件を要求する。Portは1 Transactionで索引のhitを`groupId`昇順に固定版で読み、版を確かめた`Group`をその版（#337の`version`）と一緒に、索引のhit数とともに返す。Lock後に自分の索引行が消えていたGroupは、退出等との競合として復号せずに除く（#306 2A）。障害は`Unavailable`にし、一部だけは返さない。
 - 索引のhitは認可の根拠にしない。ApplicationがArchived以外は自分のActive Participant、ArchivedはownerAtArchiveだけを許す述語で再認可し、否の候補は除いて`MyGroupListIntegrityAlertPort`へ`groupId`だけを通知する。Leftの旧Participantは対象にせず、再参加は新しいParticipantで判定する。
 - `createdAt`は`joinOrder = 1`の参加者の`joinedAt`から導出する。
 - `hasMore`は索引のhit数が51件あるかで決める（#306 2A）。Portが競合で除いた候補と、再認可で除外した候補も数え、続きがある可能性を隠さない。
@@ -74,6 +74,14 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 ## #312 公開Transportからの入力組立
 
 `use-case-inputs.ts`の`createGroupCommandFrom`と`listMyGroupsQueryFrom`は、認証leaseが与えたActorとClientの`operationId`（文字列）から、`createGroup`のCommandと一覧のQueryをDomain Value Objectで組み立てる。依存表上PresentationはDomainを参照できないため、Value Objectの生成だけをここに置く。業務Ruleと再送照合は既存Use Caseのままで、`operationId`のUUIDv4形式の公開検査は[GraphQL Presentation](../presentation/graphql/README.md)が先に行う。
+
+## #337 招待の公開経路の入力組立と結果の読取
+
+- `recipientCodeEntryFrom`は、コード入力のClient入力を専用leaseより前に秘密値（共有認証の`RecipientCodeSecret.parse`）とValue Objectへ固定する。コードが正規形でなければnullを返し（Presentationが`INVALID_INPUT`にする）、入力値を例外へ含めない。コードの形式の正本は共有認証に置き、Presentationへ複製しない。
+- `createInvitationFromRecipientCodeCommandFrom`は、固定した入力と共通GraphQLが作ったcredential handleから`RegisteredRecipientInvitationService.create`のCommandを組み立てる。handleの中身は開かない。
+- `listMyPendingInvitationsQueryFrom`と`acceptRecipientInvitationCommandFrom`は、認証leaseが与えたActorから本人Pending一覧（#352）のQueryと受諾（#353）のCommandを組み立てる。
+- `registered-recipient-invitation-service.ts`の`readRecipientInvitationCreated`は、`create`がcommit後に返す確定本文（`kind`・`groupId`・`invitationId`・`version`）を厳格に読み、公開結果の`groupId`と`invitationId`だけを返す。形が違えばnull。本文の形はこのModuleが所有するので、読取も同じModuleに置く。`version`は成功再送でも作成直後の値なので返さない（ADR §2）。
+- 自分のGroup一覧の読取Port（`my-group-list-read-port.ts`）は、Groupと一緒にLock後に照合した版（`LoadedGroup`）を返し、`list-my-groups.ts`は1以上の安全な整数でない版を一覧全体の`UNAVAILABLE`にして、要約へ`version`を足す（ADR §4。Ownerのコード入力の期待版）。
 
 ## #334 宛先索引の鍵Port
 

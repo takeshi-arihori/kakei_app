@@ -2,12 +2,17 @@ type Query {
   apiStatus: ApiStatus!
   myGroups: MyGroupList!
   myRecipientCode: RecipientCodeStatus
+  myPendingInvitations: MyPendingInvitationList!
 }
 
 type Mutation {
   createGroup(input: CreateGroupInput!): CreateGroupResult!
   issueRecipientCode: IssueRecipientCodeResult!
   revokeRecipientCode(input: RevokeRecipientCodeInput!): RevokeRecipientCodeResult!
+  createInvitationFromRecipientCode(
+    input: CreateInvitationFromRecipientCodeInput!
+  ): CreateInvitationFromRecipientCodeResult!
+  acceptInvitation(input: AcceptInvitationInput!): AcceptInvitationResult!
 }
 
 type ApiStatus {
@@ -35,6 +40,7 @@ type MyGroupSummary {
   createdAt: String!
   joinedAt: String!
   deleteEligibleAt: String
+  version: Int!
 }
 
 enum GroupLifecycle {
@@ -80,4 +86,41 @@ type RevokeRecipientCodeResult {
 enum RecipientCodeRevokeStatus {
   REVOKED
   ALREADY_INACTIVE
+}
+
+input CreateInvitationFromRecipientCodeInput {
+  code: String!
+  groupId: ID!
+  expectedVersion: Int!
+  operationId: ID!
+}
+
+type CreateInvitationFromRecipientCodeResult {
+  groupId: ID!
+  invitationId: ID!
+}
+
+type MyPendingInvitationList {
+  items: [MyPendingInvitation!]!
+  hasMore: Boolean!
+}
+
+type MyPendingInvitation {
+  invitationId: ID!
+  groupId: ID!
+  groupVersion: Int!
+  invitedAt: String!
+  expiresAt: String!
+  activeParticipantCount: Int!
+}
+
+input AcceptInvitationInput {
+  groupId: ID!
+  invitationId: ID!
+  expectedVersion: Int!
+  operationId: ID!
+}
+
+type AcceptInvitationResult {
+  groupId: ID!
 }

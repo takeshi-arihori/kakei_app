@@ -1,9 +1,11 @@
-import type { ActorSubject, Group, GroupId } from '../domain/group.js';
+import type { ActorSubject, GroupId } from '../domain/group.js';
+import type { LoadedGroup } from './group-repository.js';
 
 export type MyGroupCandidateReadResult =
   | Readonly<{
       kind: 'Read';
-      groups: readonly Group[];
+      /** 復号したGroupと、Lock後に照合した固定版（`myGroups.version`、#246 §4）。 */
+      groups: readonly LoadedGroup[];
       /**
        * Lock前に索引からhitした件数（`limit`以下）。Lock後の再確認で競合として
        * 除いたGroupも数える。`hasMore`はこの件数で決める（#306 2A）。
@@ -15,7 +17,7 @@ export type MyGroupCandidateReadResult =
 /**
  * 自分のGroup一覧の候補を読む。Group一覧ADR（#305）の論点4に従い、実装は1 Transactionで
  * Actor単位の索引から作成の新しい順に最大`limit`件を引き、GroupId昇順に固定版で読み、
- * 復号したGroupを版の不一致がないと確かめてから返す。Lock後に自分の索引行が
+ * 復号したGroupを版の不一致がないと確かめてから、その版と一緒に返す。Lock後に自分の索引行が
  * 消えていたGroupは、退出等との競合として復号せずに除く（#306 2A）。
  *
  * 索引のhitは認可の根拠ではない。返したGroupの再認可はApplicationが行う。

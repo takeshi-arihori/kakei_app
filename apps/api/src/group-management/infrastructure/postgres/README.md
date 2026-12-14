@@ -20,7 +20,7 @@
 3. hitしたGroupをCommandの`FOR UPDATE`と同じGroupId昇順に`FOR SHARE`する。Lock待ちの間に削除されたGroupは除く。
 4. Lock後に自分の索引行が残っているかを同じ候補digestで再確認する。消えていればLeave等との正常な競合として、復号せず、Alertもせずに除く。
 5. 残ったGroupだけを既存の[共通Reader](group-read-repository.ts)で復号し、固定した`aggregate_version`／`access_policy_version`と一致することを確かめる。
-6. commitし、Groupと索引のhit数（競合で除いた件数を含む）を返す。
+6. commitし、Groupとその固定版（`myGroups.version`、#337）と、索引のhit数（競合で除いた件数を含む）を返す。
 
 1の候補の検証、3〜5、Transactionの所有（失敗時のrollbackと接続の破棄）は、#352の宛先索引の読取と共通の[`context-index-candidate-read.ts`](context-index-candidate-read.ts)にある。表名は2つの射影索引の固定値だけを受け付け、型を迂回した値も照会前に拒否する。`context-index-candidate-read.spec.ts`は候補の検証、固定値以外の表名の拒否、GroupId昇順のLockと競合での除外を検証する。
 
