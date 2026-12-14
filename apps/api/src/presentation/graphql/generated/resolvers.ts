@@ -37,14 +37,28 @@ export enum GroupRole {
   Participant = 'PARTICIPANT'
 }
 
+export type IssueRecipientCodeResult = {
+  __typename?: 'IssueRecipientCodeResult';
+  code: Scalars['String']['output'];
+  codeId: Scalars['ID']['output'];
+  expiresAt: Scalars['String']['output'];
+};
+
 export type Mutation = {
   __typename?: 'Mutation';
   createGroup: CreateGroupResult;
+  issueRecipientCode: IssueRecipientCodeResult;
+  revokeRecipientCode: RevokeRecipientCodeResult;
 };
 
 
 export type MutationCreateGroupArgs = {
   input: CreateGroupInput;
+};
+
+
+export type MutationRevokeRecipientCodeArgs = {
+  input: RevokeRecipientCodeInput;
 };
 
 export type MyGroupList = {
@@ -68,6 +82,36 @@ export type Query = {
   __typename?: 'Query';
   apiStatus: ApiStatus;
   myGroups: MyGroupList;
+  myRecipientCode?: Maybe<RecipientCodeStatus>;
+};
+
+export enum RecipientCodeRevokeStatus {
+  AlreadyInactive = 'ALREADY_INACTIVE',
+  Revoked = 'REVOKED'
+}
+
+export enum RecipientCodeState {
+  Consumed = 'CONSUMED',
+  Expired = 'EXPIRED',
+  Issued = 'ISSUED',
+  Replaced = 'REPLACED',
+  Revoked = 'REVOKED'
+}
+
+export type RecipientCodeStatus = {
+  __typename?: 'RecipientCodeStatus';
+  codeId: Scalars['ID']['output'];
+  expiresAt: Scalars['String']['output'];
+  state: RecipientCodeState;
+};
+
+export type RevokeRecipientCodeInput = {
+  codeId: Scalars['ID']['input'];
+};
+
+export type RevokeRecipientCodeResult = {
+  __typename?: 'RevokeRecipientCodeResult';
+  status: RecipientCodeRevokeStatus;
 };
 
 
@@ -151,10 +195,16 @@ export type ResolversTypes = {
   GroupRole: GroupRole;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   Int: ResolverTypeWrapper<Scalars['Int']['output']>;
+  IssueRecipientCodeResult: ResolverTypeWrapper<IssueRecipientCodeResult>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   MyGroupList: ResolverTypeWrapper<MyGroupList>;
   MyGroupSummary: ResolverTypeWrapper<MyGroupSummary>;
   Query: ResolverTypeWrapper<Record<PropertyKey, never>>;
+  RecipientCodeRevokeStatus: RecipientCodeRevokeStatus;
+  RecipientCodeState: RecipientCodeState;
+  RecipientCodeStatus: ResolverTypeWrapper<RecipientCodeStatus>;
+  RevokeRecipientCodeInput: RevokeRecipientCodeInput;
+  RevokeRecipientCodeResult: ResolverTypeWrapper<RevokeRecipientCodeResult>;
   String: ResolverTypeWrapper<Scalars['String']['output']>;
 };
 
@@ -166,10 +216,14 @@ export type ResolversParentTypes = {
   CreateGroupResult: CreateGroupResult;
   ID: Scalars['ID']['output'];
   Int: Scalars['Int']['output'];
+  IssueRecipientCodeResult: IssueRecipientCodeResult;
   Mutation: Record<PropertyKey, never>;
   MyGroupList: MyGroupList;
   MyGroupSummary: MyGroupSummary;
   Query: Record<PropertyKey, never>;
+  RecipientCodeStatus: RecipientCodeStatus;
+  RevokeRecipientCodeInput: RevokeRecipientCodeInput;
+  RevokeRecipientCodeResult: RevokeRecipientCodeResult;
   String: Scalars['String']['output'];
 };
 
@@ -181,8 +235,16 @@ export type CreateGroupResultResolvers<ContextType = any, ParentType extends Res
   groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
+export type IssueRecipientCodeResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['IssueRecipientCodeResult'] = ResolversParentTypes['IssueRecipientCodeResult']> = {
+  code?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  codeId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  expiresAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
 export type MutationResolvers<ContextType = any, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
   createGroup?: Resolver<ResolversTypes['CreateGroupResult'], ParentType, ContextType, RequireFields<MutationCreateGroupArgs, 'input'>>;
+  issueRecipientCode?: Resolver<ResolversTypes['IssueRecipientCodeResult'], ParentType, ContextType>;
+  revokeRecipientCode?: Resolver<ResolversTypes['RevokeRecipientCodeResult'], ParentType, ContextType, RequireFields<MutationRevokeRecipientCodeArgs, 'input'>>;
 };
 
 export type MyGroupListResolvers<ContextType = any, ParentType extends ResolversParentTypes['MyGroupList'] = ResolversParentTypes['MyGroupList']> = {
@@ -203,14 +265,28 @@ export type MyGroupSummaryResolvers<ContextType = any, ParentType extends Resolv
 export type QueryResolvers<ContextType = any, ParentType extends ResolversParentTypes['Query'] = ResolversParentTypes['Query']> = {
   apiStatus?: Resolver<ResolversTypes['ApiStatus'], ParentType, ContextType>;
   myGroups?: Resolver<ResolversTypes['MyGroupList'], ParentType, ContextType>;
+  myRecipientCode?: Resolver<Maybe<ResolversTypes['RecipientCodeStatus']>, ParentType, ContextType>;
+};
+
+export type RecipientCodeStatusResolvers<ContextType = any, ParentType extends ResolversParentTypes['RecipientCodeStatus'] = ResolversParentTypes['RecipientCodeStatus']> = {
+  codeId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  expiresAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  state?: Resolver<ResolversTypes['RecipientCodeState'], ParentType, ContextType>;
+};
+
+export type RevokeRecipientCodeResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['RevokeRecipientCodeResult'] = ResolversParentTypes['RevokeRecipientCodeResult']> = {
+  status?: Resolver<ResolversTypes['RecipientCodeRevokeStatus'], ParentType, ContextType>;
 };
 
 export type Resolvers<ContextType = any> = {
   ApiStatus?: ApiStatusResolvers<ContextType>;
   CreateGroupResult?: CreateGroupResultResolvers<ContextType>;
+  IssueRecipientCodeResult?: IssueRecipientCodeResultResolvers<ContextType>;
   Mutation?: MutationResolvers<ContextType>;
   MyGroupList?: MyGroupListResolvers<ContextType>;
   MyGroupSummary?: MyGroupSummaryResolvers<ContextType>;
   Query?: QueryResolvers<ContextType>;
+  RecipientCodeStatus?: RecipientCodeStatusResolvers<ContextType>;
+  RevokeRecipientCodeResult?: RevokeRecipientCodeResultResolvers<ContextType>;
 };
 

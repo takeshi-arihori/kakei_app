@@ -2,6 +2,7 @@ import { createSchema } from 'graphql-yoga';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthenticatedActor } from '../../shared/application/authentication/authentication-ports.js';
+import type { InvitationRate } from '../../shared/application/authentication/invitation-rate-ports.js';
 import { createAuthenticationTransactionScopes } from '../../shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import type {
   GraphQLAuthenticationService,
@@ -41,6 +42,7 @@ const schema = createSchema<GraphQLContext>({
     }
     type Mutation {
       create: String!
+      accept: String!
     }
   `,
   resolvers: {
@@ -60,12 +62,23 @@ const schema = createSchema<GraphQLContext>({
           business(current.actorSubject),
         );
       },
+      // 招待Rateを予約する業務（受諾）の代わり。
+      accept: (_parent, _args, context, info) =>
+        context.authenticated.run(
+          info,
+          (current) => business(current.actorSubject),
+          'invitation-accept',
+        ),
     },
   },
 });
 
 const setup = (
-  options: { capability?: boolean; profile?: 'production' } = {},
+  options: {
+    capability?: boolean;
+    profile?: 'production';
+    rate?: InvitationRate;
+  } = {},
 ) => {
   const withAuthenticatedActor =
     vi.fn<(sessionSecret: unknown, usage: string) => void>();
@@ -114,6 +127,7 @@ const setup = (
               createRequestId: () => requestId,
               equalSecrets: (left, right) => left === right,
             },
+            ...(options.rate ? { rate: options.rate } : {}),
           },
   });
   return { handler, withAuthenticatedActor };
@@ -530,6 +544,41 @@ describe('業務GraphQL境界: 能力未注入（通常main）', () => {
       'SERVICE_UNAVAILABLE',
       null,
     );
+    expect(business).not.toHaveBeenCalled();
+  });
+});
+
+describe('業務GraphQL境界: 招待Rateの接続（ADR recipient-invitation-public-contract §7）', () => {
+  it('能力のrateを、予約する業務へ本人のactorSubjectで渡す', async () => {
+    const reserve = vi.fn<InvitationRate['reserve']>(() =>
+      Promise.resolve({ status: 'limited' }),
+    );
+    const { handler, withAuthenticatedActor } = setup({ rate: { reserve } });
+
+    await expectPublic(
+      await handler(post('mutation { accept }', mutationHeaders)),
+      200,
+      'RATE_LIMITED',
+      null,
+    );
+    expect(withAuthenticatedActor).toHaveBeenCalledOnce();
+    expect(reserve).toHaveBeenCalledExactlyOnceWith(
+      'invitation-accept',
+      actor.actorSubject,
+    );
+    expect(business).not.toHaveBeenCalled();
+  });
+
+  it('rateが未注入なら、予約する業務は認証leaseを開かずSERVICE_UNAVAILABLE', async () => {
+    const { handler, withAuthenticatedActor } = setup();
+
+    await expectPublic(
+      await handler(post('mutation { accept }', mutationHeaders)),
+      200,
+      'SERVICE_UNAVAILABLE',
+      null,
+    );
+    expect(withAuthenticatedActor).not.toHaveBeenCalled();
     expect(business).not.toHaveBeenCalled();
   });
 });

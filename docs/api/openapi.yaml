@@ -63,7 +63,15 @@ paths:
 
         the actor only from the server-side session and run inside a per-operation
 
-        activity lease. Errors expose only one of nine codes, a fixed message and a
+        activity lease. The recipient code fields (myRecipientCode, issueRecipientCode,
+
+        revokeRecipientCode) instead pass an opaque session credential to the shared
+
+        authentication's dedicated lease (inspect for the status query, activity for
+
+        issue and revoke) and are never nested in the activity lease
+
+        (../adr/recipient-invitation-public-contract.md). Errors expose only one of nine codes, a fixed message and a
 
         server request id. All responses are no-store and never set or clear cookies
 

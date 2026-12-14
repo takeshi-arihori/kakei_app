@@ -8,6 +8,7 @@ import {
   createGraphQLEntry,
 } from './presentation/graphql/graphql-entry.js';
 import type { GraphQLAuthenticationCapability } from './presentation/graphql/graphql-request-identity.js';
+import type { RecipientCodeGraphQLPorts } from './presentation/graphql/recipient-code-resolvers.js';
 import { createGraphQLSchema } from './presentation/graphql/schema.js';
 
 /** Node接続情報はHeaderではなくAdapterのenvだけから受け取る。 */
@@ -37,6 +38,11 @@ export interface CreateAppOptions {
    * 認証leaseを開かずに`SERVICE_UNAVAILABLE`で封鎖する。
    */
   readonly groupManagement?: GroupManagementGraphQLUseCases;
+  /**
+   * GraphQLで公開する共有認証の招待コード3操作（#335）。未指定なら`myRecipientCode`・
+   * `issueRecipientCode`・`revokeRecipientCode`を専用leaseを呼ばずに`SERVICE_UNAVAILABLE`で封鎖する。
+   */
+  readonly recipientCodes?: RecipientCodeGraphQLPorts;
 }
 
 /**
@@ -49,7 +55,10 @@ export const createApp = (options: CreateAppOptions = {}) => {
   // POST＋JSONの単一Operationだけを上限内で実行し、違反は実行前に拒否する（#293）。
   // 本人性・Origin・CSRF・公開Errorも同じ入口で扱う（#304）。
   const graphql = createGraphQLEntry({
-    schema: createGraphQLSchema({ groupManagement: options.groupManagement }),
+    schema: createGraphQLSchema({
+      groupManagement: options.groupManagement,
+      recipientCodes: options.recipientCodes,
+    }),
     publicRootFields: PUBLIC_ROOT_FIELDS,
     capability: options.graphql,
   });

@@ -8,6 +8,7 @@ import type { GraphQLAuthenticationService } from '../../../presentation/graphql
 import { PublicGraphQLError } from '../../../presentation/graphql/public-graphql-error.js';
 import { createGraphQLSchema } from '../../../presentation/graphql/schema.js';
 import type { AuthenticatedActor } from '../../../shared/application/authentication/authentication-ports.js';
+import type { InvitationRate } from '../../../shared/application/authentication/invitation-rate-ports.js';
 import { createAuthenticationTransactionScopes } from '../../../shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import {
   ActorSubject,
@@ -57,6 +58,7 @@ const setup = (
   options: {
     useCases?: GroupManagementGraphQLUseCases | null;
     authCommit?: 'ok' | 'fail';
+    rate?: InvitationRate;
   } = {},
 ) => {
   const lease = vi.fn<(sessionSecret: unknown, usage: string) => void>();
@@ -102,6 +104,7 @@ const setup = (
         createRequestId: () => '6f1c2f8e-3b1a-4c5d-9e7f-0a1b2c3d4e5f',
         equalSecrets: (left, right) => left === right,
       },
+      ...(options.rate ? { rate: options.rate } : {}),
     },
   });
   return { handler, lease };
@@ -614,5 +617,28 @@ describe('Group Managementの能力が未注入の構成', () => {
 
   it('新しいfieldは未認証公開の許可Listに入れない', () => {
     expect([...PUBLIC_ROOT_FIELDS]).toEqual(['Query.apiStatus']);
+  });
+});
+
+describe('招待Rateの予約（ADR recipient-invitation-public-contract §7）', () => {
+  it('createGroup・myGroupsは招待Rateを注入しても予約しない', async () => {
+    const reserve = vi.fn<InvitationRate['reserve']>(() =>
+      Promise.resolve({ status: 'limited' }),
+    );
+    createGroup.mockResolvedValue(created());
+    listMyGroups.mockResolvedValue({ items: [], hasMore: false });
+    const { handler } = setup({ rate: { reserve } });
+
+    expect(
+      await readBody(
+        await handler(
+          post(createMutation, mutationHeaders, { input: { operationId } }),
+        ),
+      ),
+    ).toEqual({ data: { createGroup: { groupId: createdGroupId } } });
+    expect(await readBody(await handler(post(myGroupsQuery, session)))).toEqual(
+      { data: { myGroups: { items: [], hasMore: false } } },
+    );
+    expect(reserve).not.toHaveBeenCalled();
   });
 });

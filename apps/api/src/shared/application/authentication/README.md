@@ -54,6 +54,10 @@ GM key-state準備/保存証跡と認証の消費WriterはInfrastructure/Composi
 
 `RecipientCodeSessionLeasePort`は予約する操作を引数で受ける（`withActor`は発行か取消、`inspectActor`は状態確認か、業務でない拒否Audit用の`null`）。`use`はpreflightのleaseだけで`recipient-code-use`を予約する。超過は型付きの`RecipientCodeRateLimited`（`rate-limited`）で、`RecipientCodeSessionPort`の発行・取消・状態確認・`use`と、GMのコード入力Use Caseがそのまま返す。公開code`RATE_LIMITED`への写像と、一覧・受諾の`AuthenticatedOperation`への予約は#335が行う。
 
+## GraphQLへの公開（#335）
+
+招待コードの発行・状態確認・取消は、共通GraphQLの[`recipient-code-resolvers.ts`](../../../presentation/graphql/recipient-code-resolvers.ts)が`RecipientCodeSessionPort`の`issue`・`inspect`・`revoke`を呼んで公開する。[`session-bound-operation.ts`](../../../presentation/graphql/session-bound-operation.ts)が`SessionCredential.parse`でhandleを作り（CSRF TokenはMutationだけ）、型付きの`unauthenticated`・`csrf-rejected`・`rate-limited`・`unavailable`を公開Errorへ写像する。共通GraphQLは`openSessionCredential`を呼ばない。一覧・受諾は`AuthenticatedOperation`が`InvitationRate.reserve`をlease内のCSRF照合の直後に1回呼ぶ（fieldへの適用は#337）。契約は[Operation catalog](../../../../../../docs/api/graphql-contracts.md)へTraceする。
+
 ## 内部共通commit（#243）
 
 `RecipientCodeSessionPort.use`は任意のAbortSignalを実leaseへ渡せる。GM型/SQLを共有Applicationへ追加せず、[内部Composition](../../../recipient-invitation-runtime.ts)が実lease/消費Writer/GM Serviceを同registryで接続する。消費Policyは一度の終端計画だけを返し、新MAC/CAS/両Audit/commitを自ら実行しない。実PG検証は[認証保存README](../../infrastructure/authentication/postgres/README.md#243-実コード消費と内部composition)へTraceする。#244/#245の保守/復旧、#246以降の公開契約と本番Gateは残る。

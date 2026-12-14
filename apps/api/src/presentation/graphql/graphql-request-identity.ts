@@ -1,4 +1,5 @@
 import type { AuthenticationHttpSecurity } from '../../shared/application/authentication/authentication-http-ports.js';
+import type { InvitationRate } from '../../shared/application/authentication/invitation-rate-ports.js';
 import type { GraphQLAuthenticationService } from './authenticated-operation.js';
 
 /** Cookie属性とOriginの承認済み環境。認証HTTPと同じ組合せだけを許す。 */
@@ -14,6 +15,11 @@ export interface GraphQLAuthenticationCapability {
   readonly service: GraphQLAuthenticationService;
   /** requestId発行とCSRFの定数時間照合。 */
   readonly security: AuthenticationHttpSecurity;
+  /**
+   * 招待の一覧・受諾の予算（ADR recipient-invitation-public-contract §7）。認証leaseが接続を保持したまま
+   * 予約するので、認証のPoolと別のPoolを使うAdapterを渡す。未注入なら予約するfieldは`SERVICE_UNAVAILABLE`。
+   */
+  readonly rate?: InvitationRate;
 }
 
 /** 入力値を保持しない、本人性の前提違反。 */
