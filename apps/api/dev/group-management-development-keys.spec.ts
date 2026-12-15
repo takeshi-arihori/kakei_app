@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { createRecipientCodeRequestProof } from '../src/group-management/infrastructure/recipient-code-request-proof.js';
+import { RecipientCodeSecret } from '../src/shared/application/authentication/recipient-code-input.js';
 import type { DigestPurpose } from '../src/shared/application/purpose-separated-digest.js';
 import {
   PROTECTED_RECORD_ALGORITHM,
@@ -424,5 +427,167 @@ describe('開発用Group鍵Providerの許可Listとprocess境界', () => {
         canonicalInput: input,
       }),
     ).rejects.toThrow();
+  });
+});
+
+describe('開発用Group鍵Providerの招待用途（#338）', () => {
+  const recipientInput = {
+    purpose: 'group-invitation-recipient-index/v1' as const,
+    canonicalInput: input,
+  };
+  const proofQuery = (keys: { keyVersion: string }) => ({
+    keyVersion: keys.keyVersion,
+    epoch: null,
+    scopeId: 'group-management' as const,
+  });
+  const secret = RecipientCodeSecret.parse(
+    Buffer.alloc(32, 7).toString('base64url'),
+  )!;
+
+  it('宛先索引の鍵は専用用途だけを受け、現行世代1件を返し、他の索引・locator・別Provider生成とMaterialを共有しない', async () => {
+    const keys = createGroupManagementDevelopmentKeys();
+    const current = await keys.recipientIndexKeys.currentDigest(recipientInput);
+    const candidates =
+      await keys.recipientIndexKeys.candidateDigests(recipientInput);
+    expect(current.digestKeyVersion).toBe(keys.keyVersion);
+    expect(current.digest.length).toBe(32);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].digestKeyVersion).toBe(keys.keyVersion);
+    expect(hex(candidates[0].digest)).toBe(hex(current.digest));
+
+    const others = [
+      await keys.membershipIndexKeys.currentDigest({
+        purpose: 'group-actor-membership-index/v1',
+        canonicalInput: input,
+      }),
+      await keys.locatorKeys.currentDigest({
+        purpose: 'group-operation-locator/v2',
+        canonicalInput: input,
+      }),
+      await createGroupManagementDevelopmentKeys().recipientIndexKeys.currentDigest(
+        recipientInput,
+      ),
+    ];
+    for (const other of others)
+      expect(hex(other.digest)).not.toBe(hex(current.digest));
+
+    for (const purpose of [
+      'group-actor-membership-index/v1',
+      'group-operation-locator/v2',
+      'group-membership-index/v1',
+    ]) {
+      const wrong = {
+        purpose,
+        canonicalInput: input,
+      } as unknown as typeof recipientInput;
+      await expect(
+        keys.recipientIndexKeys.currentDigest(wrong),
+      ).rejects.toThrow();
+      await expect(
+        keys.recipientIndexKeys.candidateDigests(wrong),
+      ).rejects.toThrow();
+    }
+    await expect(
+      keys.recipientIndexKeys.currentDigest({
+        ...recipientInput,
+        canonicalInput: new Uint8Array(),
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('再送proofの鍵は固定Scope・null epoch・現行世代だけを返し、実proofで往復でき、別Provider生成では検証できない', async () => {
+    const keys = createGroupManagementDevelopmentKeys();
+    const available = await keys.requestProofKeys.readKey(proofQuery(keys));
+    expect(available).toMatchObject({
+      status: 'available',
+      ...proofQuery(keys),
+    });
+    for (const query of [
+      { ...proofQuery(keys), keyVersion: randomUUID() },
+      { ...proofQuery(keys), epoch: randomUUID() },
+      { ...proofQuery(keys), scopeId: groupId },
+    ])
+      expect(
+        await keys.requestProofKeys.readKey(
+          query as unknown as ReturnType<typeof proofQuery>,
+        ),
+      ).toEqual({ status: 'unavailable' });
+
+    const proof = createRecipientCodeRequestProof({
+      keys: keys.requestProofKeys,
+    });
+    const saved = await proof.create({ secret, keyVersion: keys.keyVersion });
+    expect(await proof.verify({ secret, saved })).toBe(true);
+    const other = createGroupManagementDevelopmentKeys();
+    await expect(
+      createRecipientCodeRequestProof({
+        keys: other.requestProofKeys,
+      }).verify({ secret, saved }),
+    ).rejects.toThrow();
+  });
+
+  it('招待Auditの鍵はGroupごとに独立し、同じGroupには同じ現行鍵を返し、非Canonical Scopeを拒否する', async () => {
+    const keys = createGroupManagementDevelopmentKeys();
+    const first = await keys.invitationAuditKeys.readCurrent({
+      scopeId: groupId,
+    });
+    const again = await keys.invitationAuditKeys.readCurrent({
+      scopeId: groupId,
+    });
+    const other = await keys.invitationAuditKeys.readCurrent({
+      scopeId: otherGroupId,
+    });
+    if (
+      first.status !== 'available' ||
+      again.status !== 'available' ||
+      other.status !== 'available'
+    )
+      throw new Error('Audit鍵が必要');
+    expect(first).toMatchObject({
+      scopeId: groupId,
+      keyVersion: keys.keyVersion,
+    });
+    expect(hex(again.key.material)).toBe(hex(first.key.material));
+    expect(hex(other.key.material)).not.toBe(hex(first.key.material));
+    const proofKey = await keys.requestProofKeys.readKey(proofQuery(keys));
+    if (proofKey.status !== 'available') throw new Error('proof鍵が必要');
+    expect(hex(proofKey.key.material)).not.toBe(hex(first.key.material));
+    // 返却鍵の変更は元鍵へ波及しない。
+    first.key.material.fill(0);
+    const reread = await keys.invitationAuditKeys.readCurrent({
+      scopeId: groupId,
+    });
+    if (reread.status !== 'available') throw new Error('Audit鍵が必要');
+    expect(hex(reread.key.material)).toBe(hex(again.key.material));
+
+    for (const scopeId of [groupId.toUpperCase(), 'group-management', ''])
+      expect(await keys.invitationAuditKeys.readCurrent({ scopeId })).toEqual({
+        status: 'unavailable',
+      });
+  });
+
+  it('dispose後と完了前のdisposeでは、宛先索引・proof・Auditの鍵を返さない', async () => {
+    const keys = createGroupManagementDevelopmentKeys();
+    const pending = [
+      keys.recipientIndexKeys.currentDigest(recipientInput),
+      keys.recipientIndexKeys.candidateDigests(recipientInput),
+    ];
+    const pendingProof = keys.requestProofKeys.readKey(proofQuery(keys));
+    const pendingAudit = keys.invitationAuditKeys.readCurrent({
+      scopeId: groupId,
+    });
+    keys.dispose();
+    for (const value of pending) await expect(value).rejects.toThrow();
+    expect(await pendingProof).toEqual({ status: 'unavailable' });
+    expect(await pendingAudit).toEqual({ status: 'unavailable' });
+    await expect(
+      keys.recipientIndexKeys.currentDigest(recipientInput),
+    ).rejects.toThrow();
+    expect(await keys.requestProofKeys.readKey(proofQuery(keys))).toEqual({
+      status: 'unavailable',
+    });
+    expect(
+      await keys.invitationAuditKeys.readCurrent({ scopeId: otherGroupId }),
+    ).toEqual({ status: 'unavailable' });
   });
 });
