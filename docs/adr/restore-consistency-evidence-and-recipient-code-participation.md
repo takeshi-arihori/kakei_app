@@ -8,6 +8,7 @@
 - Epic: [#202](https://github.com/takeshi-arihori/kakei_app/issues/202)
 - Decision Check: 方針変更あり（RestoreのPort契約、Manifest、`evidenceDigest`の意味、Providerへの要求を決める）
 - Supplements / Amends: 下の[既存Decisionとの関係](#既存decisionとの関係)に示す。既存ADRの本文とStatusは変更しない
+- Amended By: [使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338、2026-12-15。副論点Aの失効条件の「Dev」を、Backup・Restoreを持つ構成に限る。Backup・Restore Service・Ledgerを持たず、鍵を永続化しない使い捨て開発Compositionへのコード機能の接続は、v6免除の失効条件に当たらない。通常main・Productionへ接続するTaskのReady条件と、Restoreの契約・共通定数は変えない）
 - 基準: develop `bff5d7e`（2026-11-10）
 
 ## Problem / Context
