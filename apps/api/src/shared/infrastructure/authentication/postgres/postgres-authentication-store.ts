@@ -54,6 +54,7 @@ import {
 } from './authentication-database-values.js';
 import {
   readAuthenticationKeyState,
+  readAuthenticationKeyStateCoexistingWithRecipientCodes,
   type AuthenticationStoreKeyState,
 } from './authentication-key-state.js';
 import {
@@ -175,8 +176,23 @@ export const createPostgresAuthenticationStore = (options: {
   readonly scopes: AuthenticationTransactionScopes;
   /** 固定Codeのみ。通知例外を公開結果へ漏らさない。 */
   readonly onAlert?: (signal: AuthenticationStoreAlert) => void;
+  /**
+   * 招待コードの専用leaseと同じDBで動く構成だけが`'coexist'`を渡す（#338、ADR
+   * development-composition-recipient-invitation Decision 2）。コード2用途の鍵世代をあってもなくても受け、
+   * 結果へ含めない。省略時はADR #244 D6どおりコード用途を未知用途として止める。未知用途はどちらでも止める。
+   */
+  readonly recipientCodePurposes?: 'coexist';
 }): AuthenticationStore => {
   const { codec, digests } = options;
+  if (
+    options.recipientCodePurposes !== undefined &&
+    options.recipientCodePurposes !== 'coexist'
+  )
+    throw new Error('認証Storeの構成が不正です');
+  const readKeyState =
+    options.recipientCodePurposes === 'coexist'
+      ? readAuthenticationKeyStateCoexistingWithRecipientCodes
+      : readAuthenticationKeyState;
   const transactions = createAuthenticationTransactions(
     options.pool,
     options.scopes,
@@ -399,7 +415,7 @@ export const createPostgresAuthenticationStore = (options: {
         return outcome(
           'begin',
           await transactions.run<BeginAttemptResult>(async (connection) => {
-            const state = await readAuthenticationKeyState(connection);
+            const state = await readKeyState(connection);
             const sessionHint = asSession(
               await findCookie(
                 'begin',
@@ -521,7 +537,7 @@ export const createPostgresAuthenticationStore = (options: {
         return outcome(
           'read-attempt',
           await transactions.run<ReadAttemptResult>(async (connection) => {
-            const state = await readAuthenticationKeyState(connection);
+            const state = await readKeyState(connection);
             const hint = asAttempt(
               await findCookie(
                 'read-attempt',
@@ -604,7 +620,7 @@ export const createPostgresAuthenticationStore = (options: {
         for (let transaction = 0; transaction < 3; transaction += 1) {
           const result = await transactions.run<CompleteAttemptResult>(
             async (connection) => {
-              const state = await readAuthenticationKeyState(connection);
+              const state = await readKeyState(connection);
               const sessionHint = asSession(
                 await findCookie(
                   'complete',
@@ -868,7 +884,7 @@ export const createPostgresAuthenticationStore = (options: {
           action,
           await transactions.run<AuthenticatedActorResult<T>>(
             async (connection, lease) => {
-              const state = await readAuthenticationKeyState(connection);
+              const state = await readKeyState(connection);
               const hint = asSession(
                 await findCookie(action, connection, state, 'session', secret),
               );
@@ -948,7 +964,7 @@ export const createPostgresAuthenticationStore = (options: {
         return outcome(
           'logout',
           await transactions.run<LogoutResult>(async (connection) => {
-            const state = await readAuthenticationKeyState(connection);
+            const state = await readKeyState(connection);
             const hint = asSession(
               await findCookie('logout', connection, state, 'session', secret),
             );
