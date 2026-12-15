@@ -125,12 +125,17 @@ const setup = (
   return { service, readCandidates, reportDeniedIndexHit };
 };
 
+/** 読取Portの結果。版は既定で1、`versions`でGroupごとに指定する。 */
 const read = (
   groups: readonly Group[],
   indexHitCount = groups.length,
+  versions: ReadonlyMap<Group, number> = new Map(),
 ): MyGroupCandidateReadResult => ({
   kind: 'Read',
-  groups,
+  groups: groups.map((group) => ({
+    group,
+    version: versions.get(group) ?? 1,
+  })),
   indexHitCount,
 });
 
@@ -167,7 +172,8 @@ describe('MyGroupQueryService.listMyGroups', () => {
 
   it('summarizes an active Group owned by the actor without names, ids of Participants, or invitations', async () => {
     const id = groupIdOf(1);
-    const { service } = setup(read([ownedBy(id, '2026-11-01T00:00:00.000Z')]));
+    const group = ownedBy(id, '2026-11-01T00:00:00.000Z');
+    const { service } = setup(read([group], 1, new Map([[group, 7]])));
 
     const list = await service.listMyGroups({ actorSubject: me });
 
@@ -182,7 +188,10 @@ describe('MyGroupQueryService.listMyGroups', () => {
       'joinedAt',
       'lifecycle',
       'myRole',
+      'version',
     ]);
+    // 読取Portが固定した版を、Ownerのコード入力の期待版としてそのまま返す（#246 §4）。
+    expect(summary?.version).toBe(7);
     expect(summary?.groupId.equals(id)).toBe(true);
     expect(summary?.lifecycle).toBe('Active');
     expect(summary?.myRole).toBe('Owner');
@@ -459,6 +468,25 @@ describe('MyGroupQueryService.listMyGroups', () => {
 
     await expectUnavailable(service.listMyGroups({ actorSubject: me }));
   });
+
+  it.each([
+    ['zero', 0],
+    ['negative', -1],
+    ['fractional', 1.5],
+    ['unsafe', Number.MAX_SAFE_INTEGER + 1],
+    ['NaN', Number.NaN],
+  ])(
+    'fails the whole list when the read port returns a %s version',
+    async (_label, version) => {
+      const valid = ownedBy(groupIdOf(1), '2026-11-01T00:00:00.000Z');
+      const invalid = ownedBy(groupIdOf(2), '2026-11-02T00:00:00.000Z');
+      const { service } = setup(
+        read([valid, invalid], 2, new Map([[invalid, version]])),
+      );
+
+      await expectUnavailable(service.listMyGroups({ actorSubject: me }));
+    },
+  );
 
   it('fails the whole list when the read port returns the same Group twice', async () => {
     const group = ownedBy(groupIdOf(1), '2026-11-01T00:00:00.000Z');

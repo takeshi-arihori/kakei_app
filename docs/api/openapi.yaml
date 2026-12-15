@@ -65,11 +65,15 @@ paths:
 
         activity lease. The recipient code fields (myRecipientCode, issueRecipientCode,
 
-        revokeRecipientCode) instead pass an opaque session credential to the shared
+        revokeRecipientCode) and the group management code entry
 
-        authentication's dedicated lease (inspect for the status query, activity for
+        (createInvitationFromRecipientCode) instead pass an opaque session credential
 
-        issue and revoke) and are never nested in the activity lease
+        to the shared authentication's dedicated lease (inspect for the status query,
+
+        activity for issue and revoke, and for the code entry activity only on a new
+
+        creation, otherwise inspect) and are never nested in the activity lease
 
         (../adr/recipient-invitation-public-contract.md). Errors expose only one of nine codes, a fixed message and a
 

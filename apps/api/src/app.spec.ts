@@ -94,6 +94,76 @@ describe('Hono API', () => {
       );
       expect(calls).toEqual(['activity']);
     });
+
+    const pendingInvitations = {
+      ...myGroups,
+      body: JSON.stringify({ query: '{ myPendingInvitations { hasMore } }' }),
+    };
+    const unused = () => Promise.reject(new Error('unused'));
+    const recipientInvitations = {
+      codeEntries: { create: unused },
+      pendingInvitations: { listMyPendingInvitations: unused },
+      acceptances: { accept: unused },
+    };
+
+    it('通常mainと招待の組が未注入の構成では、本人Pending一覧をleaseを開かずに封鎖する（#337、注入は#338）', async () => {
+      expect(
+        await codeOf(await app.request('/graphql', pendingInvitations)),
+      ).toBe('SERVICE_UNAVAILABLE');
+      const { configured, calls } = withLease({
+        commands: { createGroup: unused },
+        queries: { listMyGroups: unused },
+      });
+      expect(
+        await codeOf(await configured.request('/graphql', pendingInvitations)),
+      ).toBe('SERVICE_UNAVAILABLE');
+      expect(calls).toEqual([]);
+    });
+
+    it('通常mainではコード入力・受諾のMutationを照合先のないOriginとして実行前に403で拒否する（#337）', async () => {
+      const ids = {
+        groupId: '3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+        expectedVersion: 1,
+        operationId: '7d3f6c2a-1b4e-4f8a-9c0d-2e5f6a7b8c9d',
+      };
+      for (const [query, input] of [
+        [
+          'mutation M($input: CreateInvitationFromRecipientCodeInput!) { createInvitationFromRecipientCode(input: $input) { groupId } }',
+          { ...ids, code: Buffer.alloc(32, 7).toString('base64url') },
+        ],
+        [
+          'mutation M($input: AcceptInvitationInput!) { acceptInvitation(input: $input) { groupId } }',
+          { ...ids, invitationId: '9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d' },
+        ],
+      ] as const) {
+        const response = await app.request('/graphql', {
+          ...myGroups,
+          headers: {
+            ...myGroups.headers,
+            origin: 'http://localhost:3000',
+            'x-csrf-token': Buffer.alloc(32, 5).toString('base64url'),
+          },
+          body: JSON.stringify({ query, variables: { input } }),
+        });
+        expect(response.status).toBe(403);
+        const body = (await response.json()) as {
+          errors: { extensions: { code: string } }[];
+        };
+        expect(body.errors[0]?.extensions.code).toBe('REQUEST_REJECTED');
+      }
+    });
+
+    it('招待の組を注入しても招待Rateがなければ、予約を素通りさせずleaseを開かない（#337）', async () => {
+      const { configured, calls } = withLease({
+        commands: { createGroup: unused },
+        queries: { listMyGroups: unused },
+        recipientInvitations,
+      });
+      expect(
+        await codeOf(await configured.request('/graphql', pendingInvitations)),
+      ).toBe('SERVICE_UNAVAILABLE');
+      expect(calls).toEqual([]);
+    });
   });
 
   describe('招待コード3操作のGraphQL能力（#335）', () => {

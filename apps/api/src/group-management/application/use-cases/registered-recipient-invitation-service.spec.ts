@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createInvitationFromRecipientCodeCommandFrom,
+  recipientCodeEntryFrom,
+} from '../use-case-inputs.js';
+import {
   RegisteredRecipientInvitationService,
+  readRecipientInvitationCreated,
   type CreateInvitationFromRecipientCodeCommand,
 } from './registered-recipient-invitation-service.js';
 import {
@@ -951,5 +956,90 @@ describe('コードからのInvitation Application契約（本人性/SQL/atomici
       codeId: '10000000-0000-4000-8000-000000000060',
       recipientActorId: recipient,
     });
+  });
+});
+
+describe('コード入力の確定本文の読取（#337、公開結果は`groupId`と`invitationId`だけ）', () => {
+  const invitationId = '10000000-0000-4000-8000-000000000099';
+  const valid = {
+    kind: 'InvitationCreated',
+    groupId: gid.value,
+    invitationId,
+    version: 8,
+  };
+  const of = (value: unknown) => ({ body: JSON.stringify(value) });
+
+  it('Use Caseが確定した本文を読み戻し、GroupとInvitationだけを返す', async () => {
+    const f = setup();
+    const result = await f.service.create(f.command());
+    if (result.status !== 'authenticated') throw new Error('合成: 成功なし');
+
+    const created = readRecipientInvitationCreated(result.value);
+
+    expect(Object.keys(created ?? {}).sort()).toEqual([
+      'groupId',
+      'invitationId',
+    ]);
+    expect(Object.isFrozen(created)).toBe(true);
+    expect(created?.groupId.equals(gid)).toBe(true);
+    expect(
+      created?.invitationId.equals(f.pending!.operation.result.invitationId),
+    ).toBe(true);
+  });
+
+  it('Presentationの組立関数が作ったCommandを厳格な入力検査が受け付け、読み戻せる本文を確定する', async () => {
+    const f = setup();
+    const entry = recipientCodeEntryFrom({
+      code: Buffer.alloc(32, 10).toString('base64url'),
+      groupId: gid.value,
+      expectedVersion: 7,
+      operationId: 'operation-1',
+    });
+    if (entry === null) throw new Error('合成: コードの形式');
+
+    const result = await f.service.create(
+      createInvitationFromRecipientCodeCommandFrom(
+        entry,
+        f.command().credential,
+      ),
+    );
+
+    expect(f.useCalls).toHaveBeenCalledOnce();
+    if (result.status !== 'authenticated') throw new Error('合成: 成功なし');
+    expect(
+      readRecipientInvitationCreated(result.value)?.groupId.equals(gid),
+    ).toBe(true);
+  });
+
+  it('期待版を含む保存結果の`version`は読み捨てる（成功再送で作成直後の版を返さない）', () => {
+    const created = readRecipientInvitationCreated(of(valid));
+    expect(created?.groupId.equals(gid)).toBe(true);
+    expect(created?.invitationId.equals(InvitationId.from(invitationId))).toBe(
+      true,
+    );
+  });
+
+  it.each<[string, string]>([
+    ['JSONでない', '{'],
+    ['配列', JSON.stringify([valid])],
+    ['null', 'null'],
+    ['文字列', JSON.stringify('InvitationCreated')],
+    ['別の種類', JSON.stringify({ ...valid, kind: 'InvitationAccepted' })],
+    ['余分な項目', JSON.stringify({ ...valid, participantId: 'p-1' })],
+    [
+      'versionがない',
+      JSON.stringify({ kind: valid.kind, groupId: gid.value, invitationId }),
+    ],
+    ['groupIdが文字列でない', JSON.stringify({ ...valid, groupId: 1 })],
+    ['groupIdが空', JSON.stringify({ ...valid, groupId: ' ' })],
+    ['invitationIdが空', JSON.stringify({ ...valid, invitationId: '' })],
+    ['versionが1', JSON.stringify({ ...valid, version: 1 })],
+    ['versionが小数', JSON.stringify({ ...valid, version: 2.5 })],
+    [
+      'versionが安全な整数でない',
+      JSON.stringify({ ...valid, version: Number.MAX_SAFE_INTEGER + 1 }),
+    ],
+  ])('想定外の形（%s）はnullにする', (_label, text) => {
+    expect(readRecipientInvitationCreated({ body: text })).toBeNull();
   });
 });

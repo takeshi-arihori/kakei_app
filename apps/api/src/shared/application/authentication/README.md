@@ -56,7 +56,7 @@ GM key-state準備/保存証跡と認証の消費WriterはInfrastructure/Composi
 
 ## GraphQLへの公開（#335）
 
-招待コードの発行・状態確認・取消は、共通GraphQLの[`recipient-code-resolvers.ts`](../../../presentation/graphql/recipient-code-resolvers.ts)が`RecipientCodeSessionPort`の`issue`・`inspect`・`revoke`を呼んで公開する。[`session-bound-operation.ts`](../../../presentation/graphql/session-bound-operation.ts)が`SessionCredential.parse`でhandleを作り（CSRF TokenはMutationだけ）、型付きの`unauthenticated`・`csrf-rejected`・`rate-limited`・`unavailable`を公開Errorへ写像する。共通GraphQLは`openSessionCredential`を呼ばない。一覧・受諾は`AuthenticatedOperation`が`InvitationRate.reserve`をlease内のCSRF照合の直後に1回呼ぶ（fieldへの適用は#337）。契約は[Operation catalog](../../../../../../docs/api/graphql-contracts.md)へTraceする。
+招待コードの発行・状態確認・取消は、共通GraphQLの[`recipient-code-resolvers.ts`](../../../presentation/graphql/recipient-code-resolvers.ts)が`RecipientCodeSessionPort`の`issue`・`inspect`・`revoke`を呼んで公開する。[`session-bound-operation.ts`](../../../presentation/graphql/session-bound-operation.ts)が`SessionCredential.parse`でhandleを作り（CSRF TokenはMutationだけ）、型付きの`unauthenticated`・`csrf-rejected`・`rate-limited`・`unavailable`を公開Errorへ写像する。共通GraphQLは`openSessionCredential`を呼ばない。一覧・受諾は`AuthenticatedOperation`が`InvitationRate.reserve`をlease内のCSRF照合の直後に1回呼ぶ（fieldへの適用は#337で、Group ManagementのPresentationが`pending-invitation-list`・`invitation-accept`を指定する）。GMのコード入力（#337）も`SessionBoundOperation`でhandleを作り、`RecipientCodeSessionPort.use`を呼ぶGM Use Caseへ渡す。型付きの`unavailable-to-actor`・`conflict`・`operation-mismatch`は#337がGMの公開Error写像で`NOT_FOUND`・`CONFLICT`・`OPERATION_MISMATCH`にする。契約は[Operation catalog](../../../../../../docs/api/graphql-contracts.md)へTraceする。
 
 ## 内部共通commit（#243）
 

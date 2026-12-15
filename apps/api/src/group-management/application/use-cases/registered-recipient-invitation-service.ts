@@ -22,9 +22,9 @@ import {
   ActorSubject,
   GroupId,
   GroupInvariantViolation,
+  InvitationId,
   UtcInstant,
   type GroupInvariantViolationCode,
-  type InvitationId,
 } from '../../domain/group.js';
 import { GroupCommandApplicationError } from '../group-command-service.js';
 import {
@@ -140,6 +140,57 @@ const minimal = (result: InvitationCreatedResult) => ({
   invitationId: result.invitationId.value,
   version: result.version,
 });
+const minimalKeys = ['groupId', 'invitationId', 'kind', 'version'];
+
+/** コード入力の公開結果（ADR recipient-invitation-public-contract §2）。`version`を含めない。 */
+export type RecipientInvitationCreated = Readonly<{
+  /** Invitationを作ったGroup。 */
+  groupId: GroupId;
+  /** 作ったInvitation。照合番号（先頭8文字）の表示にも使う。 */
+  invitationId: InvitationId;
+}>;
+
+/**
+ * `create`がcommit後に返した確定本文（`minimal`の形）を読み、公開結果の2項目だけを返す。
+ * 保存結果の`version`は作成直後の版で、成功再送でも同じ値なので現在の版と誤認させないよう返さない（ADR §2）。
+ * 本文の形はこのModuleが所有するので、読取もここに置く。
+ * @param value `create`の成功で得た確定本文。
+ * @returns 2項目の凍結済み結果。形が違えばnull（呼出し側が障害として扱う）。
+ */
+export const readRecipientInvitationCreated = (
+  value: Pick<AuthenticationSerializedValue, 'body'>,
+): RecipientInvitationCreated | null => {
+  try {
+    const parsed: unknown = JSON.parse(value.body);
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      Object.keys(parsed).sort().join() !== minimalKeys.join()
+    )
+      return null;
+    const { kind, groupId, invitationId, version } = parsed as Record<
+      string,
+      unknown
+    >;
+    if (
+      kind !== 'InvitationCreated' ||
+      typeof groupId !== 'string' ||
+      typeof invitationId !== 'string' ||
+      // 期待版は1以上なので、作成後の版は2以上の安全な整数になる。
+      typeof version !== 'number' ||
+      !Number.isSafeInteger(version) ||
+      version < 2
+    )
+      return null;
+    return Object.freeze({
+      groupId: GroupId.from(groupId),
+      invitationId: InvitationId.from(invitationId),
+    });
+  } catch {
+    return null;
+  }
+};
 
 /** 純粋Group判断と同Scopeの保存/消費Portだけを調整する。実本人性/SQLは注入Adapterの責務。 */
 export class RegisteredRecipientInvitationService {

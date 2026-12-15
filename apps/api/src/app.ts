@@ -34,8 +34,10 @@ export interface CreateAppOptions {
    */
   readonly graphql?: GraphQLAuthenticationCapability;
   /**
-   * GraphQLで公開するGroup ManagementのUse Case。未指定なら`createGroup`・`myGroups`を
-   * 認証leaseを開かずに`SERVICE_UNAVAILABLE`で封鎖する。
+   * GraphQLで公開するGroup ManagementのUse Case。未指定なら`createGroup`・`myGroups`と
+   * 招待の3 field（`createInvitationFromRecipientCode`・`myPendingInvitations`・`acceptInvitation`）を、
+   * どのleaseも開かずに`SERVICE_UNAVAILABLE`で封鎖する。`recipientInvitations`だけが未指定なら
+   * 招待の3 fieldだけを同じく封鎖する（注入は#338）。
    */
   readonly groupManagement?: GroupManagementGraphQLUseCases;
   /**
