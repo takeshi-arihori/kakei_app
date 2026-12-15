@@ -81,8 +81,8 @@ Knowledge Stateは次の3値だけを使う。
 - Concurrency / Retry: 同じQueryを再実行できる。発行の結果不明の後に1回だけ自動で確認し、Pollingはしない（ADR §9）
 - Compatibility: 状態の追加はenumの変更としてReviewする。Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
-- Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`recipientCodes`へ注入する（開発Compositionへの注入は#338）。通常mainは未注入で封鎖する
-- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)（Fakeの能力）、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。専用leaseとRateの実PGは#330・#332、HTTP経由の実PGは#338
+- Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`recipientCodes`へ注入する（#338で開発Compositionだけが注入する）。通常mainは未注入で封鎖する
+- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)（Fakeの能力）、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。専用leaseとRateの実PGは#330・#332、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 
 ## Mutation.issueRecipientCode
 
@@ -132,8 +132,8 @@ Knowledge Stateは次の3値だけを使う。
 - Concurrency / Retry: Clientは入力の操作ごとに`crypto.randomUUID()`で生成し、結果不明（`SERVICE_UNAVAILABLE`、通信断）では同じ値で再送する。`RATE_LIMITED`は自動で再試行しない（同じ`operationId`のまま後で送り直せる）。`CONFLICT`の後は`myGroups`を取り直す
 - Compatibility: Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
-- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`registered-recipient-invitation-service.ts`](../../apps/api/src/group-management/application/use-cases/registered-recipient-invitation-service.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`groupManagement.recipientInvitations`へ一覧・受諾と1組で注入する（開発Compositionへの注入は#338）。通常mainは未注入で封鎖する
-- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)（Fakeの能力とUse Case）、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`registered-recipient-invitation-service.spec.ts`](../../apps/api/src/group-management/application/use-cases/registered-recipient-invitation-service.spec.ts)。専用leaseとRateの実PGは#330・#332・#333、HTTP経由の実PGは#338
+- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`registered-recipient-invitation-service.ts`](../../apps/api/src/group-management/application/use-cases/registered-recipient-invitation-service.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`groupManagement.recipientInvitations`へ一覧・受諾と1組で注入する（#338で開発Compositionだけが注入する）。通常mainは未注入で封鎖する
+- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)（Fakeの能力とUse Case）、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`registered-recipient-invitation-service.spec.ts`](../../apps/api/src/group-management/application/use-cases/registered-recipient-invitation-service.spec.ts)。専用leaseとRateの実PGは#330・#332・#333、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 
 ## Query.myPendingInvitations
 
@@ -150,7 +150,7 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: cursor paginationは後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`list-my-pending-invitations.ts`](../../apps/api/src/group-management/application/use-cases/list-my-pending-invitations.ts)、[`authenticated-operation.ts`](../../apps/api/src/presentation/graphql/authenticated-operation.ts)（予約）。注入は`Mutation.createInvitationFromRecipientCode`と同じ
-- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと宛先索引の読取は#352、HTTP経由の実PGは#338
+- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと宛先索引の読取は#352、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 
 ## Mutation.acceptInvitation
 
@@ -167,7 +167,7 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`accept-recipient-invitation.ts`](../../apps/api/src/group-management/application/use-cases/accept-recipient-invitation.ts)。注入は`Mutation.createInvitationFromRecipientCode`と同じ
-- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)。Use Caseと宛先索引の照合は#353、HTTP経由の実PGは#338
+- Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)。Use Caseと宛先索引の照合は#353、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 
 ## 入口制限
 

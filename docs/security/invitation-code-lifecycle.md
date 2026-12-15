@@ -143,7 +143,7 @@ Restoreは[運用設計](../operations/invitation-code-retention-restore.md)に�
 
 後続HTTPは同一Origin/有効Session/変更CSRF/厳格入力/総量上限/共有Rateを必要とする。コードをURL/履歴/referrer/Analytics/Console/例外/Log/端末の永続Storageへ置かない。発行/入力Responseはno-store、画面で秘密値を消去し、コピーは明示操作だけ。一般のAccount/コード列挙やcode→Profile照会を提供しない。
 
-公開APIのPath/Schema/数値Rate/公開Error、Groupの存在非開示、Pending一覧のread policyは[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)（#246、2026-11-28 Accepted）が定める。処理時間差は均一化を約束せず計測を記録するだけとし、Proxy/IngressはProduction Gateに残る。専用leaseのCSRF照合とcredential handleは#330で実装済み。その契約の実装と実Security証拠（HTTP経由の実PGでのV19・V20と独立Security pass）が揃うまで、内部PortをHTTPへwireしない（最初の実接続は開発Compositionだけの#338）。既存4認証HTTP APIの仕様変更やProduction有効化を本設計に含めない。
+公開APIのPath/Schema/数値Rate/公開Error、Groupの存在非開示、Pending一覧のread policyは[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)（#246、2026-11-28 Accepted）が定める。処理時間差は均一化を約束せず計測を記録するだけとし、Proxy/IngressはProduction Gateに残る。専用leaseのCSRF照合とcredential handleは#330で実装済み。その契約の実装と実Security証拠（HTTP経由の実PGでのV19・V20と独立Security pass）が揃うまで、内部PortをHTTPへwireしない（最初の実接続は開発Compositionだけの#338で、[招待の開発Composition ADR](../adr/development-composition-recipient-invitation.md)に従う）。既存4認証HTTP APIの仕様変更やProduction有効化を本設計に含めない。
 
 ## Threat / Verification matrix
 
@@ -233,7 +233,7 @@ Ownerは2026-10-27、提示済みADR案Aの7点（10分/一Actor一つ/再表示
 
 実PG17の`recipient-invitation-atomicity.integration.spec.ts`はV02/V04〜V15の統合Evidenceを持つ。実Session/Record MAC/GM Domain/両Auditを使い、合成境界はProvider/Clock/IDと通信障害/Lock barrierに限定する。caller-only再送はコード行/宛先/current proof鍵を読まず、コードLock待機後とrollback/結果不明後も同operation照合だけで収束する。後者は新規処理の自動retryではなく、照会missで結果不明を失敗確定へ読み替えない。
 
-公開HTTP/UI・通常main/Dev/Productionには接続しない。V16〜V18の清掃/全世代closure/Restoreは#244/#245、V19/V20の公開接続/本人受諾journeyは#246以降と既存Gateへ残す。具体Provider耐久性/鍵退役・破棄、Backup/監視・退会業務を実証済みとは扱わない。
+公開HTTP/UI・通常main/Dev/Productionには接続しない（この節の時点の記述。#338で使い捨て開発Compositionだけが`/graphql`へ接続し、V19のHTTP部分とV20をHTTP経由の実PGで検証した。コードの清掃・Restoreは開発へも接続しない）。V16〜V18の清掃/全世代closure/Restoreは#244/#245、V19/V20の公開接続/本人受諾journeyは#246以降と既存Gateへ残す。具体Provider耐久性/鍵退役・破棄、Backup/監視・退会業務を実証済みとは扱わない。
 
 ## コード入力の型付き拒否のTrace（#333）
 
