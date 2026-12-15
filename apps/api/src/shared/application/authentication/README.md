@@ -29,7 +29,7 @@
 | R4 / IC-FAIL-2 | 最小Inventoryの形、未知field/status・不正Metadata・用途型の拒否 | 暗号認証・差替え検知は#238、実PG制約は#237 |
 | V11 / IC-POST-2 | 再送と消費を分けたPort、opaque handleと確定本文の型検査 | GM共通namespace・保存proof世代・原子的な成功再送は#241〜#243 |
 
-Testは合成入力のみ。`recipient-code-policy.spec.ts`は純粋判断、`recipient-code-ports.spec.ts`は型契約、既存`architecture-dependencies.spec.ts`は依存方向を検証する。SQL/Schema/既存認証Port/Invitationの7日・受諾契約は変更しない。公開契約・清掃/Restore・具体Provider/Production Gate完了前にmain/Dev/HTTPへ接続しない。
+Testは合成入力のみ。`recipient-code-policy.spec.ts`は純粋判断、`recipient-code-ports.spec.ts`は型契約、既存`architecture-dependencies.spec.ts`は依存方向を検証する。SQL/Schema/既存認証Port/Invitationの7日・受諾契約は変更しない。清掃/Restore・具体Provider/Production Gate完了前に通常main・Production・HTTPへ接続しない。開発（Dev）は、[招待の開発Composition ADR](../../../../../../docs/adr/development-composition-recipient-invitation.md)（#338）に従って使い捨て開発Compositionだけへ接続し、コードの清掃・Actor削除・Restoreは開発へも接続しない。
 
 ## 専用本人性lease（#239）
 

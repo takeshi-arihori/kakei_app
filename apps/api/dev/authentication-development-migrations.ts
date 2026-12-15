@@ -4,10 +4,11 @@ import { applySqlMigrations } from '../src/group-management/infrastructure/postg
 import { readAuthenticationDevelopmentConfig } from './authentication-development-config.js';
 
 /**
- * 使い捨て開発DBへ適用するMigration（#307 Decision 2）。GMの0010（招待enlist）と、
- * 認証8・9・11（招待コード）は使わない表と鍵状態を置くことになるので含めない。
+ * 使い捨て開発DBへ適用するMigration（#307 Decision 2、ADR development-composition-recipient-invitation Decision 3）。
+ * 版の順に並べる。招待コード（認証8・9・11）、招待enlist（GM 0010）、宛先索引（GM 0013）、
+ * 招待Rate（認証14）を含む。Groupのある既存DBでは0013が中断し、未適用の版をまとめてrollbackする。
  */
-const developmentMigrationFiles = Object.freeze([
+export const developmentMigrationFiles = Object.freeze([
   { directory: 'group-management', name: '0001_group_management_storage' },
   { directory: 'group-management', name: '0002_group_locator_v2' },
   { directory: 'group-management', name: '0003_close_intent_registry' },
@@ -15,10 +16,25 @@ const developmentMigrationFiles = Object.freeze([
   { directory: 'authentication', name: '0005_authentication_schema' },
   { directory: 'authentication', name: '0006_authentication_inventory' },
   { directory: 'authentication', name: '0007_authentication_http_rate' },
+  { directory: 'authentication', name: '0008_recipient_code_schema' },
+  { directory: 'authentication', name: '0009_recipient_code_audit' },
+  {
+    directory: 'group-management',
+    name: '0010_recipient_invitation_enlistment',
+  },
+  {
+    directory: 'authentication',
+    name: '0011_recipient_code_consumption_audit',
+  },
   {
     directory: 'group-management',
     name: '0012_group_actor_membership_index',
   },
+  {
+    directory: 'group-management',
+    name: '0013_group_invitation_recipient_index',
+  },
+  { directory: 'authentication', name: '0014_invitation_rate' },
 ]);
 
 /**

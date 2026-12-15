@@ -749,7 +749,7 @@ describe('宛先索引（#334、招待の公開契約ADR §5）', () => {
     });
   });
 
-  describe('鍵Portを注入しないWriter（RX-UNP-1、開発Compositionは#338まで未接続）', () => {
+  describe('鍵Portを注入しないWriter（RX-UNP-1。開発Compositionは#338から鍵を注入する）', () => {
     it('宛先索引の表がないDBでも、宛先0人の作成・更新は表に触れずに保存できる', async () => {
       const writer = writerWith();
       const group = createGroup(groupA);

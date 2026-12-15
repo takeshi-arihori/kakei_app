@@ -463,7 +463,16 @@ describe('API architecture dependencies', () => {
     );
     // 探索が入口の外へ届かなければ、次の検査は何も証明しない。
     expect(normal.has(keyState)).toBe(true);
-    expect(normal.has(runtime)).toBe(false);
+    // 招待Runtimeは使い捨て開発Compositionだけが組む（#338）。通常main・Migrationからは到達しない。
+    expect(
+      reachableModules(['main.ts', 'app.ts'].map(fixturePath)).has(runtime),
+    ).toBe(false);
+    expect(
+      reachableModules([fixturePath('../dev/migrate.ts')]).has(runtime),
+    ).toBe(false);
+    expect(reachableModules([fixturePath('../dev/main.ts')]).has(runtime)).toBe(
+      true,
+    );
 
     const users = [...reachableModules([...normalEntries, runtime])].filter(
       (path) =>
@@ -1071,10 +1080,11 @@ describe('API architecture dependencies', () => {
     ).toBe(true);
     expect(production.has(groupKeys)).toBe(false);
   });
-  it('業務PoolとGroup Managementの開発組立はdevだけに置き、Production入口から到達させない（#314）', () => {
+  it('業務Pool・Group Management・招待の開発組立はdevだけに置き、Production入口から到達させない（#314、#338）', () => {
     const modules = [
       '../dev/development-business-pool.ts',
       '../dev/group-management-development-composition.ts',
+      '../dev/recipient-invitation-development-composition.ts',
     ].map(fixturePath);
     for (const target of modules) {
       for (const source of [
@@ -1099,6 +1109,75 @@ describe('API architecture dependencies', () => {
     );
     expect(production.has(fixturePath('app.ts'))).toBe(true);
     for (const target of modules) expect(production.has(target)).toBe(false);
+  });
+  it('通常認証Storeのコード用途併存optionを指定するのはdevの開発Runtimeだけにする（#338）', () => {
+    const store = fixturePath(
+      'shared/infrastructure/authentication/postgres/postgres-authentication-store.ts',
+    );
+    const keyState = fixturePath(
+      'shared/infrastructure/authentication/postgres/authentication-key-state.ts',
+    );
+    const sources = [
+      ...listTypeScriptFiles(sourceRoot),
+      ...listTypeScriptFiles(fixturePath('../dev')),
+    ].filter((path) => !isTestModulePath(relativeToSource(path)));
+    const assigning: string[] = [];
+    const readers: string[] = [];
+    for (const path of sources) {
+      const sourceFile = ts.createSourceFile(
+        path,
+        readFileSync(path, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+      );
+      const visit = (node: ts.Node): void => {
+        // 値を渡す箇所（通常・省略記法）を数える。型の宣言は値を渡さない。
+        if (
+          (ts.isPropertyAssignment(node) ||
+            ts.isShorthandPropertyAssignment(node)) &&
+          node.name.getText(sourceFile) === 'recipientCodePurposes'
+        )
+          assigning.push(relativeToSource(path));
+        if (
+          ts.isIdentifier(node) &&
+          node.text === 'readAuthenticationKeyStateCoexistingWithRecipientCodes'
+        )
+          readers.push(relativeToSource(path));
+        ts.forEachChild(node, visit);
+      };
+      visit(sourceFile);
+    }
+    expect(assigning).toEqual([
+      relativeToSource(
+        fixturePath('../dev/authentication-development-runtime.ts'),
+      ),
+    ]);
+    expect([...new Set(readers)].sort()).toEqual(
+      [relativeToSource(keyState), relativeToSource(store)].sort(),
+    );
+  });
+  it('開発入口からは認証・招待コードのRestoreへ到達しない（#278 副論点A、#338）', () => {
+    const developmentEntries = ['../dev/main.ts', '../dev/migrate.ts'].map(
+      fixturePath,
+    );
+    const reached = reachableModules(developmentEntries);
+    // 探索が開発Runtimeの外へ届かなければ、次の検査は何も証明しない。
+    expect(
+      reached.has(
+        fixturePath(
+          'shared/infrastructure/authentication/postgres/postgres-recipient-code-leases.ts',
+        ),
+      ),
+    ).toBe(true);
+    for (const restore of [
+      'shared/application/authentication/authentication-restore-service.ts',
+      'shared/application/authentication/authentication-restore-control.ts',
+      'shared/application/authentication/recipient-code-restore-discard.ts',
+      'shared/infrastructure/authentication/postgres/postgres-authentication-restore.ts',
+      'shared/infrastructure/authentication/postgres/postgres-recipient-code-restore.ts',
+      'shared/infrastructure/authentication/postgres/authentication-restore-publication.ts',
+    ])
+      expect(reached.has(fixturePath(restore))).toBe(false);
   });
   it('IPの標準解析はHTTP共有Rate Adapterの正確なPathだけで許可する', () => {
     expect(

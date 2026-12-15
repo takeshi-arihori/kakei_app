@@ -80,7 +80,7 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 
 `limits`はLock/statement/transactionの正のmillisecondsを要求し、PostgreSQL17のSET LOCAL相当とCallbackの実時間上限を設定する。AbortSignalまたはTransaction上限でCallbackが戻らない場合も受付をsealし接続を破棄する。切断時のPG Transaction abortにより途中DMLを残さず、遅延Callbackのqueryを拒否する。PGのerror Eventを持つPool/接続Wrapperは`on/removeListener`も転送し、queryがない間のtransaction_timeout/切断を所有者の中断へ接続する。破棄中のsocket errorも原因を公開せず受け止める。COMMIT送信後は確定済みの可能性を保持してunavailableとし、Callbackを自動再実行しない。接続取得自体の待機上限は注入Pool側の責務であり、本番Pool/Provider応答時間の保証は未実証。固定Alertだけを通知し、通知例外/SQL詳細/入力値を返さない。
 
-専用`readRecipientCodeKeyState`と`readRecipientCodeManagementKeyState`、コード保守用の`readRecipientCodeMaintenanceKeyState`だけがSchema8のコード2用途を受理する。旧通常Writer/保守/Restoreの未知用途拒否は維持する。既存の認証清掃が使う`readAuthenticationCleanupKeyState`と、既存のActor削除が使う`readAuthenticationDeletionKeyState`だけはコード2用途を結果に含めず無視し、未知用途は拒否する（#259、#260、ADR D6）。`readAuthenticationDeletionKeyState`はコード用途の有無だけを返し、コード参加なしの構成を止める判断に使う。コード2用途を受理するReaderのうち`readRecipientCodeMaintenanceKeyState`だけが`quarantined`でも読め、利用受付の入口には使わない。呼出元はコードの内部清掃とActor削除参加が共有するAdapterだけで、通常入口とコードRuntimeへの未接続は`architecture-dependencies.spec.ts`で検査する。新しい鍵世代の初期化、旧Writer/Restoreとの公開切替、実GM Adapter、実コード消費/両Audit、清掃/Restore、HTTP/Dev/mainへの接続を今回の内部leaseで完成扱いにしない。
+専用`readRecipientCodeKeyState`と`readRecipientCodeManagementKeyState`、コード保守用の`readRecipientCodeMaintenanceKeyState`だけがSchema8のコード2用途を受理する。旧通常Writer/保守/Restoreの未知用途拒否は維持する。既存の認証清掃が使う`readAuthenticationCleanupKeyState`と、既存のActor削除が使う`readAuthenticationDeletionKeyState`、optionを指定した通常認証Storeが使う`readAuthenticationKeyStateCoexistingWithRecipientCodes`だけはコード2用途を結果に含めず無視し、未知用途は拒否する（#259、#260、ADR D6。通常Storeのoptionは#338）。`readAuthenticationDeletionKeyState`はコード用途の有無だけを返し、コード参加なしの構成を止める判断に使う。コード2用途を受理するReaderのうち`readRecipientCodeMaintenanceKeyState`だけが`quarantined`でも読め、利用受付の入口には使わない。呼出元はコードの内部清掃とActor削除参加が共有するAdapterだけで、通常入口とコードRuntimeへの未接続は`architecture-dependencies.spec.ts`で検査する。新しい鍵世代の初期化、旧Writer/Restoreとの公開切替、実GM Adapter、実コード消費/両Audit、清掃/Restore、HTTP/Dev/mainへの接続を今回の内部leaseで完成扱いにしない（#243時点の記述。使い捨て開発Compositionへの接続は#338）。
 
 `recipient-code-transaction-scopes.spec.ts`は偽証跡/参照差/二重消費/未await/別本文/受付終了を検証する。`recipient-code-leases.integration.spec.ts`は専用PG17のSuite所有Schemaで実Actor/Session/コードMAC/Lock/2接続競合/期限/SQL故障/rollback/COMMIT応答喪失/cancelを検証する。GM key-state/Table/業務保存、コード消費WriterとコードAuditはTest-onlyの合成参加者で、実GM保存は#242、コード消費とInvitation作成/両Auditの共通業務atomicityは#243のEvidenceが必要。公開契約・Provider・保守/復旧・Production Gateを解除しない。
 
@@ -100,7 +100,7 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 
 `recipient-code-management.integration.spec.ts`は実PG17の2端末/取消/Actor無効化競合、最小状態/idle非更新、全世代衝突/複数hit/旧MAC再書込、期限等値/改竄/鍵Ack/各DML/監査/COMMIT前後故障、raw非保存、同backend/xminを検証する。Providerは明示発行する合成Mapであり、耐久性・全世代破棄は未実証。具体Pool所有者はPool errorも受け止め、Error/Client全体をLogへ出さない。Test Poolはrelease(true)したClientへの遅延25P04だけを期待通知とし、その他のPool errorは検証失敗にする。
 
-実GM消費/Invitation/両ContextのAuditは下記#243の内部統合で検証する。清掃/Restore/鍵退役は#244/#245、公開契約は#246以降。通常main/Dev/HTTPとProduction Gateは未接続のままとする。
+実GM消費/Invitation/両ContextのAuditは下記#243の内部統合で検証する。清掃/Restore/鍵退役は#244/#245、公開契約は#246以降。通常main・HTTPとProduction Gateは未接続のままとする。#338で使い捨て開発Compositionだけが、コード3操作とコード入力を`/graphql`へ接続した（清掃・Actor削除・Restoreは接続しない）。
 
 
 #242の受付補強は、共有認証がGM SQL/Domainを解釈する追加ではない。新規業務write前のopaqueなhandle/計画/本文の一回照合と、保存後の同一binding照合を分ける。これによりcaller-only replay Scopeや非SQL障害の握り潰しから部分GM commitを作れない。実Session/コードWriterと実GMの最終業務統合は下記#243を参照する。
@@ -108,7 +108,7 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 
 ## #243 実コード消費と内部Composition
 
-[内部Factory](../../../../recipient-invitation-runtime.ts)が、一つの基礎registry/専用registryへ実GM準備と保存Adapterを登録してから、実consumer/lease/管理Store/GM Applicationを接続する。共有認証はGMの型/SQLをimportせず、GMは認証Tableへ触れない。登録/接続/Transaction制御能力はFactory内だけに閉じる。通常main/Dev/公開Routeは変更しない。
+[内部Factory](../../../../recipient-invitation-runtime.ts)が、一つの基礎registry/専用registryへ実GM準備と保存Adapterを登録してから、実consumer/lease/管理Store/GM Applicationを接続する。共有認証はGMの型/SQLをimportせず、GMは認証Tableへ触れない。登録/接続/Transaction制御能力はFactory内だけに閉じる。通常mainと公開Routeは変更しない（#243時点）。#338で使い捨て開発Compositionがこの内部Factoryを組み、`/graphql`へ接続する。
 
 `createPostgresRecipientCodeConsumer`はregistryがGM成功証跡を検証した後だけ呼ばれる。Lock/MAC検証済みRecordとcallerを同期固定し、先頭で共有Lockしたkey-stateを後付けLockなしで再取得する。epoch/読取世代/旧MACと純粋consume Policyを確認し、current MACへの必要なRecord鍵確保、Issued/版CAS、新MAC、`recipient-code-consume`成功Auditを同じ借用queryで保存する。AuditのActor仮名は行為者caller、コード仮名は独立用途であり、直接宛先/Group/Invitation/原値を監査へ入れない。置換/取消/消費の鍵確保と終端CASは`recipient-code-transition-writer`を共有し、PolicyとTransaction所有を混在させない。
 
@@ -149,6 +149,6 @@ commit前障害は全rollbackを試みるが、ProviderのNonce割当はburnし�
 - 上限表は[ADR](../../../../../../../docs/adr/recipient-invitation-public-contract.md)§7の固定値で、Compositionから変えられない。policy行の照合値は専用HMAC鍵・鍵版・policy版・上限表から導出し、`initialize`は無条件upsertせず、鍵や上限の不一致は例外にする。予約時の不一致・未初期化は`unavailable`。
 - `reserve(operation, actorSubject, signal)`は、未知のoperationや小文字UUIDv4でないActorなら接続せずに`unavailable`を返す。DB時刻（`clock_timestamp()`）の分境界Windowで、globalの後にActorの行を`LEAST(count+1, limit+1)`のUPSERTで同じTransactionに予約する。上限を超えたら`limited`（待ち時間は返さない）。globalで超えたらActorの行を作らない。Digestは`invitation-rate-subject/v1`とdeployment namespaceへ束縛したHMACで、Actor IDを保存しない。
 - 予約は注入`limits`（Lock・statement・transactionの上限）とAbortSignalを持つ短い独立Transactionで、commitを確認できなければ`unavailable`。leaseが接続を持ったまま予約するので、Compositionはleaseと別のPoolを渡す（取得順は認証→Rate→業務）。`pool.connect`自体の待機上限は注入Pool側の責務。
-- `cleanup(limit)`は1〜1000件の小Batchで期限行だけを`FOR UPDATE SKIP LOCKED`で削除し、24時間を超えて残った期限行を`overdue`として返す。現Windowの予算は戻さない。定期実行と固定通知の接続は#338。
+- `cleanup(limit)`は1〜1000件の小Batchで期限行だけを`FOR UPDATE SKIP LOCKED`で削除し、24時間を超えて残った期限行を`overdue`として返す。現Windowの予算は戻さない。定期実行（1分ごとに500行×最大20 Batch）と固定通知`INVITATION_RATE_CLEANUP_UNAVAILABLE`は、#338で使い捨て開発Compositionだけに接続した。
 
-`invitation-rate.integration.spec.ts`が実PG17でMigration 14の追加適用・失敗時rollback・制約と、6操作の上限、global→Actorの順、2接続の最終枠、呼出し側rollbackとの独立、Window境界、COMMIT応答喪失、行Lockの`lock_timeout`、接続前の入力拒否、policy不一致、#218の表へ触れないこと、清掃と24時間境界を検証する。専用lease内の予約位置（CSRFの後、`use`は回復を含めて1回、再送hitでも消費、超過時にAuditなし）は`recipient-code-leases.integration.spec.ts`が実Rateで検証する。通常main・開発Composition・Productionへは接続しない（#338、別Gate）。
+`invitation-rate.integration.spec.ts`が実PG17でMigration 14の追加適用・失敗時rollback・制約と、6操作の上限、global→Actorの順、2接続の最終枠、呼出し側rollbackとの独立、Window境界、COMMIT応答喪失、行Lockの`lock_timeout`、接続前の入力拒否、policy不一致、#218の表へ触れないこと、清掃と24時間境界を検証する。専用lease内の予約位置（CSRFの後、`use`は回復を含めて1回、再送hitでも消費、超過時にAuditなし）は`recipient-code-leases.integration.spec.ts`が実Rateで検証する。通常main・Productionへは接続しない。#338で使い捨て開発Compositionだけが専用Pool（max 2）で接続し、`test/recipient-invitation-local-runtime.integration.spec.ts`が`/graphql`経由で超過・障害・清掃を検証する。

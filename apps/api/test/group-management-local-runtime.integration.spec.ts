@@ -49,6 +49,8 @@ const url =
   'postgresql://kakei:kakei_local_password@localhost:5432/kakei_test';
 const origin = 'http://localhost:3000';
 const businessApplication = 'kakei-group-disposable-development';
+const invitationRateApplication =
+  'kakei-invitation-rate-disposable-development';
 const leaseApplication = 'kakei-auth-development-lease';
 const canonicalUuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -272,31 +274,41 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
     ).toBe('key-lost');
   };
 
-  it('Migrationは認証5〜7とGM 0001〜0004・0012だけを適用し、再実行で差分がない', async () => {
+  it('Migrationは認証5〜9・11・14とGM 0001〜0004・0010・0012・0013を版の順に適用し、再実行で差分がない（#338）', async () => {
     await migrateAuthenticationDevelopmentDatabase(env());
-    expect(await migrationVersions()).toEqual([1, 2, 3, 4, 5, 6, 7, 12]);
-    const absent = (
-      await database!.query<{
-        invitation: string | null;
-        proof: string | null;
-      }>(
-        "SELECT to_regclass('public.group_recipient_invitation_audit_record')::text AS invitation,to_regclass('public.group_recipient_code_proof_key_state')::text AS proof",
+    expect(await migrationVersions()).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    ]);
+    const present = (
+      await database!.query<Record<string, string | null>>(
+        "SELECT to_regclass('public.group_recipient_invitation_audit_record')::text AS invitation,to_regclass('public.group_invitation_recipient_index')::text AS recipient,to_regclass('authentication.recipient_code')::text AS code,to_regclass('authentication_http.invitation_rate_window')::text AS rate",
       )
     ).rows[0];
-    expect(absent).toEqual({ invitation: null, proof: null });
+    expect(Object.values(present).every((name) => name !== null)).toBe(true);
+    // 鍵状態の初期化はMigrationではなく起動時のguard Transactionが行う。
     expect(await locatorVersion()).toBeNull();
+    expect(
+      (
+        await database!.query<{ current_key_version: string | null }>(
+          'SELECT current_key_version FROM group_recipient_code_proof_key_state WHERE id=1',
+        )
+      ).rows,
+    ).toEqual([{ current_key_version: null }]);
   });
 
   it('空DB検査の対象はGM Migrationが作る業務表のすべてで、鍵状態だけを別に検査する', async () => {
     const tables = (
       await database!.query<{ table_name: string }>(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT IN ('app_schema_migrations','group_operation_locator_key_state') ORDER BY table_name",
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT IN ('app_schema_migrations','group_operation_locator_key_state','group_recipient_code_proof_key_state') ORDER BY table_name",
       )
     ).rows.map((row) => row.table_name);
     expect([...groupManagementDevelopmentTables].sort()).toEqual(tables);
-    expect(groupManagementDevelopmentTables).toContain(
+    for (const table of [
       'group_actor_membership_index',
-    );
+      'group_recipient_invitation_audit_record',
+      'group_invitation_recipient_index',
+    ])
+      expect(groupManagementDevelopmentTables).toContain(table);
   });
 
   it.each([
@@ -457,7 +469,7 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
     }
   }, 15_000);
 
-  it('lease喪失後は業務GraphQLもSERVICE_UNAVAILABLEになり、closeで両Poolの接続を閉じる', async () => {
+  it('lease喪失後は業務GraphQLもSERVICE_UNAVAILABLEになり、closeで3つのPoolの接続を閉じる', async () => {
     const lost = vi.fn();
     const runtime = await openAuthenticationDevelopmentRuntime(env(), lost);
     const groupKeys = created.groupKeys.at(-1)!;
@@ -502,6 +514,7 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
     }
     await vi.waitFor(async () => {
       expect(await connections(businessApplication)).toBe(0);
+      expect(await connections(invitationRateApplication)).toBe(0);
       expect(await connections('kakei-auth-disposable-development')).toBe(0);
     });
     // 鍵は失われたので、同じDBでの再起動は拒否する（明示resetが必要）。
@@ -510,18 +523,24 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
     ).rejects.toThrow('開発認証を起動できません');
   });
 
-  it('closeは受付停止→Group鍵の破棄→認証Pool・業務Poolのendの順に行う', async () => {
+  it('closeは受付停止→Group鍵の破棄→認証・招待Rate・業務の3つのPoolのendの順に行う', async () => {
     const runtime = await openAuthenticationDevelopmentRuntime(env(), vi.fn());
     const groupKeys = created.groupKeys.at(-1)!;
     const dispose = vi.spyOn(groupKeys, 'dispose');
     const end = vi.spyOn(Pool.prototype, 'end');
     await runtime.close();
-    // 認証Poolと業務Poolを1回ずつend。どちらもGroup鍵の破棄より後に呼ぶ。
+    // 3つのPoolを1回ずつend。どれもGroup鍵の破棄より後に呼ぶ。
     expect(
       end.mock.contexts
         .map((pool) => (pool as Pool).options.application_name)
         .sort(),
-    ).toEqual(['kakei-auth-disposable-development', businessApplication]);
+    ).toEqual(
+      [
+        'kakei-auth-disposable-development',
+        businessApplication,
+        invitationRateApplication,
+      ].sort(),
+    );
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(Math.min(...end.mock.invocationCallOrder)).toBeGreaterThan(
       dispose.mock.invocationCallOrder[0],

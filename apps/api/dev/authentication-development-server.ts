@@ -28,7 +28,7 @@ const reject = (outgoing: ServerResponse, status: number) => {
 
 /**
  * Header切詰め/重複解釈の前に認証のTransport上限を強制する開発専用Server。
- * @param capabilities 組立済みの認証Handlerと、業務GraphQLの本人性能力・Group Management。
+ * @param capabilities 組立済みの認証Handlerと、業務GraphQLの本人性能力・Group Management・招待コード（#338）。
  *   業務能力を省くと、`createApp`が業務fieldを`SERVICE_UNAVAILABLE`で封鎖する。
  * @returns 未listenのServer。呼出し元が固定loopbackでのみlistenする。
  */
@@ -36,7 +36,7 @@ export const createAuthenticationDevelopmentServer = (
   capabilities: Readonly<
     { authentication: AuthenticationHttpHandler } & Pick<
       CreateAppOptions,
-      'graphql' | 'groupManagement'
+      'graphql' | 'groupManagement' | 'recipientCodes'
     >
   >,
 ): Server => {
@@ -44,6 +44,7 @@ export const createAuthenticationDevelopmentServer = (
     authentication: capabilities.authentication,
     graphql: capabilities.graphql,
     groupManagement: capabilities.groupManagement,
+    recipientCodes: capabilities.recipientCodes,
   });
   const listener = getRequestListener(app.fetch, {
     overrideGlobalObjects: false,

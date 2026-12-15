@@ -54,10 +54,10 @@ version 7のDownは明示拒否する。使用済み予算を削除して上限�
 
 1. 適用前に対象DBの所有・PG17・台帳/Checksumと認証Writer/保守の停止を確認する。適用済み5/6/7のSQLを変更せず、7までのDBには8だけ、空DBには1〜8を番号順で渡す。
 2. 既存Runnerの単一TransactionでENUM追加・Table/索引・台帳追記を共通commitする。SQL内にTransaction制御を重複しない。新しい鍵用途ENUMの値は追加Transaction内で使用せず、世代行を作らない。故障時はENUM/Table/台帳も全rollbackする。再実行はChecksum一致ならskip、不一致なら停止する。
-3. 適用後に旧行と旧Checksum不変、recipient_codeが空、旧key_state/世代不変を確認する。通常main・専用DevのMigration一覧は変更しない。既存認証は新用途の行がない間だけ従来どおりで、新コード機能は未接続のまま。
-4. 新用途のMetadataを入れると旧通常Writer・清掃・Restore readerは、非active世代でも未知用途としてfail closedする。Readerの許可集合をこのTaskで広げたり、不明用途をskipしたりしない。#239〜#245と公開契約/実装・既存Production Gate完了前にコードWriter・鍵初期化を有効化しない。
+3. 適用後に旧行と旧Checksum不変、recipient_codeが空、旧key_state/世代不変を確認する。通常main・専用DevのMigration一覧は変更しない（Schema8時点の手順。専用DevのMigration一覧への追加は#338）。既存認証は新用途の行がない間だけ従来どおりで、新コード機能は未接続のまま。
+4. 新用途のMetadataを入れると旧通常Writer・清掃・Restore readerは、非active世代でも未知用途としてfail closedする。Readerの許可集合をこのTaskで広げたり、不明用途をskipしたりしない。#239〜#245と公開契約/実装・既存Production Gate完了前にコードWriter・鍵初期化を有効化しない。例外は使い捨て開発Compositionだけで、#338からコード2用途を起動時に初期化し、コード用途と併存するoptionを指定した通常認証Storeを使う（[招待の開発Composition ADR](../../../../docs/adr/development-composition-recipient-invitation.md) Decision 2・3）。
 
-SchemaだけでMAC真正性、Actor本人性、現在epoch、同一接続の一回消費/GM原子性、24時間清掃、Restore失効を保証しない。これらが未実装の間に新しいコード行・鍵世代が見つかった場合は活性化を止め、隔離して後続保守の対応を確認する。
+SchemaだけでMAC真正性、Actor本人性、現在epoch、同一接続の一回消費/GM原子性、24時間清掃、Restore失効を保証しない。これらが未実装の間に新しいコード行・鍵世代が見つかった場合は活性化を止め、隔離して後続保守の対応を確認する。使い捨て開発Compositionはコードの清掃・Restoreを接続しないので、コード行と鍵世代がprocessの終了まで残る。次の起動の前に専用DBを明示resetする（同ADR Decision 5）。
 
 `0008_recipient_code_schema.down.sql`は空DBでも拒否する。実DataのDropやENUM削除、台帳巻戻しで旧Writerを復活させず、Writer停止と新しい番号のForward-fixを使う。
 
@@ -78,7 +78,7 @@ SchemaだけでMAC真正性、Actor本人性、現在epoch、同一接続の一�
 
 両列は一対、値がある場合は3つのコードactionだけを許す。発行allowではコード仮名必須。不在/他人の取消、no-code、拒否記録は両列NULLを許す。Actor仮名とコード仮名の用途別鍵Materialは共有しない。新しい`key_purpose`/鍵Material/初期行は追加せず、コード監査Providerは既存認証Audit共通世代に対応する独立用途を持つ。
 
-Schema8適用後に9だけを既存Runnerの単一Transactionで追加する。空DBは1〜9を番号順に同時適用できる。新Enumを追加Transaction中にEnum入力へcastせず、CHECKは`action::text`と固定文字列を比較する。DDL/Enum/台帳追記は同commit、故障は全rollback。Checksum一致の再適用はskip、不一致なら停止する。Downは空DBでも拒否し、Writer停止と追加番号のForward-fixを使う。通常main/専用DevのMigration一覧と鍵初期化は変更しない。
+Schema8適用後に9だけを既存Runnerの単一Transactionで追加する。空DBは1〜9を番号順に同時適用できる。新Enumを追加Transaction中にEnum入力へcastせず、CHECKは`action::text`と固定文字列を比較する。DDL/Enum/台帳追記は同commit、故障は全rollback。Checksum一致の再適用はskip、不一致なら停止する。Downは空DBでも拒否し、Writer停止と追加番号のForward-fixを使う。通常main/専用DevのMigration一覧と鍵初期化は変更しない（Schema9時点の手順。専用Devへの追加は#338）。
 
 Auditの所有/保持90日/既存期限索引を維持する。コード仮名世代の保持/退役とBackup照合をAudit Inventoryへ含める必要があり、旧保守Readerのコード用途拒否を広げず#244/#245で実装する。コードRecord鍵は別の全世代inventory/24h破棄に従う。Provider割当後にDB rollbackした孤立Scopeも期限を保持し、清掃対象から落とさない。退会/Restoreの信頼済みScope ticket/closure、公開API/本番ProviderのGateを解除しない。
 
@@ -102,4 +102,4 @@ Auditの所有/保持90日/既存期限索引を維持する。コード仮名�
 - `invitation_rate_policy`: state_id=1の単一行、policy_version=1、公開deployment_namespace/key_version、32-byte照合値だけ。鍵Material・上限値の平文・Actorを保存しない。
 - `invitation_rate_window`: operation（6つの固定名）、kind（global/actor）、32-byte専用HMAC、分境界window_start_ms、count（1〜601）、expires_at_ms（開始+60秒）だけ。PKはoperation/kind/digest/window、expiry Indexを小Batch清掃に使う。Actor IDを保存しない。
 
-共通Migration RunnerのTransactionと台帳で適用し、既存DBでは14だけを追加する。途中故障では表・Index・台帳をすべてrollbackする。再実行は保存済みChecksumでskipし、不一致なら拒否する。Downは常に拒否するforward-onlyで、使用済み予算を消して上限を戻さない。変更は追加Migrationで前進修正する。開発用Migration一覧への追加と清掃の定期実行は開発Compositionへ接続する#338で行う。実DB検証は`test/invitation-rate.integration.spec.ts`。
+共通Migration RunnerのTransactionと台帳で適用し、既存DBでは14だけを追加する。途中故障では表・Index・台帳をすべてrollbackする。再実行は保存済みChecksumでskipし、不一致なら拒否する。Downは常に拒否するforward-onlyで、使用済み予算を消して上限を戻さない。変更は追加Migrationで前進修正する。#338で開発用Migration一覧へ加え、使い捨て開発Compositionが1分ごとの清掃を実行する。実DB検証は`test/invitation-rate.integration.spec.ts`。

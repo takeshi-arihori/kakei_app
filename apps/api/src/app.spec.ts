@@ -106,7 +106,7 @@ describe('Hono API', () => {
       acceptances: { accept: unused },
     };
 
-    it('通常mainと招待の組が未注入の構成では、本人Pending一覧をleaseを開かずに封鎖する（#337、注入は#338）', async () => {
+    it('通常mainと招待の組が未注入の構成では、本人Pending一覧をleaseを開かずに封鎖する（#337。注入は開発Compositionだけ、#338）', async () => {
       expect(
         await codeOf(await app.request('/graphql', pendingInvitations)),
       ).toBe('SERVICE_UNAVAILABLE');

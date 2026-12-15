@@ -44,7 +44,7 @@ export interface RecipientInvitationRuntimeOptions {
     /** この内部Use Caseの固定分類。 */ readonly code: 'RECIPIENT_INVITATION_UNAVAILABLE';
   }) => void;
 }
-/** 通常HTTP/main/Devへ未接続の内部入口。Scope/Pool/証跡issuerを公開しない。 */
+/** 通常main・`app.ts`へ未接続の内部入口。使い捨て開発Compositionだけが組み立てる（#338）。Scope/Pool/証跡issuerを公開しない。 */
 export interface RecipientInvitationRuntime extends Pick<
   RecipientCodeSessionPort,
   'issue' | 'revoke' | 'inspect'

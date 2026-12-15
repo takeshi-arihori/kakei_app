@@ -18,15 +18,22 @@ import {
 import type { GroupManagementGraphQLUseCases } from '../src/group-management/presentation/graphql/group-management-resolvers.js';
 import type { GraphQLAuthenticationService } from '../src/presentation/graphql/authenticated-operation.js';
 import type { GraphQLAuthenticationCapability } from '../src/presentation/graphql/graphql-request-identity.js';
+import type { RecipientCodeGraphQLPorts } from '../src/presentation/graphql/recipient-code-resolvers.js';
 import { readAuthenticationDevelopmentConfig } from './authentication-development-config.js';
 import { createAuthenticationDevelopmentKeys } from './authentication-development-keys.js';
 import { createDevelopmentBusinessPool } from './development-business-pool.js';
 import { createGroupManagementDevelopmentUseCases } from './group-management-development-composition.js';
 import { createGroupManagementDevelopmentKeys } from './group-management-development-keys.js';
+import {
+  createDevelopmentInvitationRate,
+  createDevelopmentInvitationRatePool,
+  createRecipientInvitationDevelopmentCapabilities,
+} from './recipient-invitation-development-composition.js';
 
 /**
- * 起動時に空であることを確かめるGroup Managementの業務表（Migration 0001〜0004・0012）。
- * 鍵状態の`group_operation_locator_key_state`は未初期化であることを別に確かめる。
+ * 起動時に空であることを確かめるGroup Managementの業務表（Migration 0001〜0004・0010・0012・0013）。
+ * 鍵状態の`group_operation_locator_key_state`・`group_recipient_code_proof_key_state`は
+ * 未初期化であることを別に確かめる。
  * Migrationへ業務表を加えたら、ここへも加える（Integration Testが一致を検査する）。
  */
 export const groupManagementDevelopmentTables = Object.freeze([
@@ -43,7 +50,13 @@ export const groupManagementDevelopmentTables = Object.freeze([
   'group_close_intent_registry',
   'group_management_deletion_receipt_record',
   'group_actor_membership_index',
+  'group_recipient_invitation_audit_record',
+  'group_invitation_recipient_index',
 ] as const);
+
+/** 定期清掃の障害・24時間以上の遅延を、表ごとの固定Codeだけで通知する。 */
+type RateCleanupCode =
+  'AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE' | 'INVITATION_RATE_CLEANUP_UNAVAILABLE';
 
 /** 単一process leaseと使い捨て鍵の有効期間を持つ開発専用Runtime。 */
 export interface AuthenticationDevelopmentRuntime {
@@ -51,9 +64,11 @@ export interface AuthenticationDevelopmentRuntime {
   readonly authentication: AuthenticationHttpHandler;
   /** 業務GraphQLの本人性能力。lease喪失後は認証leaseを開かず`SERVICE_UNAVAILABLE`にする。 */
   readonly graphql: GraphQLAuthenticationCapability;
-  /** 業務Poolと使い捨てGroup鍵へ接続したGroup ManagementのUse Case。 */
+  /** 業務Poolと使い捨てGroup鍵へ接続したGroup ManagementのUse Case。招待の3操作を含む（#338）。 */
   readonly groupManagement: GroupManagementGraphQLUseCases;
-  /** HTTP停止後に呼び、鍵・Timer・lease・両Poolを解放する。 */
+  /** 招待コードの発行・取消・状態確認（#338）。lease喪失後は専用leaseを開かず`SERVICE_UNAVAILABLE`にする。 */
+  readonly recipientCodes: RecipientCodeGraphQLPorts;
+  /** HTTP停止後に呼び、鍵・Timer・lease・3つのPoolを解放する。 */
   close(): Promise<void>;
 }
 
@@ -83,22 +98,29 @@ export const openAuthenticationDevelopmentRuntime = async (
   const business = createDevelopmentBusinessPool({
     databaseUrl: config.databaseUrl,
   });
+  // 招待Rateも認証leaseを保持したまま予約するので、認証・業務と別のPoolにする（取得順は認証→Rate→業務）。
+  const invitationRatePool = createDevelopmentInvitationRatePool(
+    config.databaseUrl,
+  );
   const keys = createAuthenticationDevelopmentKeys();
   const groupKeys = createGroupManagementDevelopmentKeys();
   let active = false,
     closed = false,
     lost = false;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  const cleanupTimers: ReturnType<typeof setInterval>[] = [];
   let guard: PoolClient | undefined;
+  const stopTimers = () => {
+    if (timer) clearInterval(timer);
+    for (const cleanupTimer of cleanupTimers) clearInterval(cleanupTimer);
+  };
   const lose = () => {
     if (lost || closed) return;
     lost = true;
     active = false;
     keys.dispose();
     groupKeys.dispose();
-    if (timer) clearInterval(timer);
-    if (cleanupTimer) clearInterval(cleanupTimer);
+    stopTimers();
     try {
       onLeaseLost();
     } catch {
@@ -108,15 +130,14 @@ export const openAuthenticationDevelopmentRuntime = async (
   const close = async () => {
     if (closed) return;
     closed = true;
-    // 受付停止→鍵破棄→両Poolのendの順にする（#307 Decision 3）。
+    // 受付停止→鍵破棄→3つのPoolのendの順にする（#307 Decision 3、#338）。
     active = false;
     keys.dispose();
     groupKeys.dispose();
-    if (timer) clearInterval(timer);
-    if (cleanupTimer) clearInterval(cleanupTimer);
+    stopTimers();
     guard?.release(true);
     guard = undefined;
-    await Promise.all([pool.end(), business.end()]);
+    await Promise.all([pool.end(), invitationRatePool.end(), business.end()]);
   };
   try {
     guard = await pool.connect();
@@ -169,6 +190,7 @@ export const openAuthenticationDevelopmentRuntime = async (
       'audit_event',
       'key_generation',
       'deletion_intent',
+      'recipient_code',
     ]) {
       if (
         (await guard.query(`SELECT 1 FROM authentication.${table} LIMIT 1`))
@@ -176,7 +198,12 @@ export const openAuthenticationDevelopmentRuntime = async (
       )
         throw new Error();
     }
-    for (const table of ['rate_policy', 'rate_window']) {
+    for (const table of [
+      'rate_policy',
+      'rate_window',
+      'invitation_rate_policy',
+      'invitation_rate_window',
+    ]) {
       if (
         (
           await guard.query(
@@ -195,6 +222,9 @@ export const openAuthenticationDevelopmentRuntime = async (
       'audit-attempt',
       'audit-session',
       'deleted-actor',
+      // 招待コードの検索・状態MAC（#338）。Actor削除を接続しないので`deletion-ledger-mac`は初期化しない。
+      'recipient-code-lookup',
+      'recipient-code-state-mac',
     ]) {
       await guard.query(
         'INSERT INTO authentication.key_generation(generation_id,purpose,key_version,epoch,searchable,write_required) VALUES($1,$2,$3,$4,true,true)',
@@ -225,12 +255,30 @@ export const openAuthenticationDevelopmentRuntime = async (
       locatorState[0].current_key_version !== null
     )
       throw new Error();
+    await guard.query(
+      'LOCK TABLE group_recipient_code_proof_key_state IN ACCESS EXCLUSIVE MODE',
+    );
+    const proofState = (
+      await guard.query<{ id: number; current_key_version: string | null }>(
+        'SELECT id,current_key_version FROM group_recipient_code_proof_key_state FOR UPDATE',
+      )
+    ).rows;
+    if (
+      proofState.length !== 1 ||
+      proofState[0].id !== 1 ||
+      proofState[0].current_key_version !== null
+    )
+      throw new Error();
     for (const table of groupManagementDevelopmentTables) {
       if ((await guard.query(`SELECT 1 FROM ${table} LIMIT 1`)).rows.length)
         throw new Error();
     }
     await guard.query(
       'UPDATE group_operation_locator_key_state SET current_key_version=$1,updated_at=now() WHERE id=1',
+      [groupKeys.keyVersion],
+    );
+    await guard.query(
+      'UPDATE group_recipient_code_proof_key_state SET current_key_version=$1,updated_at=now() WHERE id=1',
       [groupKeys.keyVersion],
     );
     await guard.query('COMMIT');
@@ -241,13 +289,22 @@ export const openAuthenticationDevelopmentRuntime = async (
       namespace: 'localhost-disposable-development',
     });
     await rate.initialize();
+    const invitationRate = createDevelopmentInvitationRate(
+      invitationRatePool,
+      keys,
+    );
+    await invitationRate.initialize();
+    const codec = createAuthenticationRecordCodec({ keys: keys.dataKeys });
+    const digests = createAuthenticationDigests({ keys: keys.macKeys });
     const service = new GoogleAuthenticationService(
       new GoogleIdTokenVerifier({ allowedAudiences: [config.googleClientId] }),
       createPostgresAuthenticationStore({
         pool,
-        codec: createAuthenticationRecordCodec({ keys: keys.dataKeys }),
-        digests: createAuthenticationDigests({ keys: keys.macKeys }),
+        codec,
+        digests,
         scopes: createAuthenticationTransactionScopes(),
+        // 招待コードの専用leaseと同じDBで動くので、コード2用途の鍵世代と併存させる（招待の開発Composition ADR Decision 2）。
+        recipientCodePurposes: 'coexist',
       }),
       createAuthenticationEntropy(),
       { now: Date.now },
@@ -274,32 +331,42 @@ export const openAuthenticationDevelopmentRuntime = async (
           probing = false;
         });
     }, 1000);
-    let cleaning = false;
-    cleanupTimer = setInterval(() => {
-      if (cleaning || !active) return;
-      cleaning = true;
-      void (async () => {
-        let overdue = false;
-        for (let batch = 0; batch < 20 && active; batch++) {
-          const result = await rate.cleanup(500);
-          if (result.status === 'unavailable') {
-            console.error('AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE');
-            return;
-          }
-          overdue ||= result.overdue;
-          if (result.deleted < 500 || batch === 19) {
-            if (overdue) console.error('AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE');
-            return;
-          }
-        }
-      })()
-        .catch(() => {
-          console.error('AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE');
-        })
-        .finally(() => {
-          cleaning = false;
-        });
-    }, 60_000);
+    // 期限行だけを1分ごとに500行×最大20 Batch清掃する。HTTP Rateと招待Rateは別の表・別の固定Code。
+    const scheduleCleanup = (
+      target: Pick<typeof rate, 'cleanup'>,
+      code: RateCleanupCode,
+    ) => {
+      let cleaning = false;
+      cleanupTimers.push(
+        setInterval(() => {
+          if (cleaning || !active) return;
+          cleaning = true;
+          void (async () => {
+            let overdue = false;
+            for (let batch = 0; batch < 20 && active; batch++) {
+              const result = await target.cleanup(500);
+              if (result.status === 'unavailable') {
+                console.error(code);
+                return;
+              }
+              overdue ||= result.overdue;
+              if (result.deleted < 500 || batch === 19) {
+                if (overdue) console.error(code);
+                return;
+              }
+            }
+          })()
+            .catch(() => {
+              console.error(code);
+            })
+            .finally(() => {
+              cleaning = false;
+            });
+        }, 60_000),
+      );
+    };
+    scheduleCleanup(rate, 'AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE');
+    scheduleCleanup(invitationRate, 'INVITATION_RATE_CLEANUP_UNAVAILABLE');
     const unavailable = () =>
       new Response(
         JSON.stringify({
@@ -329,12 +396,32 @@ export const openAuthenticationDevelopmentRuntime = async (
         return active ? result : { status: 'unavailable' };
       },
     };
+    // コード3操作とコード入力は認証Poolの専用leaseで動き、コード入力のGM保存も認証接続の借用queryで行う。
+    const invitations = createRecipientInvitationDevelopmentCapabilities({
+      pool,
+      authentication: { codec, digests },
+      keys,
+      groupKeys,
+      rate: invitationRate,
+      isActive: () => active,
+      onAlert: () => {
+        // 固定Codeだけを出す。Actor・コード・原因は出さない。
+        console.error('RECIPIENT_INVITATION_UNAVAILABLE');
+      },
+    });
     const groupManagement = createGroupManagementDevelopmentUseCases({
       pool: business.pool,
       keys: groupKeys,
       onIntegrityAlert: ({ groupId }) => {
         // 運用者が対象Groupを特定するRandom UUIDだけを出す。Actor・本文・鍵は出さない。
         console.error('GROUP_LIST_INTEGRITY_ALERT', groupId);
+      },
+      invitations: {
+        codeEntries: invitations.codeEntries,
+        onIntegrityAlert: ({ groupId }) => {
+          // 一覧と同じ形で、Random UUIDだけを出す。宛先・Invitation・鍵は出さない。
+          console.error('PENDING_INVITATION_LIST_INTEGRITY_ALERT', groupId);
+        },
       },
     });
     return {
@@ -348,8 +435,11 @@ export const openAuthenticationDevelopmentRuntime = async (
         profile: 'local-development',
         service: business.guard(leaseGuarded),
         security,
+        // 一覧・受諾の予算。認証leaseが接続を保持したまま予約するので、認証と別のPoolを使う。
+        rate: invitationRate,
       },
       groupManagement,
+      recipientCodes: invitations.recipientCodes,
       close,
     };
   } catch {
