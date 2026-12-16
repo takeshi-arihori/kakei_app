@@ -226,7 +226,7 @@ export const readRecipientCodeManagementKeyState = (
   );
 
 /**
- * 通常認証Writerはactive/rotatingだけを許可する。
+ * 通常認証Writerはactive/rotatingだけを許可する。コード2用途を含む未知用途があると止まる（既定。ADR D6）。
  * @param connection 認証操作が所有するTransaction接続。
  * @returns commitまで共有Lockで固定した現行世代集合。
  * @throws 不正State、隔離/復旧中、世代不足、またはDB障害。
@@ -235,6 +235,22 @@ export const readAuthenticationKeyState = (
   connection: AuthenticationQueryConnection,
 ): Promise<AuthenticationStoreKeyState> =>
   readState(connection, ['active', 'rotating']);
+
+/**
+ * コード2用途と同じDBで動く通常認証Store（`recipientCodePurposes: 'coexist'`）だけが使う（#338）。
+ * コード2用途はあってもなくても結果へ含めず、未知用途・State・既存用途の検査は`readAuthenticationKeyState`と同じ。
+ * 通常認証Storeはコード行を読み書きしないので、コード世代を必要としない。
+ * @param connection 認証操作が所有するTransaction接続。
+ * @returns commitまで共有Lockで固定した現行世代集合。コード世代は含まない。
+ * @throws 不正State、隔離/復旧中、未知用途、世代不足、またはDB障害。
+ */
+export const readAuthenticationKeyStateCoexistingWithRecipientCodes = (
+  connection: AuthenticationQueryConnection,
+): Promise<AuthenticationStoreKeyState> =>
+  readState(connection, ['active', 'rotating'], [], true, [
+    'recipient-code-lookup',
+    'recipient-code-state-mac',
+  ]);
 
 /**
  * 清掃は隔離後も再試行できるがRestoreと並行しない。
@@ -257,7 +273,8 @@ const readIgnoringRecipientCodePurposes = (
 
 /**
  * 既存の認証清掃はコード行を扱わないので、コード用途の初期化前後で同じ結果にする（ADR D6）。
- * 通常認証StoreとRestoreのreaderはこの許容を持たない。Actor削除は専用readerを使う。
+ * 既定の通常認証StoreとRestoreのreaderはこの許容を持たない（optionを指定した通常認証Storeは
+ * `readAuthenticationKeyStateCoexistingWithRecipientCodes`を使う。#338）。Actor削除は専用readerを使う。
  * @param connection 清掃が所有するTransaction接続。
  * @returns 通常運転またはquarantinedの共有Lock付き世代。コード世代は含まない。
  * @throws 未初期化/Restore中、未知用途、不正State、鍵世代不足。

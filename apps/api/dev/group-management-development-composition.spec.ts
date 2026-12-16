@@ -4,6 +4,7 @@ import type { PoolConfig } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { GraphQLAuthenticationService } from '../src/presentation/graphql/authenticated-operation.js';
+import type { InvitationRate } from '../src/shared/application/authentication/invitation-rate-ports.js';
 import { createAuthenticationHttpSecurity } from '../src/shared/infrastructure/authentication/authentication-http-security.js';
 import { createDevelopmentBusinessPool } from './development-business-pool.js';
 import { createGroupManagementDevelopmentUseCases } from './group-management-development-composition.js';
@@ -105,6 +106,103 @@ describe('開発Compositionの/graphqlからGroup Managementまでの接続取�
       // 両Operationとも業務接続の取得失敗で認証leaseをrollbackした。
       expect(outcomes).toEqual(['rollback', 'rollback']);
       expect(alert).not.toHaveBeenCalled();
+    } finally {
+      keys.dispose();
+      await business.end();
+    }
+  });
+
+  it('招待の一覧・受諾も、予約の後に業務接続を取得できないとSERVICE_UNAVAILABLEになり、認証leaseをrollbackする（#338）', async () => {
+    const business = createDevelopmentBusinessPool({
+      databaseUrl: 'postgresql://user@127.0.0.1:5432/synthetic_auth_dev',
+      client: RefusingClient as unknown as PoolConfig['Client'],
+    });
+    const keys = createGroupManagementDevelopmentKeys();
+    const csrf = secret();
+    const outcomes: string[] = [];
+    const service: GraphQLAuthenticationService = {
+      async withAuthenticatedActor(_secret, _usage, callback) {
+        try {
+          const value = await callback(
+            {
+              actorSubject: 'synthetic-338-actor',
+              csrf,
+              absoluteExpiresAt: Date.now() + 60_000,
+            },
+            { serialize: (v: unknown) => JSON.stringify(v) } as never,
+          );
+          outcomes.push('commit');
+          return { status: 'authenticated', value };
+        } catch {
+          outcomes.push('rollback');
+          return { status: 'unavailable' };
+        }
+      },
+    };
+    const reserve = vi.fn<InvitationRate['reserve']>(() =>
+      Promise.resolve({ status: 'allowed' }),
+    );
+    const create = vi.fn();
+    const pendingAlert = vi.fn();
+    const app = createApp({
+      graphql: {
+        origin: 'http://localhost:3000',
+        profile: 'local-development',
+        service: business.guard(service),
+        security: createAuthenticationHttpSecurity(),
+        rate: { reserve },
+      },
+      groupManagement: createGroupManagementDevelopmentUseCases({
+        pool: business.pool,
+        keys,
+        onIntegrityAlert: vi.fn(),
+        invitations: {
+          codeEntries: { create },
+          onIntegrityAlert: pendingAlert,
+        },
+      }),
+    });
+    const send = async (query: string) => {
+      const response = await app.request('/graphql', {
+        method: 'POST',
+        headers: {
+          Origin: 'http://localhost:3000',
+          'X-Kakei-Request': '1',
+          'Content-Type': 'application/json',
+          Cookie: 'kakei_dev_auth_session=' + secret(),
+          'X-CSRF-Token': csrf,
+        },
+        body: JSON.stringify({ query }),
+      });
+      return (await response.json()) as {
+        errors?: { extensions?: { code?: string } }[];
+      };
+    };
+    try {
+      for (const query of [
+        'query { myPendingInvitations { items { invitationId } hasMore } }',
+        'mutation { acceptInvitation(input: { groupId: "' +
+          randomUUID() +
+          '", invitationId: "' +
+          randomUUID() +
+          '", expectedVersion: 1, operationId: "' +
+          randomUUID() +
+          '" }) { groupId } }',
+      ]) {
+        const body = await send(query);
+        expect(body.errors?.map((e) => e.extensions?.code)).toEqual([
+          'SERVICE_UNAVAILABLE',
+        ]);
+        expect(JSON.stringify(body)).not.toMatch(/synthetic|refused/);
+      }
+      // 予約は認証leaseの中で業務接続より前に行い、業務接続の取得失敗でleaseをrollbackした。
+      expect(reserve.mock.calls.map(([operation]) => operation)).toEqual([
+        'pending-invitation-list',
+        'invitation-accept',
+      ]);
+      expect(outcomes).toEqual(['rollback', 'rollback']);
+      expect(create).not.toHaveBeenCalled();
+      expect(pendingAlert).not.toHaveBeenCalled();
     } finally {
       keys.dispose();
       await business.end();

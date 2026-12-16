@@ -69,7 +69,7 @@ export type GroupRecordPreparerOptions = Readonly<{
   membershipIndexKeys: Pick<GroupActorMembershipIndexKeyPort, 'currentDigest'>;
   /**
    * Context単位の宛先索引鍵。書込は現行鍵版だけ。未注入なら宛先0人の保存だけを受け付け、
-   * 宛先が1人以上いる保存はfail-closedにする（開発Compositionは#338まで未接続）。
+   * 宛先が1人以上いる保存はfail-closedにする（開発Compositionは#338から鍵を注入する）。
    */
   recipientIndexKeys?: Pick<
     GroupInvitationRecipientIndexKeyPort,

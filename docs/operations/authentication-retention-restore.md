@@ -51,11 +51,12 @@ Witness修復は真正な同headとFailure domainの運用証拠を確認する�
 
 [Task #233の運用設計](invitation-code-retention-restore.md)は2026-10-27のOwner承認により詳細設計Accepted、実装は未実施である。実装時はコードRecord/全MAC鍵世代を清掃・Actor削除inventory・全コードRestore破棄へ追加し、新Schema/epochを理解しない旧Writer/Restoreをfenceする必要がある。既存の全Attempt/Session破棄だけでは十分にならない。
 
-停止契約は実装済みで、`recipient-code-stop-contract.integration.spec.ts`が実PGで固定する。
+停止契約は実装済みで、`recipient-code-stop-contract.integration.spec.ts`が実PGで固定する（optionを指定した通常認証Storeの行は、同Suiteの#338のCaseが固定する）。
 
 | 操作 | `active`／`rotating` | `quarantined` | `restoring`／`uninitialized` | コードpurposeあり | 未知purposeあり |
 | --- | --- | --- | --- | --- | --- |
 | 通常認証Store（既存Reader） | 受理 | 拒否 | 拒否 | 拒否 | 拒否 |
+| 通常認証Store（Compositionがoption`recipientCodePurposes: 'coexist'`を指定。#338。指定できるのは使い捨て開発Compositionだけ） | 受理 | 拒否 | 拒否 | 無視して受理 | 拒否 |
 | 既存の清掃Reader（#259） | 受理 | 受理 | 拒否 | 無視して受理 | 拒否 |
 | 既存の削除Reader（#260） | 受理 | 受理 | 拒否 | 無視して受理し、有無だけを返す | 拒否 |
 | コード発行・消費 | 受理 | 拒否 | 拒否 | 必須 | 拒否 |
@@ -65,7 +66,7 @@ Witness修復は真正な同headとFailure domainの運用証拠を確認する�
 
 Restoreの2行は`authentication-maintenance.integration.spec.ts`の#284のCaseが実PGで固定する。
 
-`quarantined`から`active`へ戻す更新はRestoreの`restoring`限定CASだけが持つ。これらは旧Writerを止める契約で、コードを除去する機能ではない。コードの清掃は[内部入口](invitation-code-retention-restore.md#259-コード清掃の小batchと封鎖)が持ち、Actor削除でのコード除去は[Actor削除の別入口](invitation-code-retention-restore.md#260-actor削除へのコード参加)が持つ。どちらも通常入口へはwireしない。既存の清掃Readerは#259、既存の削除Readerは#260でコードpurposeを無視して読むようにした（[ADR](../adr/recipient-code-maintenance-key-inventory.md)のD6）。削除Readerはコードpurposeの有無を返し、コード用途があるのにコード参加なしで構成した削除をPrepared前に止める。コードpurposeの初期化は未実装である。
+`quarantined`から`active`へ戻す更新はRestoreの`restoring`限定CASだけが持つ。これらは旧Writerを止める契約で、コードを除去する機能ではない。コードの清掃は[内部入口](invitation-code-retention-restore.md#259-コード清掃の小batchと封鎖)が持ち、Actor削除でのコード除去は[Actor削除の別入口](invitation-code-retention-restore.md#260-actor削除へのコード参加)が持つ。どちらも通常入口へはwireしない。既存の清掃Readerは#259、既存の削除Readerは#260でコードpurposeを無視して読むようにした（[ADR](../adr/recipient-code-maintenance-key-inventory.md)のD6）。削除Readerはコードpurposeの有無を返し、コード用途があるのにコード参加なしで構成した削除をPrepared前に止める。コードpurposeを初期化するのは使い捨て開発Composition（#338）だけで、コードの保守（清掃・Actor削除）とRestoreは開発へも接続しない（[招待の開発Composition ADR](../adr/development-composition-recipient-invitation.md)）。
 
 現行Runbookがコードを既に扱うとは主張しない。GM Invitation/成功operationとの共通commitを片側SchemaのRestoreで巻き戻さず、全Context復旧点/Checkpoint整合を検証するまで開通しない。新たな本番Capabilityと実証は同設計のB4/Production Gateに残す。
 
@@ -75,4 +76,4 @@ Restoreの2行は`authentication-maintenance.integration.spec.ts`の#284のCase�
 
 #284で実装済みの部分: コード参加のService設定で、Restoreは全招待コードをrun所有のコードticket（`dueAt`は初回fence閉鎖UTC）で破棄し、全世代closureとコード表の0-rowを開通の前提に加える（[運用設計の#284](invitation-code-retention-restore.md#284-restoreへのコード参加)）。Restoreのコード破棄Readerはコード用途を無視して受理する。
 
-#285で実装済みの部分: 受理版`{6, 11}`はRestore Serviceの既定、PG `isolate`、Ledger証跡の`latest`で共通の定数（`authenticationRestoreSchemaVersions`）を使い、7〜9と未知の版は隔離する。構成確認（ADR #278 論点6の表）は不可逆な操作の前に行う。Restore Serviceは、v6はコード不参加、v11はコード参加の構成だけを受理し、`isolate`へ自身のコード参加を渡す。PG `isolate`は、それが自身の`recipientCodes`と一致すること、Manifestの版、復旧DBのコード表（`to_regclass`）とコード2用途の世代の有無が一致することを、restoringへの更新と外部Controlへの隔離版の登録より前に確かめる。「コード機能の接続」は独立した設定値ではなく、Restore Serviceの`recipientCodes`とPG Adapterの`recipientCodes: true`から導出し、片方だけの構成は隔離する。参加時はRestoreの各操作がコード2用途を必須として受理し、公開世代もコード2用途を必須にする（不参加では従来どおりコード用途で止まる）。v11の実PG Restoreは、コード行のあるBackupの全破棄から開通までを合成の証跡・Provider・Controlで検証した。v6の免除はコード機能が未接続の間だけの暫定で、通常main／Dev／Productionへコード機能を接続するTaskが、v6をallowlistから外すか証跡必須の最小版を上げる（副論点A）。
+#285で実装済みの部分: 受理版`{6, 11}`はRestore Serviceの既定、PG `isolate`、Ledger証跡の`latest`で共通の定数（`authenticationRestoreSchemaVersions`）を使い、7〜9と未知の版は隔離する。構成確認（ADR #278 論点6の表）は不可逆な操作の前に行う。Restore Serviceは、v6はコード不参加、v11はコード参加の構成だけを受理し、`isolate`へ自身のコード参加を渡す。PG `isolate`は、それが自身の`recipientCodes`と一致すること、Manifestの版、復旧DBのコード表（`to_regclass`）とコード2用途の世代の有無が一致することを、restoringへの更新と外部Controlへの隔離版の登録より前に確かめる。「コード機能の接続」は独立した設定値ではなく、Restore Serviceの`recipientCodes`とPG Adapterの`recipientCodes: true`から導出し、片方だけの構成は隔離する。参加時はRestoreの各操作がコード2用途を必須として受理し、公開世代もコード2用途を必須にする（不参加では従来どおりコード用途で止まる）。v11の実PG Restoreは、コード行のあるBackupの全破棄から開通までを合成の証跡・Provider・Controlで検証した。v6の免除はコード機能が未接続の間だけの暫定で、通常main／Dev／Productionへコード機能を接続するTaskが、v6をallowlistから外すか証跡必須の最小版を上げる（副論点A）。[招待の開発Composition ADR](../adr/development-composition-recipient-invitation.md) Decision 7（#338）により、この失効条件の「Dev」はBackup・Restoreを持つ構成に限る。Backup・Restore Service・Ledgerを持たない使い捨て開発Compositionへの接続は失効条件に当たらず、通常main・Productionへ接続するTaskの条件は変わらない。

@@ -39,7 +39,7 @@ import {
 
 /**
  * 招待の公開経路（ADR recipient-invitation-public-contract §2）のUse Case。3つを1組で注入する。
- * 通常mainと開発Compositionへの注入は#338が行う。
+ * 使い捨て開発Compositionだけが注入する（#338）。通常mainは未注入で封鎖する。
  */
 export interface RecipientInvitationGraphQLUseCases {
   /** コード入力。専用leaseで本人性・CSRF・予約を確かめ、業務拒否を型付きで返す（#332、#333）。 */

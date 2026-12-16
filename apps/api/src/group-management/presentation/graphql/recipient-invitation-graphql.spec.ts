@@ -1003,7 +1003,7 @@ describe('Mutation.acceptInvitation（ADR §2・§3・§5）', () => {
   });
 });
 
-describe('招待の公開経路の能力が未注入の構成（#338まで通常mainは未注入）', () => {
+describe('招待の公開経路の能力が未注入の構成（通常mainは未注入。注入は開発Compositionだけ、#338）', () => {
   const requests = (): [string, () => Request][] => [
     ['コード入力', () => post(entryMutation, mutationHeaders, entryInput())],
     ['一覧', () => post(pendingQuery, session)],

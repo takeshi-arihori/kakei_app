@@ -6,6 +6,7 @@
 - Decision Check: 方針変更あり（開発用Compositionの対象Contextを広げる）
 - 承認記録: [Issue #307](https://github.com/takeshi-arihori/kakei_app/issues/307#issuecomment-7007212342)（Owner会話承認。推奨案1A・2A・3A・4Aをすべて採用）、[許可Listの補足](https://github.com/takeshi-arihori/kakei_app/issues/307#issuecomment-7011121305)（2026-11-19）
 - 関係: Supplements [認証HTTP・共有Rate limit・使い捨て開発Composition](authentication-http-and-development-boundary.md)（Decision 6〜8）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（S2、§4、Composition Gate）
+- Amended By: [使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338、2026-12-15。Decision 1の許可Listへ招待の宛先索引・再送proof・招待Auditの用途を加える。Decision 2のMigrationへ認証8・9・11・14とGM 0010・0013を加え、コード用途とproof世代を初期化し、非空検査を広げる。Decision 3へ招待Rate専用の3本目のPoolを加え、取得順を「認証→Rate→業務」にする）
 - Related: Epic [#303](https://github.com/takeshi-arihori/kakei_app/issues/303)、[#304](https://github.com/takeshi-arihori/kakei_app/issues/304)、[#306](https://github.com/takeshi-arihori/kakei_app/issues/306)、[#313](https://github.com/takeshi-arihori/kakei_app/issues/313)、[#314](https://github.com/takeshi-arihori/kakei_app/issues/314)
 
 ## Context

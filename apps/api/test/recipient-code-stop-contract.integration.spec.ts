@@ -21,6 +21,7 @@ import {
   readAuthenticationRestoreKeyState,
   readAuthenticationCleanupKeyState,
   readAuthenticationKeyState,
+  readAuthenticationKeyStateCoexistingWithRecipientCodes,
   readAuthenticationMaintenanceKeyState,
   readRecipientCodeKeyState,
   readRecipientCodeMaintenanceKeyState,
@@ -93,12 +94,13 @@ describe('招待コード保守の停止契約（実PG17）', () => {
       credential: sessionCredential(10),
       expectedVersion: 1,
     });
-  const store = () =>
+  const store = (recipientCodePurposes?: 'coexist') =>
     createPostgresAuthenticationStore({
       pool: f.runtimeOptions.pool,
       scopes: createAuthenticationTransactionScopes(),
       digests: f.digests,
       codec: f.authCodec,
+      ...(recipientCodePurposes ? { recipientCodePurposes } : {}),
     });
   const removeCodePurposes = async () => {
     const removed = await f.admin.query<{
@@ -212,6 +214,11 @@ describe('招待コード保守の停止契約（実PG17）', () => {
 
     it.each([
       ['通常認証', readAuthenticationKeyState, false],
+      [
+        'コード併存の通常認証',
+        readAuthenticationKeyStateCoexistingWithRecipientCodes,
+        true,
+      ],
       ['既存保守', readAuthenticationMaintenanceKeyState, false],
       ['既存清掃', readAuthenticationCleanupKeyState, true],
       ['コード専用lease', readRecipientCodeKeyState, true],
@@ -430,6 +437,115 @@ describe('招待コード保守の停止契約（実PG17）', () => {
     });
   });
 
+  describe('コード用途と併存する通常認証Store（#338）', () => {
+    const attempt = {
+      attemptSecret: secret(1),
+      csrf: secret(2),
+      nonce: secret(3),
+    };
+    const inspect = vi.fn(
+      (_actor: unknown, scope: AuthenticationTransactionScope) =>
+        Promise.resolve(scope.serialize({ allowed: true })),
+    );
+    /** 4つの認証操作を順に実行し、それぞれの結果statusを返す。 */
+    const operate = async (auth: ReturnType<typeof store>) => {
+      const begun = await auth.begin(attempt, f.clock);
+      const ready = await auth.readAttempt(attempt, f.clock);
+      const completed =
+        ready.status === 'ready'
+          ? await auth.complete(
+              {
+                ...attempt,
+                snapshot: ready.snapshot,
+                identity: {
+                  issuer: 'https://accounts.google.com',
+                  subject: 'synthetic-subject',
+                },
+                sessionSecret: secret(4),
+                sessionCsrf: secret(5),
+              },
+              f.clock,
+            )
+          : ready;
+      const session = await auth.withSession(
+        sessionSecret(10),
+        'inspect',
+        f.clock,
+        inspect,
+      );
+      const revoked = await auth.revoke(sessionSecret(10), f.clock);
+      return [begun, ready, completed, session, revoked].map(
+        ({ status }) => status,
+      );
+    };
+
+    it('optionを渡したStoreだけが、コードpurposeがあっても4つの認証操作を動かす', async () => {
+      // 同じDB状態で、既定のStoreは止まる（ADR #244 D6の既定を変えない）。
+      await expect(store().begin(attempt, f.clock)).resolves.toEqual({
+        status: 'unavailable',
+      });
+      expect(await operate(store('coexist'))).toEqual([
+        'started',
+        'ready',
+        'authenticated',
+        'authenticated',
+        'logged-out',
+      ]);
+      expect(inspect).toHaveBeenCalledTimes(1);
+    });
+
+    it('optionを渡したStoreはコードpurposeがなくても動き、未知purposeでは4つの認証操作をすべて止める', async () => {
+      const generations = await removeCodePurposes();
+      await expect(
+        store('coexist').begin(attempt, f.clock),
+      ).resolves.toMatchObject({ status: 'started' });
+      for (const row of generations)
+        await f.admin.query(
+          "INSERT INTO authentication.key_generation(generation_id,purpose,key_version,epoch,searchable,write_required) VALUES($1,$2,'v1',NULL,true,true)",
+          [row.generation_id, row.purpose],
+        );
+      await addUnknownPurpose();
+      try {
+        inspect.mockClear();
+        expect(await operate(store('coexist'))).toEqual([
+          'unavailable',
+          'unavailable',
+          'unavailable',
+          'unavailable',
+          'unavailable',
+        ]);
+        expect(inspect).not.toHaveBeenCalled();
+      } finally {
+        await f.admin.query(
+          "DELETE FROM authentication.key_generation WHERE purpose='future-purpose'",
+        );
+      }
+    });
+
+    it.each(stoppedStates)(
+      'optionを渡しても%sでは認証操作を止める',
+      async (status) => {
+        await setStatus(status);
+        await expect(store('coexist').begin(attempt, f.clock)).resolves.toEqual(
+          { status: 'unavailable' },
+        );
+      },
+    );
+
+    it('許可していないoption値は組立時に拒否する', () => {
+      for (const value of ['ignore', 'coexist ', true, null])
+        expect(() =>
+          createPostgresAuthenticationStore({
+            pool: f.runtimeOptions.pool,
+            scopes: createAuthenticationTransactionScopes(),
+            digests: f.digests,
+            codec: f.authCodec,
+            recipientCodePurposes: value as 'coexist',
+          }),
+        ).toThrow();
+    });
+  });
+
   describe('コード保守reader', () => {
     it.each(['active', 'rotating', 'quarantined'])(
       '%sを受理してコード世代を返す',
@@ -467,6 +583,13 @@ describe('招待コード保守の停止契約（実PG17）', () => {
 
     it.each([
       ['通常認証', readAuthenticationKeyState, false, ['active', 'rotating']],
+      // optionを指定した通常認証Store（#338）。コード用途があっても受理し、状態の検査は既定と同じ。
+      [
+        'コード併存の通常認証',
+        readAuthenticationKeyStateCoexistingWithRecipientCodes,
+        true,
+        ['active', 'rotating'],
+      ],
       [
         '既存保守',
         readAuthenticationMaintenanceKeyState,

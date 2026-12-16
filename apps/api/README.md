@@ -55,6 +55,6 @@ Knowledge State: Confirmed。[HTTP契約](../../docs/security/authentication-htt
 
 ## 招待コードの内部共通commit（#243）
 
-[`createRecipientInvitationRuntime`](src/recipient-invitation-runtime.ts)は、同じregistryへ実Session lease、実コード消費、GM Application/参加保存Adapter、両用途Auditを一度だけ組む内部Factoryである。Provider/Clock/ID/timeout能力を注入し、create/issue/revoke/inspectだけを返す。接続/registry/証跡issuerは返さず、通常main/app/Dev/HTTP/GraphQLへは未接続。公開契約・清掃/Restore・本番Capabilityは別Gateとする。
+[`createRecipientInvitationRuntime`](src/recipient-invitation-runtime.ts)は、同じregistryへ実Session lease、実コード消費、GM Application/参加保存Adapter、両用途Auditを一度だけ組む内部Factoryである。Provider/Clock/ID/timeout能力を注入し、create/issue/revoke/inspectだけを返す。接続/registry/証跡issuerは返さない。通常main・`app.ts`へは未接続で、#338で使い捨て開発Composition（`dev/`）だけがこのFactoryを組み、`/graphql`の招待コード3操作とコード入力へ接続する（[招待の開発Composition ADR](../../docs/adr/development-composition-recipient-invitation.md)）。コードの清掃/Restore・本番Capabilityは別Gateとし、開発へも接続しない。
 
 必要Schemaは既存1〜10と[認証Migration11](migrations/authentication/README.md#version-11-コード消費監査243)。実PG17の[`recipient-invitation-atomicity.integration.spec.ts`](test/recipient-invitation-atomicity.integration.spec.ts)で、実Session/実消費/GM/両Auditの一回保存、競合、全rollback、結果不明からの照合を検証する。合成鍵Providerを使うため、鍵耐久性/破棄/物理Backupの保証にはならない。

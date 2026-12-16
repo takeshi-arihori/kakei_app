@@ -40,14 +40,14 @@ proofはGM独立用途`gm-recipient-code-request/v1`の保存世代で照合し�
 
 `registered-recipient-invitation-service.spec.ts`はfake lease/参加Portで入力・順序・Group判断・再送・結果不明・障害・snapshot/本文非漏出を検証する。proofの計算は合成鍵を使う既存暗号Adapterを使用し、`recipient-code-invitation-fingerprint.spec.ts`は独立encoder/byte Copy/用途/形式と旧locatorの不変を照合する。fakeのscope/証跡/commit/競合は実認証・SQL・registry・atomicityの証明ではない。
 
-実GM Adapter/相互codec/namespace/復号0/保存証跡は#242、コード消費と両Context共通commitは下記#243で検証し、清掃/Restoreは#244/#245、公開契約/UIは#246以降へ残す。通常main/Dev/HTTPへのwiring、新Provider/Production有効化は行わない。
+実GM Adapter/相互codec/namespace/復号0/保存証跡は#242、コード消費と両Context共通commitは下記#243で検証し、清掃/Restoreは#244/#245、公開契約/UIは#246以降へ残す。通常main/Dev/HTTPへのwiring、新Provider/Production有効化は行わない（#241〜#243時点。使い捨て開発Compositionへの接続は#338、[招待の開発Composition ADR](../../../../../docs/adr/development-composition-recipient-invitation.md)）。
 
 
 ## #242の保存Adapter
 
 [GM-owned認証Scope参加](../infrastructure/postgres/README.md)が本Portを実装する。共有認証の登録関数から得たquery/run/beginPlan/attestの限定能力を非公開保持し、key-stateをActorより前に固定する。操作全体の受領/完了/失敗を追跡し、認可load/期待Root/履歴/最小結果/本文を照合して、共通保存kernelと実GM Auditの成功後だけ証跡を返す。code行/宛先Actor/current proof鍵を読まない保存世代replayと、旧Commandとの共通namespaceを維持する。
 
-この接続の実PG検証は、認証owner/コード消費Writerを合成したGM参加境界である。#241のfake検証や#242の成功から、#243の実Session本人性・実コード消費・両Context業務atomicityを推論しない。公開API/UIと通常main/Dev/Productionは未接続のまま。
+この接続の実PG検証は、認証owner/コード消費Writerを合成したGM参加境界である。#241のfake検証や#242の成功から、#243の実Session本人性・実コード消費・両Context業務atomicityを推論しない。公開API/UIと通常main/Dev/Productionは未接続のまま（#243時点。#338で使い捨て開発Compositionだけが`/graphql`へ接続した。通常main・Productionは未接続）。
 
 
 ## #243の実内部統合
@@ -96,7 +96,7 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - `hasMore`は、有効な招待が20件を超えたか、Portの`moreCandidates`で決める。
 - Portの`Unavailable`・例外、契約違反（50件の超過、`groupId`の重複、1以上の安全な整数でない版、真偽値でない`moreCandidates`）、Clockと通知の失敗は、一覧全体を`MyPendingInvitationListApplicationError('UNAVAILABLE')`にする。元の例外は原因として保持せず、messageにActorを含めない。
 
-`list-my-pending-invitations.spec.ts`はfake Portで対象・写像・期限の境界・除外と通知・並び・上限・`hasMore`・障害を検証し、実PGの読取は#352の`test/my-pending-invitation-list-reader.integration.spec.ts`で検証する。GraphQL公開は#337、開発Compositionへの接続は#338で、Security auditは書かない（ADR 5-audit）。
+`list-my-pending-invitations.spec.ts`はfake Portで対象・写像・期限の境界・除外と通知・並び・上限・`hasMore`・障害を検証し、実PGの読取は#352の`test/my-pending-invitation-list-reader.integration.spec.ts`で検証する。GraphQL公開は#337、開発Compositionへの接続は#338（`test/recipient-invitation-local-runtime.integration.spec.ts`で`/graphql`経由の実PGを検証）で、Security auditは書かない（ADR 5-audit）。
 
 ## #353 公開経路の受諾と事前認可
 
@@ -110,4 +110,4 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - Portの`Unavailable`・例外（COMMIT結果不明を含む）は、同じoperationの保存成功を`findOperation`で1回だけ照合する。見つかればその結果、別内容・別actionなら`OPERATION_MISMATCH`、無い・読めないなら`UNAVAILABLE`にする。新規処理は再実行しない。
 - Errorのmessageと原因にActor・Group・Invitation・digestを含めない。Security auditとAlertは書かない（既存の受諾Commandと同じで、ADRはAlertを一覧だけに定める。#353のDecision Check）。
 
-`accept-recipient-invitation.spec.ts`はfake Portで入力検査、fingerprintの共有、判断の順序と写像、Clockの読取、再送、結果不明の照合を検証する。PostgreSQLの事前認可・Lock・競合は`test/recipient-invitation-acceptance.integration.spec.ts`で実PG検証する。GraphQL `acceptInvitation`での公開は#337、開発Compositionへの接続は#338。
+`accept-recipient-invitation.spec.ts`はfake Portで入力検査、fingerprintの共有、判断の順序と写像、Clockの読取、再送、結果不明の照合を検証する。PostgreSQLの事前認可・Lock・競合は`test/recipient-invitation-acceptance.integration.spec.ts`で実PG検証する。GraphQL `acceptInvitation`での公開は#337、開発Compositionへの接続と`/graphql`経由の実PGは#338。

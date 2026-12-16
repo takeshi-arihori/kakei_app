@@ -8,6 +8,7 @@
 - Epic: [#202](https://github.com/takeshi-arihori/kakei_app/issues/202)
 - Decision Check: 方針変更あり（新しいPort契約とR5の解釈を含む）
 - Supplements / Amends: [招待コードのLifecycle・保護保存・原子的消費](invitation-code-lifecycle-and-protected-storage.md)のR4/R5を実装可能な保守契約へ具体化する。同ADRの7項目と[認証Dataの保護保存](authentication-protected-storage.md)の既存契約は変更しない。ただし下記D2とD5はR5の解釈と[#238](https://github.com/takeshi-arihori/kakei_app/issues/238)の`allocate`契約を変更する候補である。
+- Amended By: [使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338、2026-12-15。D6: Compositionが明示するoptionを指定した通常認証Storeだけがコード2用途を無視して受理する。指定できるのは使い捨て開発Compositionだけで、既定の通常Storeは止まったまま。Consequencesの「通常main/Dev/Productionへwireしない」のうち、コード3操作とコード入力を使い捨て開発Compositionへ接続する。保守（清掃・Actor削除）とRestoreは開発へも接続しない）
 - 詳細: [設計Proposalと独立Planning評価の入力](../security/recipient-code-maintenance-proposal.md)、[運用設計](../operations/invitation-code-retention-restore.md)
 
 ## Problem / Context
