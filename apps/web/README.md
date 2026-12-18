@@ -28,6 +28,7 @@ pnpm -C apps/web build
 - Operation: `src/shared/graphql/operations.ts`
 - 生成型: `src/shared/graphql/generated.ts`
 - Client: `src/shared/graphql/client.ts`
+- 業務GraphQLの共通部品（#339）: 応答の読取り`src/shared/graphql/business-graphql-response.ts`、Browserから同一Originの`/graphql`への送信`business-graphql-browser.ts`、Server ComponentからのServer間送信`business-graphql-server.ts`（`server-only`、developmentだけ）。公開Error codeの分類表と成功時の`data`の検査は、各Feature（`src/features/groups/graphql`、`src/features/invitations/graphql`）が持つ
 
 GraphQL Operation／Result型を手書きせず、Repository rootで`pnpm codegen`を実行して`apps/api/schema.graphql`から更新します。
 
@@ -51,4 +52,4 @@ GraphQL Operation／Result型を手書きせず、Repository rootで`pnpm codege
 pnpm --filter @kakei/web test:auth:e2e
 ```
 
-専用PG17末尾_testを`TEST_DATABASE_URL`で指定し、localhost:3000/127.0.0.1:3001を空けて実行します。Test所有の一時DBだけを作成・cleanupし、Google外部応答は合成、実SDK/実API/PG/Cookieを使います。Production入口の既存`test:e2e`と分離し、実Googleの成功とは別に記録します。契約と設定は[認証UI](../../docs/security/google-authentication-ui.md)、[開発Runbook](../../docs/operations/authentication-local-development.md)を参照してください。
+専用PG17末尾_testを`TEST_DATABASE_URL`で指定し、localhost:3000/127.0.0.1:3001を空けて実行します。Test所有の一時DBだけを作成・cleanupし、Google外部応答は合成、実SDK/実API/PG/Cookieを使います。グループ（`e2e-auth/groups.e2e.ts`）と招待コード（`e2e-auth/invitations.e2e.ts`、#339）の画面も、同じ開発Compositionの実APIを相手に確かめます。Production入口の既存`test:e2e`と分離し、実Googleの成功とは別に記録します。契約と設定は[認証UI](../../docs/security/google-authentication-ui.md)、[開発Runbook](../../docs/operations/authentication-local-development.md)を参照してください。

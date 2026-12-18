@@ -47,7 +47,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)。Use Caseは`createApp`の`groupManagement`へ注入する（開発Compositionへの注入は#314）
 - Test: [`group-management-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-graphql.spec.ts)（Fakeの認証能力とUse Case）、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。実DBでの作成と再送は#314
-- Web Client（#315）: BrowserのClient Componentが同一Originの`/graphql`（[`app/graphql/route.ts`](../../apps/web/app/graphql/route.ts)、developmentだけ固定loopbackへ転送）へ送る。CSRF Tokenは`/auth/session`から得る。操作IDの保持と再送は[`group-creation-controller.ts`](../../apps/web/src/features/groups/group-creation-controller.ts)、送信は[`create-group-client.ts`](../../apps/web/src/features/groups/graphql/create-group-client.ts)。Server Actionsは使わない
+- Web Client（#315）: BrowserのClient Componentが同一Originの`/graphql`（[`app/graphql/route.ts`](../../apps/web/app/graphql/route.ts)、developmentだけ固定loopbackへ転送）へ送る。CSRF Tokenは`/auth/session`から得る。操作IDの保持と再送は[`group-creation-controller.ts`](../../apps/web/src/features/groups/group-creation-controller.ts)、送信は[`create-group-client.ts`](../../apps/web/src/features/groups/graphql/create-group-client.ts)（同一Originへの送信は共通の[`business-graphql-browser.ts`](../../apps/web/src/shared/graphql/business-graphql-browser.ts)、#339）。Server Actionsは使わない
 
 ## Query.myGroups
 
@@ -65,7 +65,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`list-my-groups.ts`](../../apps/api/src/group-management/application/use-cases/list-my-groups.ts)。PostgreSQLの読取Adapterは#310、開発Compositionへの注入は#314
 - Test: [`group-management-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-graphql.spec.ts)、[`list-my-groups.spec.ts`](../../apps/api/src/group-management/application/use-cases/list-my-groups.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。実DBでの一覧は#310・#314、`version`の固定版は[`my-group-list-reader.integration.spec.ts`](../../apps/api/test/my-group-list-reader.integration.spec.ts)
-- Web Client（#315）: `/groups`のServer Componentが[`my-groups-server.ts`](../../apps/web/src/features/groups/graphql/my-groups-server.ts)（`server-only`）からServer間で送る。開発Session Cookie 1つだけを転送し、`X-Kakei-Request: 1`を付け、Originを付けず、no-store。development以外ではAPIへ接続しない
+- Web Client（#315）: `/groups`のServer Componentが[`my-groups-server.ts`](../../apps/web/src/features/groups/graphql/my-groups-server.ts)（`server-only`）からServer間で送る。Cookieの選別と送信は共通の[`business-graphql-server.ts`](../../apps/web/src/shared/graphql/business-graphql-server.ts)（#339）が行う。開発Session Cookie 1つだけを転送し、`X-Kakei-Request: 1`を付け、Originを付けず、no-store。development以外ではAPIへ接続しない
 
 ## Query.myRecipientCode
 
@@ -82,7 +82,8 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: 状態の追加はenumの変更としてReviewする。Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`recipientCodes`へ注入する（#338で開発Compositionだけが注入する）。通常mainは未注入で封鎖する
-- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)（Fakeの能力）、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。専用leaseとRateの実PGは#330・#332、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
+- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)（Fakeの能力）、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。専用leaseとRateの実PGは#330・#332、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)、Browserは#339の[`invitations.e2e.ts`](../../apps/web/e2e-auth/invitations.e2e.ts)
+- Web Client（#339）: `/invitations`のServer Componentが[`recipient-code-server.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-server.ts)（`server-only`）からServer間で送り、初期表示にする。画面へ戻ったとき（`visibilitychange`・focus）と発行の結果不明の後は、Browserが[`recipient-code-client.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-client.ts)から同一Originの`/graphql`へ送る。応答の検査は[`recipient-code-response.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-response.ts)
 
 ## Mutation.issueRecipientCode
 
@@ -99,7 +100,8 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)
-- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。BrowserでのV19は#339
+- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。BrowserでのV19（結果不明・古い表示の消去・漏れの検査）は#339の[`invitations.e2e.ts`](../../apps/web/e2e-auth/invitations.e2e.ts)
+- Web Client（#339）: BrowserのClient Componentが[`recipient-code-client.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-client.ts)から同一Originの`/graphql`へ送る。CSRF Tokenは`/auth/session`から得る。原値は[`recipient-code-controller.ts`](../../apps/web/src/features/invitations/recipient-code-controller.ts)のmemoryにだけ置き、消す時機は[`recipient-code-state.ts`](../../apps/web/src/features/invitations/recipient-code-state.ts)の状態遷移が決める。Server Actionsは使わない
 
 ## Mutation.revokeRecipientCode
 
@@ -116,7 +118,8 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)
-- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)
+- Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Browserでの取消と結果不明の再試行は#339の[`invitations.e2e.ts`](../../apps/web/e2e-auth/invitations.e2e.ts)
+- Web Client（#339）: `issueRecipientCode`と同じClientから送る。押したときに原値を消してから送り、結果不明（`SERVICE_UNAVAILABLE`。Portの存在非開示の拒否を含む）では、同じ`codeId`での再試行と期限の時刻を案内する。「一時的」とは言わない
 
 ## Mutation.createInvitationFromRecipientCode
 
