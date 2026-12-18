@@ -257,6 +257,19 @@ describe('古い表示の消去', () => {
     expect(controller.getSnapshot()).toMatchObject({ display: { kind: 'shown', codeId: issued.codeId }, notice: 'issued' });
   });
 
+  it('取消より前に始めた状態確認の結果は、取消の結果を上書きしない', async () => {
+    const pending = deferred<RecipientCodeResult<RecipientCodeStatus | null>>();
+    const { controller, client } = setup(issuedStatus());
+    client.inspect.mockReturnValueOnce(pending.promise);
+
+    const refresh = controller.refresh();
+    await controller.revoke();
+    pending.resolve({ status: 'ok', value: issuedStatus() });
+    await refresh;
+
+    expect(controller.getSnapshot()).toEqual({ display: { kind: 'inactive' }, phase: 'idle', notice: 'revoked' });
+  });
+
   it('状態確認の失敗は表示を変えず、未認証だけログイン画面へ移す', async () => {
     const { controller, client, dependencies } = setup();
     await controller.issue();
@@ -272,13 +285,19 @@ describe('古い表示の消去', () => {
     expect(controller.getSnapshot().display).toEqual({ kind: 'issued', codeId: issued.codeId, expiresAt: issued.expiresAt });
   });
 
-  it('画面離脱（pagehide）で原値を消す', async () => {
-    const { controller } = setup();
+  it('外している間（pagehide・bfcache）は状態確認をせず、付け直すと離れていた間の変化を反映する', async () => {
+    const { controller, client } = setup();
     await controller.issue();
 
-    controller.conceal();
-
+    controller.detach();
     expect(controller.getSnapshot().display).toEqual({ kind: 'issued', codeId: issued.codeId, expiresAt: issued.expiresAt });
+    await controller.refresh();
+    expect(client.inspect).not.toHaveBeenCalled();
+
+    controller.attach();
+    client.inspect.mockResolvedValueOnce({ status: 'ok', value: { ...issuedStatus(), state: 'CONSUMED' } });
+    await controller.refresh();
+    expect(controller.getSnapshot().display).toEqual({ kind: 'consumed' });
   });
 
   it('外した後（unmount）は原値を消してTimerを止め、遅れて届いた発行結果も原値なしで持つ', async () => {
@@ -292,7 +311,7 @@ describe('古い表示の消去', () => {
     pending.resolve({ status: 'ok', value: { ...issued, codeId: '1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d' } });
     await issuing;
 
-    expect(controller.getSnapshot().display).toEqual({ kind: 'issued', codeId: '1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d', expiresAt: issued.expiresAt });
+    expect(controller.getSnapshot()).toEqual({ display: { kind: 'issued', codeId: '1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d', expiresAt: issued.expiresAt }, phase: 'idle', notice: 'none' });
     expect(active()).toHaveLength(0);
   });
 

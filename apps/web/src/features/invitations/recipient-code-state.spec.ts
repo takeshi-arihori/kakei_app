@@ -75,6 +75,10 @@ describe('取消', () => {
     expect(run(at('revoking', hidden), { type: 'revoke-unknown' })).toEqual(idle(hidden, 'revoke-unknown'));
   });
 
+  it('取消の通信中に期限に達していれば、結果不明でも再試行を案内せず期限切れとして伝える', () => {
+    expect(run(at('revoking', hidden), { type: 'expired', codeId: issued.codeId }, { type: 'revoke-unknown' })).toEqual(idle({ kind: 'inactive' }, 'expired'));
+  });
+
   it('上限超過でも、同じcodeIdで再試行できる表示を保つ', () => {
     expect(run(at('revoking', hidden), { type: 'failed', reason: 'rate-limited' })).toEqual(idle(hidden, 'rate-limited'));
   });

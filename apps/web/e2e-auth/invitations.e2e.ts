@@ -46,11 +46,17 @@ const issue = async (page: Page, name: 'コードを発行' | 'コードを再�
 /** 原値がBrowserの保存先・URL・履歴に残っていないことを確かめる（V19）。 */
 const expectNotPersisted = async (page: Page, context: BrowserContext, code: string) => {
   expect(page.url()).not.toContain(code);
-  const stored = await page.evaluate(async () => {
-    const databases = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
-    return JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, cookie: document.cookie, history: history.state, databases, caches: await caches.keys() });
-  });
-  expect(stored).not.toContain(code);
+  const stored = await page.evaluate(async () => ({
+    text: JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, cookie: document.cookie, history: history.state }),
+    // 画面はIndexedDBとCache Storageを使わないので、作られていないこと自体を確かめる（ADR §9のService Worker cacheを含む）。
+    databases: await indexedDB.databases(),
+    caches: await caches.keys(),
+    serviceWorkers: (await navigator.serviceWorker.getRegistrations()).length,
+  }));
+  expect(stored.text).not.toContain(code);
+  expect(stored.databases).toEqual([]);
+  expect(stored.caches).toEqual([]);
+  expect(stored.serviceWorkers).toBe(0);
   expect(JSON.stringify(await context.cookies())).not.toContain(code);
 };
 const axeViolations = async (page: Page) => {
@@ -231,7 +237,7 @@ test('期限に達したら原値を消し、待っている間に状態をPolli
   expect(names(requests.slice(before))).toEqual([]);
 });
 
-test('画面を離れると（pagehide・別画面への移動）原値を消し、「戻る」でも再表示しない', async ({ page, control }) => {
+test('画面を離れると（pagehide・別画面への移動）原値を消し、bfcacheや「戻る」で戻っても再表示しない', async ({ page, control }) => {
   await prepare(page, control);
   await login(page);
   await openInvitations(page);
@@ -241,6 +247,26 @@ test('画面を離れると（pagehide・別画面への移動）原値を消し
   await expect(codeValue(page)).toHaveCount(0);
   await expect(region(page)).toContainText('ここでは表示できません');
   expect(await page.content()).not.toContain(first.code);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+
+  // 発行の応答より先にbfcacheへ入ったら、後から届いた原値も表示しない。
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/graphql', async (route) => {
+    if ((route.request().postDataJSON() as { operationName?: unknown }).operationName === 'IssueRecipientCode') await released;
+    await route.continue();
+  });
+  const lateResponse = page.waitForResponse((r) => isOperation(r, 'IssueRecipientCode'));
+  await button(page, 'コードを再発行').click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  release();
+  const late = ((await (await lateResponse).json()) as { data: { issueRecipientCode: { code: string } } }).data.issueRecipientCode;
+  await expect(button(page, 'コードを再発行')).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(region(page)).toContainText('ここでは表示できません');
+  await expect(codeValue(page)).toHaveCount(0);
+  expect(await page.content()).not.toContain(late.code);
+  await page.unroute('**/graphql');
 
   const second = await issue(page, 'コードを再発行');
   await page.getByRole('link', { name: '共有割り勘 ホーム' }).click();
@@ -270,10 +296,14 @@ test('Sessionが失効していれば発行を送らずにログイン画面へ�
 });
 
 test('発行の上限を超えたら自動で再試行せず、60秒ほど待つよう案内する', async ({ page, control }) => {
+  test.setTimeout(90_000);
   const requests = recordGraphQL(page);
   await prepare(page, control);
   await login(page);
   await openInvitations(page);
+  // APIの予約はepoch分で区切る固定の窓（Actor別3回／分）なので、4回の発行が同じ窓に入るように始める。
+  const seconds = new Date().getUTCSeconds();
+  if (seconds > 40) await new Promise((resolve) => setTimeout(resolve, (61 - seconds) * 1000));
   await issue(page);
   await issue(page, 'コードを再発行');
   const third = await issue(page, 'コードを再発行');

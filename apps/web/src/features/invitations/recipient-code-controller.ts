@@ -66,8 +66,8 @@ export class RecipientCodeController {
 
   private dispatch(event: RecipientCodeEvent): void {
     const next = transition(this.state, event);
-    // 画面から外れた後に届いた発行結果は、原値を持たずに保つ。
-    const kept = this.attached || next.display.kind !== 'shown' ? next : { ...next, display: concealDisplay(next.display) };
+    // 画面から外れた後（unmount・bfcache）に届いた発行結果は、原値も発行の案内も持たずに保つ。
+    const kept = this.attached || next.display.kind !== 'shown' ? next : { ...next, display: concealDisplay(next.display), notice: 'none' as const };
     if (kept !== this.state) this.store.set(kept);
     this.syncExpiry();
   }
@@ -98,20 +98,15 @@ export class RecipientCodeController {
     return undefined;
   }
 
-  /** 画面に付ける。期限のTimerを置く。Reactの開発時の再実行で外した後にも、もう一度呼んでよい。 */
+  /** 画面に付ける。期限のTimerを置く。Reactの開発時の再実行やbfcacheからの復帰（`pageshow`）で外した後にも、もう一度呼んでよい。 */
   attach(): void {
     this.attached = true;
     this.syncExpiry();
   }
 
-  /** 画面から外す（unmount）。原値を消してTimerを止める。 */
+  /** 画面から外す（unmount・`pagehide`）。原値を消してTimerを止める。付け直すまでは状態確認をせず、届いた発行結果も原値なしで持つ。 */
   detach(): void {
     this.attached = false;
-    this.dispatch({ type: 'concealed' });
-  }
-
-  /** 画面離脱（`pagehide`）で原値を消す。bfcacheから戻っても原値は出ない。 */
-  conceal(): void {
     this.dispatch({ type: 'concealed' });
   }
 

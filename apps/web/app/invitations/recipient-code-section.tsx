@@ -35,16 +35,24 @@ export function RecipientCodeSection(props: Readonly<{
     const refresh = () => {
       if (document.visibilityState === 'visible') void controller.refresh();
     };
-    // bfcacheへ入る前に原値を消し、「戻る」で原値が再び出ないようにする。
-    const conceal = () => controller.conceal();
+    // bfcacheへ入る前に外して原値を消し、「戻る」で原値が再び出ないようにする。通信中に届いた発行結果も原値なしで持つ。
+    const hide = () => controller.detach();
+    // bfcacheから戻ったら付け直し、離れていた間の変化を確かめる。
+    const show = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      controller.attach();
+      void controller.refresh();
+    };
     controller.attach();
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
-    window.addEventListener('pagehide', conceal);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', show);
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('pagehide', conceal);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', show);
       controller.detach();
     };
   }, [controller]);

@@ -152,7 +152,8 @@ export const transition = (state: RecipientCodeViewState, event: RecipientCodeEv
     case 'revoke-succeeded':
       return settle({ kind: 'inactive' }, event.status === 'REVOKED' ? 'revoked' : 'already-inactive');
     case 'revoke-unknown':
-      return settle(display, 'revoke-unknown');
+      // 取消の通信中に期限に達していれば、再試行を案内せず期限切れとして伝える。
+      return settle(display, display.kind === 'issued' ? 'revoke-unknown' : 'expired');
     case 'failed':
       return settle(display, event.reason);
     case 'authentication-required':
