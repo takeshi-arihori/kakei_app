@@ -117,19 +117,21 @@ describe('招待コードの発行', () => {
   });
 
   it.each([
-    ['Session確認', { inspectSession: vi.fn().mockResolvedValue({ status: 'required' }) }, undefined],
-    ['発行', {}, { status: 'authentication-required' } as const],
-  ])('%sで未認証ならログイン画面へ移し、以後は送らない', async (_, overrides, issueResult) => {
+    ['Session確認', { inspectSession: vi.fn().mockResolvedValue({ status: 'required' }) }, undefined, 0],
+    ['発行', {}, { status: 'authentication-required' } as const, 1],
+  ])('%sで未認証ならログイン画面へ移し、以後は送らない', async (_, overrides, issueResult, issued) => {
     const { controller, client, dependencies } = setup(null, overrides);
     if (issueResult) client.issue.mockResolvedValueOnce(issueResult);
 
     await controller.issue();
     await controller.issue();
+    await controller.revoke();
     await controller.refresh();
 
     expect(dependencies.onAuthenticationRequired).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().phase).toBe('redirecting');
-    expect(client.issue.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(client.issue).toHaveBeenCalledTimes(issued);
+    expect(client.revoke).not.toHaveBeenCalled();
     expect(client.inspect).not.toHaveBeenCalled();
   });
 });
