@@ -149,15 +149,20 @@ main:focus-visible {
 
 .auth-title { margin: 0; font-size: clamp(2rem, 5vw, 3rem); line-height: 1.35; }
 .auth-intro { color: var(--muted); max-width: 40rem; }
-.auth-card, .group-create { max-width: 38rem; padding: clamp(1rem, 4vw, 2rem); margin-top: 2rem; border: 1px solid var(--line); border-radius: 1.2rem; background: white; }
-.auth-card h2, .group-create h2 { margin-top: 0; font-size: 1.4rem; }
-.auth-card button, .group-create button { min-height: 44px; padding: .7rem 1rem; margin: .5rem .5rem .5rem 0; border: 2px solid var(--accent); border-radius: .6rem; background: var(--accent); color: white; font: inherit; font-weight: 700; cursor: pointer; }
+.auth-card, .group-create, .recipient-code { max-width: 38rem; padding: clamp(1rem, 4vw, 2rem); margin-top: 2rem; border: 1px solid var(--line); border-radius: 1.2rem; background: white; }
+.auth-card h2, .group-create h2, .recipient-code h2 { margin-top: 0; font-size: 1.4rem; }
+.auth-card button, .group-create button, .recipient-code button { min-height: 44px; padding: .7rem 1rem; margin: .5rem .5rem .5rem 0; border: 2px solid var(--accent); border-radius: .6rem; background: var(--accent); color: white; font: inherit; font-weight: 700; cursor: pointer; }
 .auth-card button.secondary { color: var(--accent); background: white; }
-.auth-card button:disabled, .group-create button:disabled { opacity: .6; cursor: wait; }
-.auth-card button:focus-visible, .group-create button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+.auth-card button:disabled, .group-create button:disabled, .recipient-code button:disabled { opacity: .6; cursor: wait; }
+.auth-card button:focus-visible, .group-create button:focus-visible, .recipient-code button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .auth-note { margin-top: 1.5rem; font-size: .9rem; color: var(--muted); }
 .google-button { min-height: 44px; max-width: 100%; overflow-x: auto; margin: 1rem 0; zoom: 1.1; }
 .auth-actions { display: flex; flex-wrap: wrap; }
+
+.recipient-code-label { margin-bottom: .4rem; font-weight: 700; }
+/* 43文字の原値を区切らずに示し、320px幅・200%拡大でも横スクロールなしで折り返す。 */
+.recipient-code-value { display: block; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--paper); font-size: 1.15rem; line-height: 1.6; overflow-wrap: anywhere; word-break: break-all; user-select: all; }
+.recipient-code-note { font-size: .9rem; color: var(--muted); }
 
 .group-list { margin-top: 2.5rem; }
 .group-list h2 { font-size: 1.4rem; }
