@@ -118,6 +118,9 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@7.0.2
         version: typescript@7.0.2
+      axe-core:
+        specifier: 4.12.1
+        version: 4.12.1
       eslint:
         specifier: ^9
         version: 9.39.5(jiti@2.7.0)
