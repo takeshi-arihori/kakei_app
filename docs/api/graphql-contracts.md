@@ -83,7 +83,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)。能力は`createApp`の`recipientCodes`へ注入する（#338で開発Compositionだけが注入する）。通常mainは未注入で封鎖する
 - Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)（Fakeの能力）、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。専用leaseとRateの実PGは#330・#332、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)、Browserは#339の[`invitations.e2e.ts`](../../apps/web/e2e-auth/invitations.e2e.ts)
-- Web Client（#339）: `/invitations`のServer Componentが[`recipient-code-server.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-server.ts)（`server-only`）からServer間で送り、初期表示にする。画面へ戻ったとき（`visibilitychange`・focus）と発行の結果不明の後は、Browserが[`recipient-code-client.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-client.ts)から同一Originの`/graphql`へ送る。応答の検査は[`recipient-code-response.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-response.ts)
+- Web Client（#339）: `/invitations`のServer Componentが[`recipient-code-server.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-server.ts)（`server-only`）からServer間で送り、初期表示にする。画面へ戻ったとき（`visibilitychange`・focus・bfcacheからの`pageshow`）と発行の結果不明の後は、Browserが[`recipient-code-client.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-client.ts)から同一Originの`/graphql`へ送る。応答の検査は[`recipient-code-response.ts`](../../apps/web/src/features/invitations/graphql/recipient-code-response.ts)
 
 ## Mutation.issueRecipientCode
 
@@ -119,7 +119,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`recipient-code-resolvers.ts`](../../apps/api/src/presentation/graphql/recipient-code-resolvers.ts)、[`session-bound-operation.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.ts)
 - Test: [`recipient-code-graphql.spec.ts`](../../apps/api/src/presentation/graphql/recipient-code-graphql.spec.ts)、[`session-bound-operation.spec.ts`](../../apps/api/src/presentation/graphql/session-bound-operation.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Browserでの取消と結果不明の再試行は#339の[`invitations.e2e.ts`](../../apps/web/e2e-auth/invitations.e2e.ts)
-- Web Client（#339）: `issueRecipientCode`と同じClientから送る。押したときに原値を消してから送り、結果不明（`SERVICE_UNAVAILABLE`。Portの存在非開示の拒否を含む）では、同じ`codeId`での再試行と期限の時刻を案内する。「一時的」とは言わない
+- Web Client（#339）: `issueRecipientCode`と同じClientから送る。押したときに原値を消してから送り、結果不明（`SERVICE_UNAVAILABLE`。Portの存在非開示の拒否を含む）では、同じ`codeId`での再試行と期限の時刻を案内する。「一時的」とは言わない。取消の通信中に期限の時刻に達していれば、結果不明でも再試行を案内せず、期限切れとして伝える
 
 ## Mutation.createInvitationFromRecipientCode
 

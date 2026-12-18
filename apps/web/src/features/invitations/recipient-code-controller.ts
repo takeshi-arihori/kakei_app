@@ -159,7 +159,7 @@ export class RecipientCodeController {
   }
 
   /**
-   * focus・visibilitychangeで状態を確認し、古い表示を消す。Pollingはしない。
+   * focus・visibilitychange・bfcacheからの復帰（`pageshow`）で状態を確認し、古い表示を消す。Pollingはしない。
    * 実行中の確認は1つにまとめ、発行・取消より前に始めた確認の結果は捨てる。失敗では表示を変えない（未認証だけログインへ）。
    */
   async refresh(): Promise<void> {

@@ -237,7 +237,8 @@ test('期限に達したら原値を消し、待っている間に状態をPolli
   expect(names(requests.slice(before))).toEqual([]);
 });
 
-test('画面を離れると（pagehide・別画面への移動）原値を消し、bfcacheや「戻る」で戻っても再表示しない', async ({ page, control }) => {
+test('画面を離れると（pagehide・別画面への移動）原値を消し、bfcacheや「戻る」で戻っても再表示しない', async ({ page, control, context }) => {
+  const requests = recordGraphQL(page);
   await prepare(page, control);
   await login(page);
   await openInvitations(page);
@@ -247,7 +248,22 @@ test('画面を離れると（pagehide・別画面への移動）原値を消し
   await expect(codeValue(page)).toHaveCount(0);
   await expect(region(page)).toContainText('ここでは表示できません');
   expect(await page.content()).not.toContain(first.code);
+
+  // 離れている間に別のTabで取り消されたら、bfcacheから戻ったときに1回だけ状態を確かめて反映する。
+  const other = await context.newPage();
+  await other.goto('/invitations');
+  await button(other, 'コードを取り消す').click();
+  await expect(live(other)).toHaveText('コードを取り消しました。このコードはもう使えません。');
+  await other.close();
+  const beforeShow = requests.length;
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(region(page)).toContainText('使えるコードはありません。');
+  await expect(button(page, 'コードを発行')).toBeVisible();
+  expect(names(requests.slice(beforeShow))).toEqual(['MyRecipientCode']);
+
+  // bfcache以外のpageshow（通常の読込み）では状態を確かめない。直後の発行より前に状態確認が送られていないことで確かめる。
+  const beforeLoad = requests.length;
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
 
   // 発行の応答より先にbfcacheへ入ったら、後から届いた原値も表示しない。
   let release!: () => void;
@@ -257,12 +273,15 @@ test('画面を離れると（pagehide・別画面への移動）原値を消し
     await route.continue();
   });
   const lateResponse = page.waitForResponse((r) => isOperation(r, 'IssueRecipientCode'));
-  await button(page, 'コードを再発行').click();
+  await button(page, 'コードを発行').click();
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   release();
   const late = ((await (await lateResponse).json()) as { data: { issueRecipientCode: { code: string } } }).data.issueRecipientCode;
   await expect(button(page, 'コードを再発行')).toBeEnabled();
+  expect(names(requests.slice(beforeLoad))).toEqual(['IssueRecipientCode']);
+  const recheck = page.waitForResponse((r) => isOperation(r, 'MyRecipientCode'));
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await recheck;
   await expect(region(page)).toContainText('ここでは表示できません');
   await expect(codeValue(page)).toHaveCount(0);
   expect(await page.content()).not.toContain(late.code);

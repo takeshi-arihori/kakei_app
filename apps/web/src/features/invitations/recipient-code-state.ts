@@ -80,7 +80,7 @@ export type RecipientCodeEvent =
   | Readonly<{ /** 取消の結果不明（`unavailable-to-actor`の写像を含む）。同じ`codeId`で再試行できる。 */ type: 'revoke-unknown' }>
   | Readonly<{ /** 実行されなかった発行・取消。 */ type: 'failed'; /** 止まった理由。 */ reason: RecipientCodeRefusal }>
   | Readonly<{ /** 未認証。ログイン画面へ移す。 */ type: 'authentication-required' }>
-  | Readonly<{ /** focus・visibilitychangeの状態確認の結果。 */ type: 'refreshed'; /** 最新の状態。Recordがなければnull。 */ status: RecipientCodeStatus | null }>
+  | Readonly<{ /** focus・visibilitychange・bfcacheからの復帰の状態確認の結果。 */ type: 'refreshed'; /** 最新の状態。Recordがなければnull。 */ status: RecipientCodeStatus | null }>
   | Readonly<{ /** 期限のTimerの到達。 */ type: 'expired'; /** Timerを置いたときのコード。 */ codeId: string }>
   | Readonly<{ /** Clipboardへの書込みの成功。 */ type: 'copied' }>
   | Readonly<{ /** Clipboardへの書込みの失敗。 */ type: 'copy-failed' }>
