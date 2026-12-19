@@ -7,7 +7,8 @@
 - 承認記録: [Issue #246](https://github.com/takeshi-arihori/kakei_app/issues/246#issuecomment-7236898242)（Owner会話承認「推奨案をすべて採用する」。論点1〜11、5-audit、Rateの保存先S1。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない）
 - Amends: [招待コードのLifecycle・保護保存・原子的消費](invitation-code-lifecycle-and-protected-storage.md)（#233 R2の公開結果の項目）、[業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §1・§2・§5・§6）、[Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305 §2）、[Group Commandの本人性・認可・競合と再試行](group-management-command-authorization.md)（#36の非開示の境界）、[Googleログインと登録済み宛先への招待](google-login-and-registered-recipient-invitation.md)（#203の非開示の境界）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55 §2・§4・§7）
 - Supplements: #233 R5（後続の公開経路の具体化）、[Actor単位のGroup索引と存在非開示](group-actor-membership-index.md)（#306。同じWriterで2つ目の索引を保守する）、#36の版照合（受諾の事前認可を前に足すだけ）、ADR #55 §5と#305 §4（本人Pending一覧にSecurity auditを書かない）
-- Supplemented by: [使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338、2026-12-15。§10の開発Compositionへの接続を、開発用鍵Providerの用途、Migration、通常認証Storeのoption、招待Rate専用Poolと清掃として定める。通常mainの封鎖とProduction Gateは変えない）
+- Amended By: [Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331、2026-12-13。§2の「コード入力の結果」の項の文と§4の第2項: Ownerの画面は`myGroups`ではなく`group(groupId)`を取り直し、新しい`operationId`の`expectedVersion`は`GroupOverview.version`から取る。結果不明の再試行は最初の入力のまま同じ`operationId`で送る。§9: Ownerのコード入力dialogはGroup概要の画面から開く。§11の第2項とImplementation: Webのコード入力dialog〔#340〕はGroup概要画面〔#362〕を待つ。APIのコード入力とProduction有効化の前提は変えない）
+- Supplemented by: [使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338、2026-12-15。§10の開発Compositionへの接続を、開発用鍵Providerの用途、Migration、通常認証Storeのoption、招待Rate専用Poolと清掃として定める。通常mainの封鎖とProduction Gateは変えない）、[Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331、2026-12-13。§6の照合番号をOwnerの概要のPending一覧にも表示する。§11の第1項・残Risk・Open QuestionにあるOwnerの確認・取消を解消する。本人Pending一覧の表示項目は変えない）
 - Related: [認証HTTP・共有Rate limit・使い捨て開発Composition](authentication-http-and-development-boundary.md)（#218。S1なのでR-PRE-1・R-DATA-1は変えない）、[認証Dataの保護保存・原子的確定・復旧](authentication-protected-storage.md)（#212。Gateは維持する）、[GraphQL入口の制限](graphql-entry-hardening.md)（#293）、[Browserから見えるOriginを1つにする配置方針](single-browser-origin-deployment.md)（#302）、[招待・再参加](group-invitation-and-rejoin.md)（#52。7日・枠予約なし・本人受諾は変えない）、[使い捨て開発CompositionへのGroup Management](development-composition-group-management.md)（#307。開発Compositionの追補は#338の別ADR）
 - 実装: [#330](https://github.com/takeshi-arihori/kakei_app/issues/330)（このADRを同梱。credential handleと専用lease内のCSRF照合）、後続は[Implementation](#implementation)の#331〜#341。Epic [#202](https://github.com/takeshi-arihori/kakei_app/issues/202)
 - 詳細設計: [招待コード詳細設計](../security/invitation-code-lifecycle.md)（R1〜R5、IC-PRE／POST／INV／FAIL、V01〜V20）
@@ -272,14 +273,14 @@ type AcceptInvitationResult { groupId: ID! }
 | CSRFによる本人のRate予算の消費 | CSRFを予約より先に照合する | なし |
 | コードがURL・履歴・referrer・Logへ漏れる | GET禁止、POST Body、no-store、Yogaのlogging停止、WebでURL・Storageへ置かない | OSのClipboard履歴、画面共有、肩越しの覗き見 |
 | コードの横取り | 10分TTL、本人の取消・再発行、照合番号、宛先の受諾判断 | 照合番号を確かめずに受諾する宛先 |
-| 誤入力、偽の宛先 | Ownerが相手を確認して入力する運用、7日の期限 | Owner側の取消経路がない（#331まで） |
+| 誤入力、偽の宛先 | Ownerが相手を確認して入力する運用、7日の期限 | Owner側の取消経路がない（#331まで。#331の[Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)で解消し、実装は#358〜#362） |
 | コード有効性のoracle | `NOT_FOUND`へまとめる | `CONFLICT`と処理時間で有効性が分かる（コードを持つ者だけ） |
 | Groupの存在の列挙 | 非在籍・非宛先は索引miss→復号0→`NOT_FOUND` | 処理時間差がGroupの有無に依存しないことは検証で確かめる |
 | 発行の乱用、鍵Providerの資源枯渇 | Actor別3回／分、全体60回／分 | 多数のActor、Window境界のburst（最大2倍）、全体予算の巻き添え、Rate DBへの可用性依存、Peer別予算なし（#295） |
 | 二重の受諾・作成 | 原子的commitとoperationの照合 | なし |
 | 複数端末の古い表示 | `codeId`の照合と状態確認 | 状態確認までは古いコードが表示される |
 
-Open Question（このADRでは決めない）: 期限切れ索引行を次の書込より前に消す清掃、宛先の辞退、結果不明のまま再読込したときの次の入力が`NOT_FOUND`に見えること（#331で解消する）、Restore後のGM側Pendingと宛先索引の整合（#286、Production Gate）、退会の受付業務（Production Gate）、本人Pending一覧のSecurity audit（Production Security Gate）。
+Open Question（このADRでは決めない）: 期限切れ索引行を次の書込より前に消す清掃、宛先の辞退、結果不明のまま再読込したときの次の入力が`NOT_FOUND`に見えること（#331で解消する。[Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)のConsequences）、Restore後のGM側Pendingと宛先索引の整合（#286、Production Gate）、退会の受付業務（Production Gate）、本人Pending一覧のSecurity audit（Production Security Gate）。
 
 ## Implementation
 
@@ -360,7 +361,7 @@ Ruleや説明の記述は、そのRuleに当たるCodeとTestを変える差分�
 
 - Peer抽出（#295）が決まったとき: lease前のPeer別Rate（7B・7C）を再評価する。
 - Production Security Gate: 本人Pending一覧のSecurity audit（5-audit）、Rateの数値と全体予算、処理時間差、照合番号の運用を再評価する。
-- #331でGroup概要の読取契約を決めたとき: 一覧の表示項目、照合番号、Owner側の取消経路との関係を見直す。
+- #331でGroup概要の読取契約を決めたとき: 一覧の表示項目、照合番号、Owner側の取消経路との関係を見直す（見直した結論は[Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)の§14。本人Pending一覧の表示項目は変えない）。
 - 専用leaseの入口（`SessionBoundOperation`）やcredential handleを招待以外の操作へ使う要求が出たとき。
 - 宛先索引の期限切れ行が候補上限（50件）に近づく兆候、またはRate超過の実測で数値やWindowが合わないと分かったとき。
 - GMのRestore（#286）でGM側のPending Invitationと宛先索引の整合を決めるとき。

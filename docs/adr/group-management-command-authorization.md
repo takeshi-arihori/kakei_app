@@ -10,7 +10,7 @@
 - Accepted Date: 2026-09-08
 - Related ADR: [ADR #24](shared-expense-domain-boundaries.md)、[整合性境界Decision](group-management-consistency-boundary.md)
 - Amended By: [Group operation locatorとGroup IDの保存契約](group-operation-locator-and-group-id-contract.md)、[招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。そのGroupに自分宛てのPending招待がある非在籍の宛先に限り、受諾の`CONFLICT`と本人宛て一覧の最小項目を返す非開示の例外）
-- Supplemented by: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。受諾の版照合の前に、宛先索引による事前認可を足す。版照合をDomainの判定より先に行う順序は変えない）
+- Supplemented by: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。受諾の版照合の前に、宛先索引による事前認可を足す。版照合をDomainの判定より先に行う順序は変えない）、[Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331、2026-12-13。招待取消の公開経路で、版照合の前に`group_actor_access_index`による事前認可を足す。順序は変えない）
 - Analysis: [最初の実装境界](../domain/group-management-first-boundary.md)
 - Decision Check: 方針変更あり（認可・再試行方式を具体化する）
 - Relationship: ADR #24の未決詳細を補完する。本ADR自体はC1のSecurity ADR／充足証拠を代替しない。
