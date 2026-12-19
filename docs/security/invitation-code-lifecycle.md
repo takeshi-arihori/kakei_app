@@ -145,6 +145,8 @@ Restoreは[運用設計](../operations/invitation-code-retention-restore.md)に�
 
 公開APIのPath/Schema/数値Rate/公開Error、Groupの存在非開示、Pending一覧のread policyは[招待コードと本人宛てInvitationの公開契約](../adr/recipient-invitation-public-contract.md)（#246、2026-11-28 Accepted）が定める。処理時間差は均一化を約束せず計測を記録するだけとし、Proxy/IngressはProduction Gateに残る。専用leaseのCSRF照合とcredential handleは#330で実装済み。その契約の実装と実Security証拠（HTTP経由の実PGでのV19・V20と独立Security pass）が揃うまで、内部PortをHTTPへwireしない（最初の実接続は開発Compositionだけの#338で、[招待の開発Composition ADR](../adr/development-composition-recipient-invitation.md)に従う）。既存4認証HTTP APIの仕様変更やProduction有効化を本設計に含めない。
 
+Ownerが自分のGroupのPending招待を確認・取消する公開経路（Group概要の`group(groupId)`と`cancelInvitation`）は、[Group概要と招待取消の公開契約](../adr/group-overview-and-owner-invitation-cancel-contract.md)（#331、2026-12-13 Accepted）が定める。上の共有Rateは、招待コードの経路と宛先側の経路（#246 §7の6操作）に適用する。Owner側の概要・取消にはRateを掛けず、Production Gateで業務GraphQLのRateを決めるときに対象へ含める。取消は消費済みのコードを戻さない。
+
 ## Threat / Verification matrix
 
 実装Trace追補: [#239](https://github.com/takeshi-arihori/kakei_app/issues/239)は[専用Session lease/Scope契約](../../apps/api/src/shared/infrastructure/authentication/postgres/README.md#239-コード専用session-lease)を提供する。V02/V07/V13/V15のActor先行Lock、Session/コード参照再照合、最終期限、opaque消費/保存証跡/確定Response、未await/握り潰し/受付終了拒否、実PG2接続/rollback/commit不明/timeout/cancelを対象とする。登録GM準備/業務保存/コード消費Writerの正例は合成参加者であり、実GM Adapterとコード消費/Invitation/両Auditの業務atomicityは#242/#243で実証する。発行/取消Store本文は下記#240の追補に示す。#241のApplication契約は下記追補に示す。実GM保存/消費#242/#243、清掃/Restore#244/#245、公開契約#246と本番Gateは残る。

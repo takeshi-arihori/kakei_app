@@ -63,6 +63,20 @@
 - 障害: 鍵・復号・保存・COMMIT前後・ROLLBACKの障害でのrollback、Lockの解放、接続の破棄
 - `decide`: 例外の扱い、事前認可外の計画の拒否
 
+## #358 Group概要の読取
+
+[`PostgresGroupOverviewReader`](group-overview-reader.ts)が[Group概要と招待取消のADR](../../../../../../docs/adr/group-overview-and-owner-invitation-cancel-contract.md)§3の判定順2〜4に従い、Applicationの`GroupOverviewReadPort`を実装する。業務Poolの接続とTransactionの所有、認証Poolを扱わないことは#310の一覧と同じである。
+
+1. 型を迂回した入力を拒否し、コード入力の`loadForInvitation`と同じGroup単位の用途鍵（`actorAccessIndexDigestInput`、現行版のdigestだけ）で閲覧者のdigestを求める。空digest・不正な鍵版は照会せずに失敗する（missと誤って扱わない）。鍵Providerの待機中は接続を取らない。
+2. `group_actor_access_index`をそのGroupと閲覧者のdigestで照会する。missならGroup行をLockも復号もせず、commitして`NotIndexed`を返す。
+3. hitならGroupの保存行を`FOR SHARE`で固定し、`aggregate_version`／`access_policy_version`が保存の形かを確かめる。Lock待ちの間にGroup行が消えていれば（索引行もcascadeで消える）、復号せず`NotIndexed`にする。
+4. 同じ条件で索引を再照合する。消えていれば退出・Archive等との正常な競合として、復号せず、Alertもせずに`NotIndexed`にする。
+5. 既存の[共通Reader](group-read-repository.ts)で復号し、固定した版・Policy版と一致することを確かめ、commitしてからGroupと固定版を返す。operation locatorは読まない。
+
+Transactionの所有（失敗時のrollbackと、rollbackにも失敗した接続の破棄）と保存行の版の読取は、[`context-index-candidate-read.ts`](context-index-candidate-read.ts)の`runIndexReadTransaction`と`storedVersion`を使う。access索引はGroup単位の用途鍵でGroupIdを入力に含むので、Context単位の射影索引の共通Helper（`readLockedIndexedGroups`）は使わない。対象者の再認可、Clock、要約はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../group-overview-integrity-alert.ts)が固定の種別`GroupOverviewDeniedIndexHit`と`groupId`だけをCompositionの通知先へ渡す（一覧の`MyGroupListDeniedIndexHit`と区別する）。鍵Port・接続・SQL・Lock・復号・版の不一致は`Unavailable`にしてrollbackする。Lock timeout等のTransaction設定と開発Compositionへの接続は#361が持つ。Security auditは書かない（ADR 6A）。
+
+`test/group-overview-reader.integration.spec.ts`は実PostgreSQLで、索引miss（不在、非在籍、自分宛てのPendingだけ、退出済み、ArchivedのownerAtArchiveでない元参加者、別Groupの在籍者）での復号0と区別しない`NOT_FOUND`、missでは他接続のLockを待たないこと、Use Caseを通した7項目・保存済みの版・期限前のPendingだけの一覧（Closing・Archived・非Ownerは一覧なし）、2接続でのLock後の競合（退出・削除で復号0、Lock待ち後のcommit後の版と一覧、読取が先に固定したときの旧版と書込の待機）、索引の不整合時の通知、読取の前後で保存行と索引が変わらないこと、各障害の全体失敗と、読取とは別のSessionから見たLock解放を検証する。`group-overview-reader.spec.ts`は鍵の失敗・不正なdigestで接続を取らないこと、照会の順序、rollback失敗時の接続破棄を検証する。
+
 ## 認証Scopeへの参加
 
 [createEnlistedGroupRepository](enlisted-group-repository.ts)は、Compositionから`registerGroupParticipant`関数と必要なWriter/暗号/鍵Portだけを受ける。owner registry、Pool、接続取得、BEGIN/COMMIT/ROLLBACK/releaseを保持・公開しない。登録で返るquery/run/beginPlan/attestを非公開にし、Applicationへは[#241のPort](../../application/recipient-invitation-repository.ts)と保守診断だけを返す。

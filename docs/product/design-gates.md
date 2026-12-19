@@ -138,6 +138,6 @@ Issue #219は[UI契約](../security/google-authentication-ui.md)に従い、loca
 実装は[#330](https://github.com/takeshi-arihori/kakei_app/issues/330)〜[#341](https://github.com/takeshi-arihori/kakei_app/issues/341)へ分割し、依存はADRのImplementation節を正本とする。#330で専用lease内のCSRF照合とcredential handleを入れたが、公開APIとUIは未実装である。次のGateは残る。
 
 - 通常mainは招待の能力を注入せず封鎖する。内部PortのHTTP接続は、開発Compositionだけに接続する#338でHTTP経由の実PG検証（V19・V20）と独立Security passを得るまで行わない。#338が足す#307・#218の開発鍵Providerの追補ADRは、[招待の開発Composition ADR](../adr/development-composition-recipient-invitation.md)として2026-12-15に承認された（通常main・Productionへの接続は引き続き別Gate）。
-- Ownerが自分のGroupの招待を確認・取消する公開契約は[#331](https://github.com/takeshi-arihori/kakei_app/issues/331)で設計し、Production有効化の前に必須とする。
+- Ownerが自分のGroupの招待を確認・取消する公開契約は、[#331](https://github.com/takeshi-arihori/kakei_app/issues/331)の[ADR](../adr/group-overview-and-owner-invitation-cancel-contract.md)（2026-12-13 Accepted）が決めた。Group概要（`group(groupId)`）にOwner向けPending招待一覧を置き、公開経路専用の`cancelInvitation`で取り消す。実装は[#358](https://github.com/takeshi-arihori/kakei_app/issues/358)〜[#362](https://github.com/takeshi-arihori/kakei_app/issues/362)で、依存はそのADRのImplementation節を正本とする。#358〜#362のMergeはProduction有効化の前に必須とする。Webのコード入力dialog（#340）は、Group概要画面（#362）の後に着手する。
 - 本人Pending一覧のSecurity audit、Rateの数値と全体予算、処理時間差、ProductionのPeer抽出・Proxy・Ingress、Restore後のGM側Pendingと宛先索引の整合は、Production Security GateとProduction Gateに残る。
 - 既存Invitationの7日・本人受諾・枠予約なし、既存4認証APIとそのRate store、ADR #55／#212のGateは変えない。
