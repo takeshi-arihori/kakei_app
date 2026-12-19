@@ -51,7 +51,14 @@ const contextIndexTables: ReadonlySet<string> = new Set<ContextIndexTable>([
   'group_invitation_recipient_index',
 ]);
 
-const storedVersion = (value: string): number => {
+/**
+ * 保存行の版（`aggregate_version`・`access_policy_version`のtext表現）を読む。先頭0、0以下、
+ * safe integerを超える値は保存の契約に反するので受け付けない。
+ * @param value 保存行から読んだ版のtext表現。復号の前に検査する。
+ * @returns 検査を通った版（1以上のsafe integer）。
+ * @throws ContextIndexReadFailure 保存の形でない場合。
+ */
+export const storedVersion = (value: string): number => {
   if (!/^[1-9][0-9]*$/.test(value)) throw new ContextIndexReadFailure();
   const version = Number(value);
   if (!Number.isSafeInteger(version)) throw new ContextIndexReadFailure();
