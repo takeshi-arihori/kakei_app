@@ -63,7 +63,7 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 
 - `my-group-list-read-port.ts`の`MyGroupListReadPort.readCandidates`へ51件を要求する。Portは1 Transactionで索引のhitを`groupId`昇順に固定版で読み、版を確かめた`Group`をその版（#337の`version`）と一緒に、索引のhit数とともに返す。Lock後に自分の索引行が消えていたGroupは、退出等との競合として復号せずに除く（#306 2A）。障害は`Unavailable`にし、一部だけは返さない。
 - 索引のhitは認可の根拠にしない。ApplicationがArchived以外は自分のActive Participant、ArchivedはownerAtArchiveだけを許す述語で再認可し、否の候補は除いて`MyGroupListIntegrityAlertPort`へ`groupId`だけを通知する。Leftの旧Participantは対象にせず、再参加は新しいParticipantで判定する。
-- `createdAt`は`joinOrder = 1`の参加者の`joinedAt`から導出する。
+- `createdAt`は`joinOrder = 1`の参加者の`joinedAt`から導出する。対象者の述語と7項目の導出は、#358のGroup概要と共有する`use-cases/group-viewer-summary.ts`に置く（`viewerParticipantOf`、`summarizeForViewer`）。
 - `hasMore`は索引のhit数が51件あるかで決める（#306 2A）。Portが競合で除いた候補と、再認可で除外した候補も数え、続きがある可能性を隠さない。
 - Portの`Unavailable`・例外、hit数の不整合（要求件数の超過、返したGroup数より少ない、整数でない）、`groupId`の重複、`joinOrder = 1`の参加者がないGroup、通知の失敗は、一覧全体を`MyGroupListApplicationError('UNAVAILABLE')`にする。
 
@@ -111,3 +111,16 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - Errorのmessageと原因にActor・Group・Invitation・digestを含めない。Security auditとAlertは書かない（既存の受諾Commandと同じで、ADRはAlertを一覧だけに定める。#353のDecision Check）。
 
 `accept-recipient-invitation.spec.ts`はfake Portで入力検査、fingerprintの共有、判断の順序と写像、Clockの読取、再送、結果不明の照合を検証する。PostgreSQLの事前認可・Lock・競合は`test/recipient-invitation-acceptance.integration.spec.ts`で実PG検証する。GraphQL `acceptInvitation`での公開は#337、開発Compositionへの接続と`/graphql`経由の実PGは#338。
+
+## #358 Group概要のQuery
+
+[Group概要と招待取消のADR](../../../../../docs/adr/group-overview-and-owner-invitation-cancel-contract.md)の§1〜§3と契約ID GOのApplication側を、`use-cases/get-group-overview.ts`の`GroupOverviewQueryService.getGroupOverview`が実装する。入力は認証で確立した閲覧者と`groupId`だけで、結果は`myGroups`の1行と同じ7項目（`groupId`、`lifecycle`、`myRole`、`activeParticipantCount`、`createdAt`、`joinedAt`、`deleteEligibleAt`）、固定版の`version`、Owner向けPending招待一覧（`pendingInvitations`）である。参加者一覧、履歴、Close進捗、表示属性は返さない。
+
+- `group-overview-read-port.ts`の`GroupOverviewReadPort.readForViewer`は1 Transactionで、`group_actor_access_index`の照会（missなら復号せず`NotIndexed`）、`FOR SHARE`、同じTransactionでの索引の再照合（消えていれば復号せず`NotIndexed`）、復号と固定版の確認を行い、commitしてからGroupとその版を返す。障害は`Unavailable`にする。
+- 索引のhitは認可の根拠にしない。Portの後に、`myGroups`と同じ述語（Archived以外は自分のActive Participant、ArchivedはownerAtArchive）で再認可する。否なら`GroupOverviewIntegrityAlertPort`へ`groupId`だけを通知して`NOT_FOUND`にする。`NotIndexed`は通知せずに同じcode・messageの`NOT_FOUND`にし、不在と権限外を区別しない。
+- 再認可を通った後にClockを1回だけ読む。GroupがActiveで、閲覧者が現在Owner（`ownerParticipantId`が閲覧者のParticipant）のときだけ、`now < expiryAt`のPendingを`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。項目は`invitationId`、`invitedAt`（`createdAt`）、`expiresAt`（`expiryAt`）だけで、宛先・発行者は返さない。Owner譲渡前の招待も現在Ownerに出る。非Owner、Closing・Canceling、Archived（`myRole = Owner`でも）は`null`。
+- `version`と一覧は、Portが返した同じ固定版のGroupから作る。
+- Portの`Unavailable`・例外、契約違反（別の`groupId`、1以上の安全な整数でない版、未知の`kind`）、`joinOrder = 1`の参加者がないGroup、Clockと通知の失敗は、全体を`GroupOverviewApplicationError('UNAVAILABLE')`にする。元の例外は原因として保持せず、messageにActor・Group・digestを含めない。
+- 業務状態を変えない。ADR 6AによりSecurity auditとGMの招待Auditは書かない。
+
+`get-group-overview.spec.ts`はfake Port・Alert・Clockで対象者と7項目、Pending一覧の条件・期限の境界・並び・上限・`hasMore`・Owner譲渡、`NotIndexed`と再認可の否の区別、判定の順序、障害を検証する。PostgreSQLの事前認可・Lock・競合・復号0は`test/group-overview-reader.integration.spec.ts`で実PG検証する。入力の組立とGraphQL `group(groupId)`での公開は#360、開発Compositionへの接続は#361。
