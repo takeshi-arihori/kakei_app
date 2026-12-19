@@ -17,7 +17,7 @@ const publicError = (code: string, status = 200) =>
     { status },
   );
 
-describe('Group GraphQL応答の検査', () => {
+describe('Group GraphQL応答の検査（Transportの読取りは共通部品のSpec）', () => {
   it('契約どおりのmyGroupsを生成型の値として受け入れる', async () => {
     const archived = { ...summary, groupId: 'synthetic-group-2', lifecycle: 'ARCHIVED', myRole: 'OWNER', activeParticipantCount: 0, deleteEligibleAt: '2027-11-20T00:00:00.000Z' };
     const result = await readGroupGraphQLResponse(Response.json({ data: myGroups({ items: [summary, archived], hasMore: true }) }), parseMyGroups);
@@ -26,11 +26,6 @@ describe('Group GraphQL応答の検査', () => {
 
   it('空の一覧をErrorにしない', async () => {
     expect(await readGroupGraphQLResponse(Response.json({ data: myGroups({ items: [], hasMore: false }) }), parseMyGroups)).toEqual({ status: 'ok', value: { items: [], hasMore: false } });
-  });
-
-  it('GraphQL応答のmedia typeも受け入れる', async () => {
-    const response = new Response(JSON.stringify({ data: { createGroup: { groupId: 'synthetic-group' } } }), { headers: { 'Content-Type': 'application/graphql-response+json; charset=utf-8' } });
-    expect(await readGroupGraphQLResponse(response, parseCreateGroup)).toEqual({ status: 'ok', value: { groupId: 'synthetic-group' } });
   });
 
   it.each([
@@ -43,28 +38,10 @@ describe('Group GraphQL応答の検査', () => {
     ['SERVICE_UNAVAILABLE', 200, 'unavailable'],
     ['SERVICE_UNAVAILABLE', 503, 'unavailable'],
     ['NOT_FOUND', 200, 'unavailable'],
+    ['RATE_LIMITED', 200, 'unavailable'],
     ['UNKNOWN_CODE', 200, 'unavailable'],
-    ['constructor', 200, 'unavailable'],
-    ['__proto__', 200, 'unavailable'],
-    ['toString', 200, 'unavailable'],
-  ] as const)('公開Error %s（HTTP %i）を%sへ分類する', async (code, status, expected) => {
+  ] as const)('公開Error %s（HTTP %i）をGroupの表で%sへ分類する', async (code, status, expected) => {
     expect(await readGroupGraphQLResponse(publicError(code, status), parseCreateGroup)).toEqual({ status: expected });
-  });
-
-  it('dataとErrorが併存するときErrorを優先する', async () => {
-    const response = Response.json({ data: { createGroup: { groupId: 'synthetic-group' } }, errors: [{ message: 'x', extensions: { code: 'AUTHENTICATION_REQUIRED' } }] });
-    expect(await readGroupGraphQLResponse(response, parseCreateGroup)).toEqual({ status: 'authentication-required' });
-  });
-
-  it.each([
-    ['JSON以外', new Response('<html>bad gateway</html>', { headers: { 'Content-Type': 'text/html' } })],
-    ['壊れたJSON', new Response('{', { headers: { 'Content-Type': 'application/json' } })],
-    ['HTTP失敗でErrorなし', Response.json({ data: { createGroup: { groupId: 'synthetic-group' } } }, { status: 502 })],
-    ['errorsが配列でない', Response.json({ errors: {} })],
-    ['extensionsがない', Response.json({ errors: [{ message: 'x' }] })],
-    ['dataがない', Response.json({})],
-  ])('%sは結果不明として扱う', async (_, response) => {
-    expect(await readGroupGraphQLResponse(response, parseCreateGroup)).toEqual({ status: 'unavailable' });
   });
 
   it.each([

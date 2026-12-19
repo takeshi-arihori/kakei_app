@@ -35,6 +35,7 @@ export default function Home() {
       <p className="availability-note">利用開始の準備を進めています。</p>
       <Link className="home-link" href="/login">ログインへ進む</Link>
       <Link className="home-link" href="/groups">自分のグループを見る</Link>
+      <Link className="home-link" href="/invitations">招待コードを発行する</Link>
     </>
   );
 }

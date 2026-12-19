@@ -19,6 +19,8 @@ describe('共有割り勘の入口と共通外枠', () => {
     expect(html).toContain('ログインへ進む');
     expect(html).toContain('href="/groups"');
     expect(html).toContain('自分のグループを見る');
+    expect(html).toContain('href="/invitations"');
+    expect(html).toContain('招待コードを発行する');
   });
 
   it('日本語の外枠がRoute内容を単一の本文へ配置する', () => {

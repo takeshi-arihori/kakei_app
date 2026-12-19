@@ -1,3 +1,4 @@
+import { postBrowserGraphQL } from '../../../shared/graphql/business-graphql-browser';
 import { CREATE_GROUP_DOCUMENT } from './operations';
 import { parseCreateGroup, readGroupGraphQLResponse, type CreatedGroup, type GroupGraphQLResult } from './group-graphql-response';
 
@@ -20,15 +21,7 @@ export interface CreateGroupClient {
 export const createGroupClient = (fetcher: typeof fetch = fetch): CreateGroupClient => ({
   createGroup: async (operationId, csrfToken) => {
     try {
-      const response = await fetcher('/graphql', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(30_000),
-        headers: { 'Content-Type': 'application/json', 'X-Kakei-Request': '1', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ query: CREATE_GROUP_DOCUMENT, operationName: 'CreateGroup', variables: { input: { operationId } } }),
-      });
+      const response = await postBrowserGraphQL(fetcher, { document: CREATE_GROUP_DOCUMENT, operationName: 'CreateGroup', variables: { input: { operationId } } }, csrfToken);
       return await readGroupGraphQLResponse(response, parseCreateGroup);
     } catch {
       return { status: 'unavailable' };

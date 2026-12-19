@@ -128,8 +128,8 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 
 | 対象 | 今の利用 | 共通化する時機 |
 | --- | --- | --- |
-| 冪等Mutationの共通部品 | Group作成だけ | 2つ目のMutationを実装するときに抽出する。それまでは各Controllerが上の規約を守る |
-| GraphQL応答の読取り（`features/groups/graphql/group-graphql-response.ts`）とServer間送信（`features/groups/graphql/my-groups-server.ts`） | Groups Featureだけ | 業務GraphQLを使う2つ目のFeatureを実装するときに、`shared/graphql`へ移すかを共通化Ruleで判断する |
+| 冪等Mutationの共通部品 | Group作成だけ（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationを実装するときに抽出する。それまでは各Controllerが上の規約を守る |
+| 業務GraphQLの応答の読取り・Browserからの同一Origin送信・Server間送信 | GroupsとInvitations | #339で`shared/graphql`の`business-graphql-response.ts`・`business-graphql-browser.ts`・`business-graphql-server.ts`へ移した。公開Error codeの分類表と成功時の`data`の検査は、各Featureが持つ |
 
 ## アクセシビリティ・利用体験
 
