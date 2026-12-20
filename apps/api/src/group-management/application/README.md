@@ -104,7 +104,7 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 
 - 期待版が1以上の安全な整数でなければ、I/Oの前に`INVALID_EXPECTED_VERSION`にする。
 - fingerprintは内部Commandと共通の`acceptInvitationFingerprint`で作り、Actor内・全Command共通のnamespaceで再送とMismatchを判定する。内部Commandで保存した同じ内容の受諾も再送として返す。
-- `recipient-invitation-acceptance-port.ts`の`RecipientInvitationAcceptancePort.acceptAsRecipient`は1 Transactionで、成功再送の照合、宛先索引の照会（missなら復号せず`NotRecipient`）、`FOR UPDATE`と索引の再照会（missなら成功再送を再照合し、無ければ`NotRecipient`）、復号と固定版の確認を行い、Lock中に同期の`decide`を呼ぶ。
+- `recipient-invitation-acceptance-port.ts`の`RecipientInvitationAcceptancePort.acceptAsRecipient`は1 Transactionで、成功再送の照合、宛先索引の照会（missなら復号せず`NotRecipient`）、`FOR UPDATE`、同じTransactionでの成功再送の再照合（並行した同じoperationの成功へ収束させる）と索引の再照会（missなら`NotRecipient`）、復号と固定版の確認を行い、Lock中に同期の`decide`を呼ぶ。
 - `decide`は版の照合をDomainより前に置き（不一致は`CONFLICT`。#36の内部Commandと同じ順）、一致した場合だけParticipantIdとClockを1回ずつ得て、Domainの`acceptInvitation`で判断する。Groupが非Active、Invitationの不在・Pendingでない・期限切れ（`now >= expiryAt`）・他人宛て、Active Participantの上限（4人）、自分がすでにActive Participant、は`NOT_FOUND`にまとめる。ADRに列挙のない拒否（招待より前の時刻、ParticipantIdの衝突、Clock・ID生成の失敗）は`UNAVAILABLE`にする（#353のDecision Check）。
 - 宛先索引でhitしない者は、期待版が違っても`CONFLICT`ではなく`NOT_FOUND`にする。拒否は確定した失敗なので、結果不明の照合をしない。
 - Portの`Unavailable`・例外（COMMIT結果不明を含む）は、同じoperationの保存成功を`findOperation`で1回だけ照合する。見つかればその結果、別内容・別actionなら`OPERATION_MISMATCH`、無い・読めないなら`UNAVAILABLE`にする。新規処理は再実行しない。
@@ -124,3 +124,19 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - 業務状態を変えない。ADR 6AによりSecurity auditとGMの招待Auditは書かない。
 
 `get-group-overview.spec.ts`はfake Port・Alert・Clockで対象者と7項目、Pending一覧の条件・期限の境界・並び・上限・`hasMore`・Owner譲渡、`NotIndexed`と再認可の否の区別、判定の順序、障害を検証する。PostgreSQLの事前認可・Lock・競合・復号0は`test/group-overview-reader.integration.spec.ts`で実PG検証する。入力の組立とGraphQL `group(groupId)`での公開は#360、開発Compositionへの接続は#361。
+
+## #359 Ownerによる招待取消（公開経路）
+
+[Group概要と招待取消のADR](../../../../../docs/adr/group-overview-and-owner-invitation-cancel-contract.md)の§4と契約ID OCのApplication側を、`use-cases/cancel-owner-invitation.ts`の`OwnerInvitationCancellationService.cancel`が実装する。入力は認証で確立した操作者、`operationId`、`groupId`、`invitationId`、Group概要で得た期待版である。内部Commandの`GroupCommandService.cancelInvitation`はaccess索引で事前認可せず、非在籍者にもGroupを復号して`CONFLICT`を返すので、公開経路へ接続しない。
+
+- 期待版が1以上で、+1しても安全な整数でなければ、I/Oの前に`INVALID_EXPECTED_VERSION`にする（公開経路ではPresentationが先に`INVALID_INPUT`で拒否する。#360）。
+- fingerprintは内部Commandと共通の`cancelInvitationFingerprint`で作り、Actor内・全Command共通のnamespaceで再送とMismatchを判定する。内部Commandで保存した同じ内容の取消も再送として返す。
+- `owner-invitation-cancellation-port.ts`の`OwnerInvitationCancellationPort.cancelAsOwner`は1 Transactionで、成功再送の照合（hitすれば索引もGroupも見ずに返すので、Owner譲渡・退出の後も再送できる）、`group_actor_access_index`の照会（missなら復号せず`NotIndexed`）、`FOR UPDATE`、同じTransactionでの成功再送の再照合と索引の再照合（消えていれば復号せず`NotIndexed`）、復号と固定版の確認を行い、Lock中に同期の`decide`を呼ぶ。取消の成功後も自分の索引行は残るので、並行した同じoperationの取消はLock後の再送照合で先行した保存へ収束する。
+- `decide`は版の照合をDomainとClockより前に置き（不一致は`CONFLICT`。#36の内部Commandと同じ順）、一致した場合だけClockを1回読み、Domainの`cancelInvitation`で判断する。ADR §4の手順6の`NOT_CURRENT_OWNER`、`GROUP_NOT_ACTIVE`、`INVITATION_NOT_FOUND`、`INVITATION_NOT_PENDING`、`INVITATION_EXPIRED`（`now >= expiryAt`）は`NOT_FOUND`にまとめる。ADRに列挙のない拒否（`OWNER_MISSING`、招待より前の時刻等）とClockの失敗は`UNAVAILABLE`にする。Owner譲渡の後は、旧Ownerが作った招待も現在Ownerが取り消せる。
+- 保存計画は招待の`Cancelled`だけを変更にし、結果は`InvitationCancelled`。Domainが`accessPolicyVersion`を進め、宛先索引はState Writerが同じTransactionで置き換える。
+- access索引でhitしない者（不在、非在籍、Left、自分宛てのPendingだけの非在籍者、別Groupの在籍者）は、期待版が違っても`CONFLICT`ではなく`NOT_FOUND`にする。拒否は確定した失敗なので、結果不明の照合をしない。
+- 結果は`groupId`と`invitationId`だけで、`version`を返さない（成功再送で古い版が返るため。Clientは概要を取り直す）。
+- Portの`Unavailable`・例外（COMMIT結果不明を含む）は、同じoperationの保存成功を`findOperation`で1回だけ照合する。見つかればその結果、別内容・別actionなら`OPERATION_MISMATCH`、無い・読めないなら`UNAVAILABLE`にする。新規処理は再実行しない。
+- Errorのmessageと原因にActor・Group・Invitation・digestを含めない。ADR 6AによりSecurity auditとGMの招待Auditは書かず、ADR 5AによりRateも掛けない。取消は消費済みの招待コードを戻さない（OC-INV-2）。
+
+`cancel-owner-invitation.spec.ts`はfake Port・Clockで入力検査、fingerprintが内部Commandの保存するものと一致すること、判断の順序（版→Clock→Domain）と写像、保存計画、結果の形、再送、結果不明の照合を検証する。PostgreSQLの事前認可・Lock・競合・復号0は`test/owner-invitation-cancellation.integration.spec.ts`で実PG検証する。入力の組立とGraphQL `cancelInvitation`での公開は#360、開発Compositionへの接続は#361。
