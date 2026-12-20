@@ -8,10 +8,7 @@ import type {
   GroupOverviewReadPort,
   GroupOverviewReadResult,
 } from '../../application/group-overview-read-port.js';
-import {
-  actorAccessIndexDigestInput,
-  type GroupPolicyDigestPort,
-} from '../../application/group-policy-digest.js';
+import type { GroupPolicyDigestPort } from '../../application/group-policy-digest.js';
 import type { LoadedGroup } from '../../application/group-repository.js';
 import { ActorSubject, GroupId } from '../../domain/group.js';
 import {
@@ -19,21 +16,17 @@ import {
   runIndexReadTransaction,
   storedVersion,
 } from './context-index-candidate-read.js';
+import {
+  isGroupActorAccessIndexed,
+  prepareGroupActorAccessIndexLookup,
+  type GroupActorAccessIndexLookup,
+} from './group-actor-access-index.js';
 import { PostgresGroupReadRepository } from './group-read-repository.js';
 
 type LockedGroupRow = QueryResultRow & {
   aggregate_version: string;
   access_policy_version: string;
 };
-
-const keyVersionPattern = /^[A-Za-z0-9._:-]+$/;
-
-/** 索引の照会と、Lock後の再照合で同じ文を使う。PKが`(group_id, actor_digest)`なので高々1行。 */
-const ACCESS_INDEX_SQL = `SELECT 1
-  FROM group_actor_access_index
- WHERE group_id = $1
-   AND actor_digest = $2
-   AND digest_key_version = $3`;
 
 /**
  * Group概要のGroupを、`group_actor_access_index`で事前認可してから固定版で読む（#358、ADR
@@ -88,24 +81,14 @@ export class PostgresGroupOverviewReader implements GroupOverviewReadPort {
       return this.unavailable();
     }
 
-    let values: unknown[];
+    let lookup: GroupActorAccessIndexLookup;
     try {
-      // 鍵Providerの待機中に業務接続を占有しない。
-      const { digest, digestKeyVersion } =
-        await this.options.accessIndexDigests.digest(
-          actorAccessIndexDigestInput(groupId, actorSubject),
-        );
-      if (
-        !(digest instanceof Uint8Array) ||
-        digest.length === 0 ||
-        typeof digestKeyVersion !== 'string' ||
-        digestKeyVersion.length > 255 ||
-        !keyVersionPattern.test(digestKeyVersion)
-      ) {
-        // 不正なdigestで照会して、missと誤って扱わない。
-        return this.unavailable();
-      }
-      values = [groupId.value, Buffer.from(digest), digestKeyVersion];
+      // 鍵Providerの待機中に業務接続を占有しない。不正なdigestはmissと誤って扱わない。
+      lookup = await prepareGroupActorAccessIndexLookup(
+        this.options.accessIndexDigests,
+        groupId,
+        actorSubject,
+      );
     } catch {
       return this.unavailable();
     }
@@ -113,7 +96,7 @@ export class PostgresGroupOverviewReader implements GroupOverviewReadPort {
     const read = await runIndexReadTransaction(
       this.options.pool,
       async (client): Promise<LoadedGroup | null> => {
-        if (!indexed((await client.query(ACCESS_INDEX_SQL, values)).rows)) {
+        if (!(await isGroupActorAccessIndexed(client, lookup))) {
           return null;
         }
         const locked = await client.query<LockedGroupRow>(
@@ -133,7 +116,7 @@ export class PostgresGroupOverviewReader implements GroupOverviewReadPort {
         }
         const version = storedVersion(fixed.aggregate_version);
         const accessPolicyVersion = storedVersion(fixed.access_policy_version);
-        if (!indexed((await client.query(ACCESS_INDEX_SQL, values)).rows)) {
+        if (!(await isGroupActorAccessIndexed(client, lookup))) {
           // 並行の変更との正常な競合。復号せず、Alertもしない。
           return null;
         }
@@ -184,14 +167,3 @@ export class PostgresGroupOverviewReader implements GroupOverviewReadPort {
     return Object.freeze({ kind: 'Unavailable' });
   }
 }
-
-/**
- * 索引の照会結果を判定する。PKにより高々1行なので、2行以上は保存の契約違反として失敗させる。
- * @throws ContextIndexReadFailure 2行以上の場合。
- */
-const indexed = (rows: readonly unknown[]): boolean => {
-  if (rows.length > 1) {
-    throw new ContextIndexReadFailure();
-  }
-  return rows.length === 1;
-};
