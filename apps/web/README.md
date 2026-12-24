@@ -9,12 +9,15 @@ Repository rootから実行します。
 ```bash
 pnpm -C apps/web dev
 pnpm -C apps/web lint
+pnpm -C apps/web format
 pnpm -C apps/web typecheck
 pnpm -C apps/web test
 pnpm -C apps/web build
 ```
 
 開発Serverは<http://localhost:3000>で起動します。
+
+`lint`はPrettierの整形も検査します（設定は[`.prettierrc`](.prettierrc)で、APIと同じ内容）。違反は`format`または`lint:fix`で直します。1回で収束しないFileがまれにあるので、`lint`が失敗したらもう一度実行します。生成物の`src/shared/graphql/generated.ts`と`next-env.d.ts`は[`.prettierignore`](.prettierignore)で対象から外します。CSSとJSONは、APIと同じく検査しません。
 
 ## Googleログイン
 

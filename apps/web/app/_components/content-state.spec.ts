@@ -15,11 +15,13 @@ describe('Route内容の状態表示', () => {
   });
 
   it('空集合が確定した呼出し元の説明を表示し、Error扱いしない', () => {
-    const html = renderToStaticMarkup(createElement(ContentState, {
-      kind: 'empty',
-      title: '表示する内容はありません',
-      description: '条件を変更して確認してください。',
-    }));
+    const html = renderToStaticMarkup(
+      createElement(ContentState, {
+        kind: 'empty',
+        title: '表示する内容はありません',
+        description: '条件を変更して確認してください。',
+      }),
+    );
     expect(html).toContain('<h1>表示する内容はありません</h1>');
     expect(html).toContain('条件を変更して確認してください。');
     expect(html).not.toMatch(/role="(?:alert|status)"/);

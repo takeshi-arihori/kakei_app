@@ -5,11 +5,28 @@ const failures = {
   INVALID_REQUEST: { status: 405, message: 'Requestを処理できません。' },
   SERVICE_UNAVAILABLE: { status: 503, message: '現在処理できません。' },
 } as const;
-const hopByHop = ['host', 'connection', 'keep-alive', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'proxy-authorization', 'proxy-authenticate'];
+const hopByHop = [
+  'host',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'te',
+  'trailer',
+  'upgrade',
+  'proxy-authorization',
+  'proxy-authenticate',
+];
 
 const failure = (code: keyof typeof failures) =>
   Response.json(
-    { errors: [{ message: failures[code].message, extensions: { code, requestId: randomUUID() } }] },
+    {
+      errors: [
+        {
+          message: failures[code].message,
+          extensions: { code, requestId: randomUUID() },
+        },
+      ],
+    },
     {
       status: failures[code].status,
       headers: {
@@ -22,7 +39,8 @@ const failure = (code: keyof typeof failures) =>
 
 const proxy = async (request: Request): Promise<Response> => {
   if (request.method !== 'POST') return failure('INVALID_REQUEST');
-  if (process.env.NODE_ENV !== 'development') return failure('SERVICE_UNAVAILABLE');
+  if (process.env.NODE_ENV !== 'development')
+    return failure('SERVICE_UNAVAILABLE');
   try {
     const headers = new Headers(request.headers);
     for (const name of hopByHop) headers.delete(name);
@@ -38,10 +56,16 @@ const proxy = async (request: Request): Promise<Response> => {
     };
     const upstream = await fetch('http://127.0.0.1:3001/graphql', init);
     // GraphQLはCookieを発行・削除しない（#304 §5）。Set-Cookieを含め、許可外Headerは返さない。
-    const responseHeaders = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    const responseHeaders = new Headers({
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
     const contentType = upstream.headers.get('content-type');
     if (contentType !== null) responseHeaders.set('Content-Type', contentType);
-    return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
   } catch {
     // Framework既定proxyのURL/例外Logを避け、接続障害も固定の公開Errorで返す。
     return failure('SERVICE_UNAVAILABLE');

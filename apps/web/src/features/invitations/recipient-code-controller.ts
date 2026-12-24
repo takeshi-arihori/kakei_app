@@ -1,8 +1,17 @@
 import { ExternalStore } from '../../shared/lib/external-store';
-import type { AuthenticationResult, AuthenticationSession } from '../authentication/authentication-client';
+import type {
+  AuthenticationResult,
+  AuthenticationSession,
+} from '../authentication/authentication-client';
 import type { RecipientCodeClient } from './graphql/recipient-code-client';
 import type { RecipientCodeStatus } from './graphql/recipient-code-response';
-import { concealDisplay, initialRecipientCodeState, transition, type RecipientCodeEvent, type RecipientCodeViewState } from './recipient-code-state';
+import {
+  concealDisplay,
+  initialRecipientCodeState,
+  transition,
+  type RecipientCodeEvent,
+  type RecipientCodeViewState,
+} from './recipient-code-state';
 
 /** `/auth/session`の非延長inspect結果。MutationのCSRF Tokenを得るためだけに使う。 */
 export type SessionInspection = AuthenticationResult<AuthenticationSession>;
@@ -56,9 +65,11 @@ export class RecipientCodeController {
   /** @returns 現在の表示状態。表示中の原値を含むので、Viewへ渡す以外に使わない。 */
   readonly getSnapshot = (): RecipientCodeViewState => this.store.getSnapshot();
   /** @returns SSR中とHydration中の、原値を持たない初期状態。 */
-  readonly getServerSnapshot = (): RecipientCodeViewState => this.store.getServerSnapshot();
+  readonly getServerSnapshot = (): RecipientCodeViewState =>
+    this.store.getServerSnapshot();
   /** @param listener 表示の更新先。 @returns 購読の解除。 */
-  readonly subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener);
+  readonly subscribe = (listener: () => void): (() => void) =>
+    this.store.subscribe(listener);
 
   private get state(): RecipientCodeViewState {
     return this.store.getSnapshot();
@@ -67,21 +78,39 @@ export class RecipientCodeController {
   private dispatch(event: RecipientCodeEvent): void {
     const next = transition(this.state, event);
     // 画面から外れた後（unmount・bfcache）に届いた発行結果は、原値も発行の案内も持たずに保つ。
-    const kept = this.attached || next.display.kind !== 'shown' ? next : { ...next, display: concealDisplay(next.display), notice: 'none' as const };
+    const kept =
+      this.attached || next.display.kind !== 'shown'
+        ? next
+        : {
+            ...next,
+            display: concealDisplay(next.display),
+            notice: 'none' as const,
+          };
     if (kept !== this.state) this.store.set(kept);
     this.syncExpiry();
   }
 
   private syncExpiry(): void {
     const { display } = this.state;
-    const target = this.attached && (display.kind === 'shown' || display.kind === 'issued') ? display : undefined;
+    const target =
+      this.attached && (display.kind === 'shown' || display.kind === 'issued')
+        ? display
+        : undefined;
     const key = target && `${target.codeId}/${target.expiresAt}`;
     if (key === this.expiry?.key) return;
     this.expiry?.cancel();
     this.expiry = undefined;
     if (target === undefined || key === undefined) return;
-    const delay = Math.max(0, Date.parse(target.expiresAt) - this.dependencies.now());
-    this.expiry = { key, cancel: this.dependencies.schedule(delay, () => this.dispatch({ type: 'expired', codeId: target.codeId })) };
+    const delay = Math.max(
+      0,
+      Date.parse(target.expiresAt) - this.dependencies.now(),
+    );
+    this.expiry = {
+      key,
+      cancel: this.dependencies.schedule(delay, () =>
+        this.dispatch({ type: 'expired', codeId: target.codeId }),
+      ),
+    };
   }
 
   private redirect(): void {
@@ -94,7 +123,12 @@ export class RecipientCodeController {
     const session = await this.dependencies.inspectSession();
     if (session.status === 'ok') return session.value.csrfToken;
     if (session.status === 'required') this.redirect();
-    else this.dispatch({ type: 'failed', reason: session.status === 'limited' ? 'rate-limited' : 'session-unavailable' });
+    else
+      this.dispatch({
+        type: 'failed',
+        reason:
+          session.status === 'limited' ? 'rate-limited' : 'session-unavailable',
+      });
     return undefined;
   }
 
@@ -118,13 +152,16 @@ export class RecipientCodeController {
     const csrfToken = await this.csrfToken();
     if (csrfToken === undefined) return;
     const result = await this.dependencies.client.issue(csrfToken);
-    if (result.status === 'ok') this.dispatch({ type: 'issue-succeeded', issued: result.value });
+    if (result.status === 'ok')
+      this.dispatch({ type: 'issue-succeeded', issued: result.value });
     else if (result.status === 'authentication-required') this.redirect();
-    else if (result.status !== 'unavailable') this.dispatch({ type: 'failed', reason: result.status });
+    else if (result.status !== 'unavailable')
+      this.dispatch({ type: 'failed', reason: result.status });
     else {
       this.dispatch({ type: 'issue-unknown' });
       const checked = await this.dependencies.client.inspect();
-      if (checked.status === 'ok') this.dispatch({ type: 'issue-confirmed', status: checked.value });
+      if (checked.status === 'ok')
+        this.dispatch({ type: 'issue-confirmed', status: checked.value });
       else if (checked.status === 'authentication-required') this.redirect();
       else this.dispatch({ type: 'issue-unconfirmed' });
     }
@@ -133,16 +170,22 @@ export class RecipientCodeController {
   /** 表示中または発行済みのコードを取り消す。結果不明なら次の押下で同じ`codeId`を送る。 */
   async revoke(): Promise<void> {
     const { display, phase } = this.state;
-    if (phase !== 'idle' || (display.kind !== 'shown' && display.kind !== 'issued')) return;
+    if (
+      phase !== 'idle' ||
+      (display.kind !== 'shown' && display.kind !== 'issued')
+    )
+      return;
     const { codeId } = display;
     this.generation++;
     this.dispatch({ type: 'revoke-requested' });
     const csrfToken = await this.csrfToken();
     if (csrfToken === undefined) return;
     const result = await this.dependencies.client.revoke(codeId, csrfToken);
-    if (result.status === 'ok') this.dispatch({ type: 'revoke-succeeded', status: result.value });
+    if (result.status === 'ok')
+      this.dispatch({ type: 'revoke-succeeded', status: result.value });
     else if (result.status === 'authentication-required') this.redirect();
-    else if (result.status === 'unavailable') this.dispatch({ type: 'revoke-unknown' });
+    else if (result.status === 'unavailable')
+      this.dispatch({ type: 'revoke-unknown' });
     else this.dispatch({ type: 'failed', reason: result.status });
   }
 
@@ -163,13 +206,15 @@ export class RecipientCodeController {
    * 実行中の確認は1つにまとめ、発行・取消より前に始めた確認の結果は捨てる。失敗では表示を変えない（未認証だけログインへ）。
    */
   async refresh(): Promise<void> {
-    if (this.refreshing || !this.attached || this.state.phase !== 'idle') return;
+    if (this.refreshing || !this.attached || this.state.phase !== 'idle')
+      return;
     this.refreshing = true;
     const generation = this.generation;
     try {
       const result = await this.dependencies.client.inspect();
       if (generation !== this.generation || this.state.phase !== 'idle') return;
-      if (result.status === 'ok') this.dispatch({ type: 'refreshed', status: result.value });
+      if (result.status === 'ok')
+        this.dispatch({ type: 'refreshed', status: result.value });
       else if (result.status === 'authentication-required') this.redirect();
     } finally {
       this.refreshing = false;

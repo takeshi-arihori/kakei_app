@@ -15,8 +15,14 @@ export default async function GroupsPage() {
   if (result.status === 'authentication-required') redirect('/login');
   if (result.status !== 'ok')
     return (
-      <ContentState kind="unavailable" title="グループを表示できません" description="現在、グループの一覧を取得できません。時間をおいて、もう一度お試しください。">
-        <Link className="home-link" href="/groups">再読み込み</Link>
+      <ContentState
+        kind="unavailable"
+        title="グループを表示できません"
+        description="現在、グループの一覧を取得できません。時間をおいて、もう一度お試しください。"
+      >
+        <Link className="home-link" href="/groups">
+          再読み込み
+        </Link>
       </ContentState>
     );
   return (
