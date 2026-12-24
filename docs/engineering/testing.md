@@ -129,6 +129,8 @@ CIは `pnpm check` のBuild後、Chromiumを `playwright install --with-deps chr
 
 開発依存 `axe-core` は4.12.1に固定する（#339）。業務journeyのE2Eで`page.addScriptTag`により注入し、WCAG 2.x A／AAの自動検査に使う。`apps/web`の`app`・`src`からはImportせず、Production Bundleに入らない。Lockfileは`eslint-plugin-jsx-a11y`経由で解決済みの同じ版を参照するだけで、ほかの解決を変えない。公式の[README](https://github.com/dequelabs/axe-core#readme)、[Release Notes（v4.12.1は型定義の修正だけ）](https://github.com/dequelabs/axe-core/releases/tag/v4.12.1)、[MPL-2.0 License](https://github.com/dequelabs/axe-core/blob/develop/LICENSE)、[Security Advisories](https://github.com/dequelabs/axe-core/security/advisories)とGitHub Advisory Databaseを2026-12-18に確認。公開Advisoryの掲載なし。install系のscriptはない。axeの結果は自動検査で見つかる違反だけで、WCAG適合の証明にはならない。
 
+開発依存 `prettier`・`eslint-plugin-prettier`・`eslint-config-prettier` は、APIと同じ版範囲でWebにも追加した（#296）。Lockfileは、APIで解決済みの同じ版（3.9.5、5.5.6、10.1.8）を参照するだけで、新しいPackageを増やさない。Sourceの整形とlintだけに使い、Production Bundleに入らない。2026-12-24にGitHub Advisory Databaseを確認。[GHSA-f29h-pxvx-f335](https://github.com/advisories/GHSA-f29h-pxvx-f335)（悪意あるCodeの混入）の対象版は`eslint-config-prettier` 10.1.6〜10.1.7等で、解決済みの版と、推移的依存の`synckit`・`@pkgr/core`の版は該当しない。範囲指定は対象版を含みうるので、更新時はLockfileの版を確認する。
+
 ## 完了条件
 
 - RequirementとDone Criteriaの各項目がTestまたは明示的な検証へTraceできる。
