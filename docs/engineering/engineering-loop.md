@@ -295,6 +295,8 @@ Self Reviewと最終検証後、`implement-github-task`が最新評価対象を�
 
 入力／結果契約、実効read-only、修正上限、停止条件、Evidenceは[独立Review](implementation-review.md)を正本とする。
 
+依存更新のBot PRは、起動するRoleと時機が異なる。[依存更新のBot PR](delivery-workflow.md#依存更新のbot-pr)に従う。
+
 - 全員pass: 最新対象でFinding／不足Evidenceがないことを確認しI6へ進む。
 - fail: 親がFindingを元Evidence付きで統合し、Scope内の最小修正、Test／QA、Self Reviewを行う。`fail`したRoleが修正差分を再評価し、最後に未確認のRoleが差分を確認する。
 - blockedまたは上限到達: 依存Deliveryを停止し、原因・未解決Finding・再現／検証結果・残Riskを報告する。未承認DecisionやScope外要求はPlanningへ戻す。

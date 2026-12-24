@@ -24,6 +24,15 @@
 
 `implement-github-task`が対象の固定、起動、結果の集計、GitHub Lifecycleを担当する。`feature-development`がScope内修正、Test／QA、Self Reviewを担当する。`code-review`はSelf Reviewであり、独立Reviewerの代替ではない。親だけがCode／文書／Git／GitHubを変更する。Reviewer同士の結果交換は禁止する。
 
+### 依存更新のBot PRの例外
+
+[依存更新のBot PR](delivery-workflow.md#依存更新のbot-pr)の条件をすべて満たすPRには、次を適用する。ほかは本文書のとおりとする。
+
+- 起動するRoleは`security-reviewer`だけとする。時機は、利用者がMergeを依頼した後とする。`security-reviewer`は、PRが条件に合うことも確認し、合わなければ`fail`とする。
+- ReviewInputのTask Issue本文・Done Criteriaは上の条件と[ADR](../adr/dependency-update-automation.md)、Self Reviewは親の確認結果で代える。加えて、更新する各版の公開日を渡す。
+- `fail`の場合、親はBot PRを修正しない。通常のTaskへ切り替える。
+- Evidenceの記録先はPR Commentとする。省いたRoleと理由、実効read-onlyの確認結果も書く。
+
 ## ReviewInput
 
 親は各Reviewerへ次を渡す。Reviewerは書込みできないがRepositoryを読めるので、変更Fileの本文や適用docsは渡さず、自身で読ませる。
