@@ -3,14 +3,21 @@
  * 失敗の分類（`F`）は各Featureが公開Error codeから決め、対応のないcodeと契約外の応答は`unavailable`にする。
  */
 export type BusinessGraphQLResult<T, F extends string> =
-  | Readonly<{ /** 契約どおりの応答。 */ status: 'ok'; /** Featureが検査した値。 */ value: T }>
-  | Readonly<{ /** 失敗の分類。`unavailable`は結果不明・障害・想定外の応答。 */ status: F | 'unavailable' }>;
+  | Readonly<{
+      /** 契約どおりの応答。 */ status: 'ok';
+      /** Featureが検査した値。 */ value: T;
+    }>
+  | Readonly<{
+      /** 失敗の分類。`unavailable`は結果不明・障害・想定外の応答。 */ status:
+        F | 'unavailable';
+    }>;
 
 /**
  * @param value 未検証の値。
  * @returns 配列とnullを除くObjectならtrue。
  */
-export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * APIはRFC 3339 UTC（ミリ秒）で時刻を返す（#305 §2、#246 §2）。存在しない日付はDateの往復で除く。
@@ -18,7 +25,10 @@ export const isRecord = (value: unknown): value is Record<string, unknown> => ty
  * @returns `YYYY-MM-DDTHH:mm:ss.sssZ`の実在する時刻ならtrue。
  */
 export const isUtcTimestamp = (value: unknown): value is string =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+  !Number.isNaN(Date.parse(value)) &&
+  new Date(value).toISOString() === value;
 
 /**
  * 業務GraphQLの応答を、公開Error code（#304 §5）だけに基づいて分類する。
@@ -33,8 +43,16 @@ export const readBusinessGraphQLResponse = async <T, F extends string>(
   parse: (data: unknown) => T | undefined,
   codes: Readonly<Record<string, F>>,
 ): Promise<BusinessGraphQLResult<T, F>> => {
-  const mediaType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  if (mediaType !== 'application/json' && mediaType !== 'application/graphql-response+json') return { status: 'unavailable' };
+  const mediaType = response.headers
+    .get('content-type')
+    ?.split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (
+    mediaType !== 'application/json' &&
+    mediaType !== 'application/graphql-response+json'
+  )
+    return { status: 'unavailable' };
   let payload: unknown;
   try {
     payload = await response.json();
@@ -44,13 +62,24 @@ export const readBusinessGraphQLResponse = async <T, F extends string>(
   if (!isRecord(payload)) return { status: 'unavailable' };
   if ('errors' in payload) {
     const { errors } = payload;
-    if (!Array.isArray(errors) || errors.length === 0) return { status: 'unavailable' };
+    if (!Array.isArray(errors) || errors.length === 0)
+      return { status: 'unavailable' };
     const first: unknown = errors[0];
-    const code = isRecord(first) && isRecord(first.extensions) ? first.extensions.code : undefined;
+    const code =
+      isRecord(first) && isRecord(first.extensions)
+        ? first.extensions.code
+        : undefined;
     // Prototype名（`constructor`・`__proto__`等）を分類へ混ぜないよう、自身のKeyだけを引く。
-    return { status: typeof code === 'string' && Object.hasOwn(codes, code) ? codes[code] : 'unavailable' };
+    return {
+      status:
+        typeof code === 'string' && Object.hasOwn(codes, code)
+          ? codes[code]
+          : 'unavailable',
+    };
   }
   if (response.status !== 200) return { status: 'unavailable' };
   const value = parse(payload.data);
-  return value === undefined ? { status: 'unavailable' } : { status: 'ok', value };
+  return value === undefined
+    ? { status: 'unavailable' }
+    : { status: 'ok', value };
 };

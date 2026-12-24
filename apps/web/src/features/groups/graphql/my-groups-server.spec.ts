@@ -1,14 +1,33 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadMyGroups } from './my-groups-server';
 
-const list = { items: [{ groupId: 'synthetic-group', lifecycle: 'ACTIVE', myRole: 'OWNER', activeParticipantCount: 1, createdAt: '2026-11-20T01:02:03.004Z', joinedAt: '2026-11-20T01:02:03.004Z', deleteEligibleAt: null }], hasMore: false };
-const ok = () => vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: { myGroups: list } }));
+const list = {
+  items: [
+    {
+      groupId: 'synthetic-group',
+      lifecycle: 'ACTIVE',
+      myRole: 'OWNER',
+      activeParticipantCount: 1,
+      createdAt: '2026-11-20T01:02:03.004Z',
+      joinedAt: '2026-11-20T01:02:03.004Z',
+      deleteEligibleAt: null,
+    },
+  ],
+  hasMore: false,
+};
+const ok = () =>
+  vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ data: { myGroups: list } }));
 
 describe('自分のGroup一覧のServer間Query', () => {
   it('Session Cookie 1つだけ・X-Kakei-Request・JSONを付け、Originを付けずno-storeで固定loopbackへ送る', async () => {
     const fetcher = ok();
 
-    const result = await loadMyGroups('g_state={"i_l":0}; kakei_dev_auth_session=synthetic-session; theme=dark', { mode: 'development', fetcher });
+    const result = await loadMyGroups(
+      'g_state={"i_l":0}; kakei_dev_auth_session=synthetic-session; theme=dark',
+      { mode: 'development', fetcher },
+    );
 
     expect(result).toEqual({ status: 'ok', value: list });
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -18,32 +37,75 @@ describe('自分のGroup一覧のServer間Query', () => {
     expect(init?.cache).toBe('no-store');
     expect(init?.redirect).toBe('manual');
     const headers = new Headers(init?.headers);
-    expect([...headers.keys()].sort()).toEqual(['content-type', 'cookie', 'x-kakei-request']);
-    expect(headers.get('cookie')).toBe('kakei_dev_auth_session=synthetic-session');
+    expect([...headers.keys()].sort()).toEqual([
+      'content-type',
+      'cookie',
+      'x-kakei-request',
+    ]);
+    expect(headers.get('cookie')).toBe(
+      'kakei_dev_auth_session=synthetic-session',
+    );
     expect(headers.get('x-kakei-request')).toBe('1');
     expect(headers.get('content-type')).toBe('application/json');
-    expect(JSON.parse(String(init?.body))).toEqual({ query: expect.stringContaining('query MyGroups'), operationName: 'MyGroups' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      query: expect.stringContaining('query MyGroups'),
+      operationName: 'MyGroups',
+    });
   });
 
   it('開発Session Cookieがなければ送らず未認証にする（Cookieの選別は共通のServer間送信のSpec）', async () => {
     const fetcher = ok();
-    expect(await loadMyGroups('theme=dark', { mode: 'development', fetcher })).toEqual({ status: 'authentication-required' });
+    expect(
+      await loadMyGroups('theme=dark', { mode: 'development', fetcher }),
+    ).toEqual({ status: 'authentication-required' });
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('development以外ではAPIへ接続しない', async () => {
     const fetcher = ok();
-    expect(await loadMyGroups('kakei_dev_auth_session=synthetic-session', { mode: 'production', fetcher })).toEqual({ status: 'unavailable' });
+    expect(
+      await loadMyGroups('kakei_dev_auth_session=synthetic-session', {
+        mode: 'production',
+        fetcher,
+      }),
+    ).toEqual({ status: 'unavailable' });
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('AUTHENTICATION_REQUIREDを未認証として返す', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ errors: [{ message: 'ログインが必要です。', extensions: { code: 'AUTHENTICATION_REQUIRED', requestId: '00000000-0000-4000-8000-000000000001' } }], data: null }));
-    expect(await loadMyGroups('kakei_dev_auth_session=synthetic-session', { mode: 'development', fetcher })).toEqual({ status: 'authentication-required' });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        errors: [
+          {
+            message: 'ログインが必要です。',
+            extensions: {
+              code: 'AUTHENTICATION_REQUIRED',
+              requestId: '00000000-0000-4000-8000-000000000001',
+            },
+          },
+        ],
+        data: null,
+      }),
+    );
+    expect(
+      await loadMyGroups('kakei_dev_auth_session=synthetic-session', {
+        mode: 'development',
+        fetcher,
+      }),
+    ).toEqual({ status: 'authentication-required' });
   });
 
   it('契約外の応答を取得不能にする', async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: { myGroups: { items: 'x', hasMore: false } } }));
-    expect(await loadMyGroups('kakei_dev_auth_session=synthetic-session', { mode: 'development', fetcher })).toEqual({ status: 'unavailable' });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json({ data: { myGroups: { items: 'x', hasMore: false } } }),
+      );
+    expect(
+      await loadMyGroups('kakei_dev_auth_session=synthetic-session', {
+        mode: 'development',
+        fetcher,
+      }),
+    ).toEqual({ status: 'unavailable' });
   });
 });

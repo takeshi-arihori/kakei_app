@@ -5,5 +5,11 @@ import { ContentState } from './_components/content-state';
  * @returns 完了状態や業務データを推測しない、静的なLoading表示。
  */
 export default function Loading() {
-  return <ContentState kind="loading" title="読み込んでいます" description="そのまま少しお待ちください。" />;
+  return (
+    <ContentState
+      kind="loading"
+      title="読み込んでいます"
+      description="そのまま少しお待ちください。"
+    />
+  );
 }

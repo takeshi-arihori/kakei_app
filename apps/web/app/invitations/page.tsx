@@ -24,7 +24,9 @@ export default async function InvitationsPage() {
             : '現在、招待コードの状態を取得できません。時間をおいて、もう一度お試しください。'
         }
       >
-        <Link className="home-link" href="/invitations">再読み込み</Link>
+        <Link className="home-link" href="/invitations">
+          再読み込み
+        </Link>
       </ContentState>
     );
   return (

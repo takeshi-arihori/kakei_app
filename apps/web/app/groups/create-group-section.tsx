@@ -1,4 +1,4 @@
-"use client";
+'use client';
 import { useRouter } from 'next/navigation';
 import { useState, useSyncExternalStore } from 'react';
 import { createAuthenticationClient } from '../../src/features/authentication/authentication-client';
@@ -23,6 +23,12 @@ export function CreateGroupSection() {
       onAuthenticationRequired: () => window.location.assign('/login'),
     });
   });
-  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
-  return <CreateGroupPanel state={state} onSubmit={() => void controller.submit()} />;
+  const state = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getServerSnapshot,
+  );
+  return (
+    <CreateGroupPanel state={state} onSubmit={() => void controller.submit()} />
+  );
 }

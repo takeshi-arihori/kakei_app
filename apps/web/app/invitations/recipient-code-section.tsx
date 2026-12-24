@@ -1,4 +1,4 @@
-"use client";
+'use client';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createAuthenticationClient } from '../../src/features/authentication/authentication-client';
 import { RecipientCodePanel } from '../../src/features/invitations/components/recipient-code-panel';
@@ -12,9 +12,11 @@ import { RecipientCodeController } from '../../src/features/invitations/recipien
  * @param props Server Componentが取得した状態。
  * @returns 招待コードの操作領域。
  */
-export function RecipientCodeSection(props: Readonly<{
-  /** `myRecipientCode`の検査済みの値。Recordがなければnull。 */ initial: RecipientCodeStatus | null;
-}>) {
+export function RecipientCodeSection(
+  props: Readonly<{
+    /** `myRecipientCode`の検査済みの値。Recordがなければnull。 */ initial: RecipientCodeStatus | null;
+  }>,
+) {
   const [controller] = useState(() => {
     const authentication = createAuthenticationClient();
     return new RecipientCodeController(props.initial, {
@@ -29,7 +31,11 @@ export function RecipientCodeSection(props: Readonly<{
       onAuthenticationRequired: () => window.location.assign('/login'),
     });
   });
-  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
+  const state = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getServerSnapshot,
+  );
   useEffect(() => {
     // 画面へ戻ったときだけ状態を確かめ、別の画面での再発行・入力・取消で古くなった原値を消す。Pollingはしない。
     const refresh = () => {
@@ -56,5 +62,12 @@ export function RecipientCodeSection(props: Readonly<{
       controller.detach();
     };
   }, [controller]);
-  return <RecipientCodePanel state={state} onIssue={() => void controller.issue()} onRevoke={() => void controller.revoke()} onCopy={() => void controller.copy()} />;
+  return (
+    <RecipientCodePanel
+      state={state}
+      onIssue={() => void controller.issue()}
+      onRevoke={() => void controller.revoke()}
+      onCopy={() => void controller.copy()}
+    />
+  );
 }

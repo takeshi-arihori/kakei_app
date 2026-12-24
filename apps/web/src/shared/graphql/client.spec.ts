@@ -60,10 +60,7 @@ describe('GraphQL API client', () => {
     );
 
     await expect(executeApiStatus('/graphql', fetch)).rejects.toEqual(
-      new ApiGraphQLError([
-        'Unknown GraphQL error',
-        'Unknown GraphQL error',
-      ]),
+      new ApiGraphQLError(['Unknown GraphQL error', 'Unknown GraphQL error']),
     );
   });
 
@@ -120,13 +117,16 @@ describe('GraphQL API client', () => {
     ['statusがない', { data: { apiStatus: {} } }],
     ['statusがnull', { data: { apiStatus: { status: null } } }],
     ['statusが数値', { data: { apiStatus: { status: 123 } } }],
-  ])('不正な%s payloadをApiTransportErrorとして拒否する', async (_, payload) => {
-    const fetch = vi.fn(async () => Response.json(payload));
+  ])(
+    '不正な%s payloadをApiTransportErrorとして拒否する',
+    async (_, payload) => {
+      const fetch = vi.fn(async () => Response.json(payload));
 
-    await expect(executeApiStatus('/graphql', fetch)).rejects.toBeInstanceOf(
-      ApiTransportError,
-    );
-  });
+      await expect(executeApiStatus('/graphql', fetch)).rejects.toBeInstanceOf(
+        ApiTransportError,
+      );
+    },
+  );
 
   it.each([
     ['null', null],
