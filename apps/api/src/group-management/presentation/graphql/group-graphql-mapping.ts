@@ -2,8 +2,11 @@ import {
   GroupLifecycle,
   GroupRole,
   type AcceptInvitationResult,
+  type CancelInvitationResult,
   type CreateGroupResult,
   type CreateInvitationFromRecipientCodeResult,
+  type GroupOverview as GroupOverviewOutput,
+  type GroupPendingInvitation as GroupPendingInvitationOutput,
   type MyGroupList as MyGroupListOutput,
   type MyGroupSummary as MyGroupSummaryOutput,
   type MyPendingInvitation as MyPendingInvitationOutput,
@@ -13,6 +16,11 @@ import type {
   GroupCreatedResult,
   InvitationAcceptedResult,
 } from '../../application/group-repository.js';
+import type { OwnerInvitationCancelled } from '../../application/use-cases/cancel-owner-invitation.js';
+import type {
+  GroupOverview,
+  GroupOverviewPendingInvitation,
+} from '../../application/use-cases/get-group-overview.js';
 import type {
   MyGroupLifecycle,
   MyGroupList,
@@ -55,7 +63,7 @@ export const isAcceptableExpectedVersion = (value: number): boolean =>
 /** GraphQLの`Int`（符号付き32 bit）の上限。 */
 const intMax = 2 ** 31 - 1;
 /**
- * Use Caseの整数をGraphQLの`Int`として返せる範囲に限る。範囲外は一覧全体の失敗にする（一部だけ返さない）。
+ * Use Caseの整数をGraphQLの`Int`として返せる範囲に限る。範囲外は一覧・概要全体の失敗にする（一部だけ返さない）。
  * @param value 版・人数等の非負整数。
  * @param minimum 許す最小値（版は1、人数は0）。
  * @returns 同じ値。
@@ -79,17 +87,20 @@ const roles: Readonly<Record<MyGroupRole, GroupRole>> = Object.freeze({
   Participant: GroupRole.Participant,
 });
 
-/** Use Caseの値を許可した写像だけで変換する。未知の値は一覧全体の失敗にする。 */
+/** Use Caseの値を許可した写像だけで変換する。未知の値は一覧・概要全体の失敗にする。 */
 const mapped = <K extends string, V>(
   table: Readonly<Record<K, V>>,
   key: K,
 ): V => {
   if (!Object.hasOwn(table, key))
-    throw new Error('Group一覧の値を公開形へ写像できません');
+    throw new Error('Groupの値を公開形へ写像できません');
   return table[key];
 };
 
-const toSummary = (summary: MyGroupSummary): MyGroupSummaryOutput => ({
+/** `myGroups`の1行とGroup概要で共通の項目（7項目と`version`）を写像する。 */
+const toSummary = (
+  summary: MyGroupSummary,
+): Omit<MyGroupSummaryOutput, '__typename'> => ({
   groupId: summary.groupId.value,
   lifecycle: mapped(lifecycles, summary.lifecycle),
   myRole: mapped(roles, summary.myRole),
@@ -166,3 +177,46 @@ export const toCreateInvitationFromRecipientCodeOutput = (
 export const toAcceptInvitationOutput = (
   result: InvitationAcceptedResult,
 ): AcceptInvitationResult => ({ groupId: result.groupId.value });
+
+const toGroupPendingInvitation = (
+  invitation: GroupOverviewPendingInvitation,
+): GroupPendingInvitationOutput => ({
+  invitationId: invitation.invitationId.value,
+  invitedAt: invitation.invitedAt.value,
+  expiresAt: invitation.expiresAt.value,
+});
+
+/**
+ * Group概要をSDLの形へ写像する（ADR group-overview-and-owner-invitation-cancel-contract §1・§2）。
+ * 7項目と`version`は`myGroups`の1行と同じ写像を使う。一覧の`null`（対象外）と空の一覧を区別し、
+ * 並び・件数・`hasMore`はUse Caseの結果を保つ。
+ * @param overview Use Caseの結果。
+ * @returns 宛先・発行者・参加者の識別子を含まない公開形。
+ * @throws 写像表にない値、`Int`の範囲外の版（一部だけ返さないため呼出し側でmaskする）。
+ */
+export const toGroupOverviewOutput = (
+  overview: GroupOverview,
+): GroupOverviewOutput => ({
+  ...toSummary(overview),
+  pendingInvitations:
+    overview.pendingInvitations === null
+      ? null
+      : {
+          items: overview.pendingInvitations.items.map(
+            toGroupPendingInvitation,
+          ),
+          hasMore: overview.pendingInvitations.hasMore,
+        },
+});
+
+/**
+ * 招待取消の結果を公開形へ写像する（同ADR §4）。`version`は返さない。
+ * @param cancelled Use Caseの結果。
+ * @returns `groupId`と`invitationId`だけの公開形。
+ */
+export const toCancelInvitationOutput = (
+  cancelled: OwnerInvitationCancelled,
+): CancelInvitationResult => ({
+  groupId: cancelled.groupId.value,
+  invitationId: cancelled.invitationId.value,
+});

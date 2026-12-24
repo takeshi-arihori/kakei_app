@@ -1,5 +1,6 @@
 import type { GraphQLContext } from '../../../presentation/graphql/authenticated-operation.js';
 import type {
+  CancelInvitationInput,
   MutationResolvers,
   QueryResolvers,
 } from '../../../presentation/graphql/generated/resolvers.js';
@@ -7,13 +8,17 @@ import { PublicGraphQLError } from '../../../presentation/graphql/public-graphql
 import type { GroupCommandService } from '../../application/group-command-service.js';
 import {
   acceptRecipientInvitationCommandFrom,
+  cancelOwnerInvitationCommandFrom,
   createGroupCommandFrom,
   createInvitationFromRecipientCodeCommandFrom,
+  getGroupOverviewQueryFrom,
   listMyGroupsQueryFrom,
   listMyPendingInvitationsQueryFrom,
   recipientCodeEntryFrom,
 } from '../../application/use-case-inputs.js';
 import type { RecipientInvitationAcceptanceService } from '../../application/use-cases/accept-recipient-invitation.js';
+import type { OwnerInvitationCancellationService } from '../../application/use-cases/cancel-owner-invitation.js';
+import type { GroupOverviewQueryService } from '../../application/use-cases/get-group-overview.js';
 import type { MyGroupQueryService } from '../../application/use-cases/list-my-groups.js';
 import type { MyPendingInvitationQueryService } from '../../application/use-cases/list-my-pending-invitations.js';
 import {
@@ -25,15 +30,19 @@ import {
   isCanonicalEntityId,
   isCanonicalOperationId,
   toAcceptInvitationOutput,
+  toCancelInvitationOutput,
   toCreateGroupOutput,
   toCreateInvitationFromRecipientCodeOutput,
+  toGroupOverviewOutput,
   toMyGroupListOutput,
   toMyPendingInvitationListOutput,
 } from './group-graphql-mapping.js';
 import {
   toPublicAcceptanceError,
+  toPublicCancellationError,
   toPublicCodeEntryRejection,
   toPublicGroupError,
+  toPublicOverviewError,
   toPublicUnavailableError,
 } from './group-public-error.js';
 
@@ -53,6 +62,20 @@ export interface RecipientInvitationGraphQLUseCases {
   readonly acceptances: Pick<RecipientInvitationAcceptanceService, 'accept'>;
 }
 
+/**
+ * Group概要とOwnerの招待取消（ADR group-overview-and-owner-invitation-cancel-contract §8）のUse Case。
+ * 2つを1組で注入する。注入する構成はまだなく、開発Compositionへの接続は#361が行う。
+ */
+export interface OwnerInvitationGraphQLUseCases {
+  /** Group概要とOwner向けPending招待一覧（#358）。access索引で事前認可する。 */
+  readonly overviews: Pick<GroupOverviewQueryService, 'getGroupOverview'>;
+  /**
+   * 公開経路専用の取消（#359）。内部Commandの`GroupCommandService.cancelInvitation`は事前認可を
+   * しないので、ここへ接続しない。
+   */
+  readonly cancellations: Pick<OwnerInvitationCancellationService, 'cancel'>;
+}
+
 /** Compositionが注入する、GraphQLで公開するGroup ManagementのUse Case。 */
 export interface GroupManagementGraphQLUseCases {
   /** Group作成（#305 §1）。再送の収束はUse Caseが行う。 */
@@ -61,26 +84,35 @@ export interface GroupManagementGraphQLUseCases {
   readonly queries: Pick<MyGroupQueryService, 'listMyGroups'>;
   /** 招待の公開経路。未注入なら3 fieldをどのleaseも開かずに`SERVICE_UNAVAILABLE`で封鎖する。 */
   readonly recipientInvitations?: RecipientInvitationGraphQLUseCases;
+  /** Group概要と招待取消。未注入なら2 fieldを認証leaseも開かずに`SERVICE_UNAVAILABLE`で封鎖する。 */
+  readonly ownerInvitations?: OwnerInvitationGraphQLUseCases;
 }
 
 /** Group Managementが公開するroot fieldのResolver。 */
 export interface GroupManagementResolvers {
   /**
    * `myGroups`（認証lease、予約なし）と`myPendingInvitations`（認証leaseで本人性を確かめた後に
-   * `pending-invitation-list`を1回予約してから読む）。
+   * `pending-invitation-list`を1回予約してから読む）、`group`（認証lease内で入力を検査する。予約なし）。
    */
   readonly Query: Required<
-    Pick<QueryResolvers<GraphQLContext>, 'myGroups' | 'myPendingInvitations'>
+    Pick<
+      QueryResolvers<GraphQLContext>,
+      'myGroups' | 'myPendingInvitations' | 'group'
+    >
   >;
   /**
    * `createGroup`（認証lease内でCSRF照合、予約なし）、`acceptInvitation`（認証lease内でCSRF照合の後に
    * `invitation-accept`を1回予約してから入力を検査する）、`createInvitationFromRecipientCode`
-   * （入力を検査してから`SessionBoundOperation`の専用leaseへ渡す。CSRF照合と1回の予約は専用leaseが行う）。
+   * （入力を検査してから`SessionBoundOperation`の専用leaseへ渡す。CSRF照合と1回の予約は専用leaseが行う）、
+   * `cancelInvitation`（認証lease内でCSRF照合の後に入力を検査する。予約なし）。
    */
   readonly Mutation: Required<
     Pick<
       MutationResolvers<GraphQLContext>,
-      'createGroup' | 'createInvitationFromRecipientCode' | 'acceptInvitation'
+      | 'createGroup'
+      | 'createInvitationFromRecipientCode'
+      | 'acceptInvitation'
+      | 'cancelInvitation'
     >
   >;
 }
@@ -102,14 +134,27 @@ const guarded = async <T>(
   }
 };
 
-/** 招待の組が未注入なら、どのleaseも開かずに封鎖する。 */
-const invitationsOf = (
-  useCases: GroupManagementGraphQLUseCases | undefined,
-): RecipientInvitationGraphQLUseCases => {
-  const invitations = useCases?.recipientInvitations;
-  if (invitations === undefined)
+/** 任意の組が未注入なら、どのleaseも開かずに封鎖する。 */
+const injected = <T>(capability: T | undefined): T => {
+  if (capability === undefined)
     throw new PublicGraphQLError('SERVICE_UNAVAILABLE');
-  return invitations;
+  return capability;
+};
+
+/**
+ * 既存の招待を指す変更系の入力（受諾と取消で同じ4項目）の形式を検査する。
+ * @throws PublicGraphQLError 1つでも形式不正なら`INVALID_INPUT`。どの項目かは返さない。
+ */
+const assertInvitationCommandInput = (
+  input: Readonly<CancelInvitationInput>,
+): void => {
+  if (
+    !isCanonicalEntityId(input.groupId) ||
+    !isCanonicalEntityId(input.invitationId) ||
+    !isCanonicalOperationId(input.operationId) ||
+    !isAcceptableExpectedVersion(input.expectedVersion)
+  )
+    throw new PublicGraphQLError('INVALID_INPUT');
 };
 
 /**
@@ -117,10 +162,10 @@ const invitationsOf = (
  * `AuthenticatedOperation`（コード入力は`SessionBoundOperation`の専用lease）に委ね、ここでは入力検査・
  * Command／Query変換・結果と公開Errorの写像だけを行う。Actorはleaseの`actorSubject`だけから得て、
  * Client値を使わない。
- * @param useCases Compositionが注入するUse Case。未注入なら全fieldを、招待の組だけが未注入なら
- *   招待の3 fieldを、どのleaseも開かずに`SERVICE_UNAVAILABLE`で封鎖する。
- * @returns `Query.myGroups`・`Query.myPendingInvitations`と、`Mutation.createGroup`・
- *   `Mutation.createInvitationFromRecipientCode`・`Mutation.acceptInvitation`のResolver。
+ * @param useCases Compositionが注入するUse Case。未注入なら全fieldを、任意の組
+ *   （`recipientInvitations`・`ownerInvitations`）が未注入ならその組のfieldを、どのleaseも開かずに
+ *   `SERVICE_UNAVAILABLE`で封鎖する。
+ * @returns Group Managementが公開するQueryとMutationのResolver。
  */
 export const createGroupManagementResolvers = (
   useCases: GroupManagementGraphQLUseCases | undefined,
@@ -140,7 +185,7 @@ export const createGroupManagementResolvers = (
       );
     },
     myPendingInvitations: (_parent, _args, context, info) => {
-      const invitations = invitationsOf(useCases);
+      const invitations = injected(useCases?.recipientInvitations);
       // CSRFを照合しないQueryでも、本人性を確立した後に1回予約してから読む（ADR §7）。
       return context.authenticated.run(
         info,
@@ -156,6 +201,24 @@ export const createGroupManagementResolvers = (
           ),
         'pending-invitation-list',
       );
+    },
+    group: (_parent, { groupId }, context, info) => {
+      const { overviews } = injected(useCases?.ownerInvitations);
+      // ADR group-overview-and-owner-invitation-cancel-contract 5Aにより予約しない。
+      // 本人性を確かめた後に入力を検査し、違反ではUse Caseを呼ばない。
+      return context.authenticated.run(info, async ({ actorSubject }) => {
+        if (!isCanonicalEntityId(groupId))
+          throw new PublicGraphQLError('INVALID_INPUT');
+        return guarded(
+          async () =>
+            toGroupOverviewOutput(
+              await overviews.getGroupOverview(
+                getGroupOverviewQueryFrom({ actorSubject, groupId }),
+              ),
+            ),
+          toPublicOverviewError,
+        );
+      });
     },
   },
   Mutation: {
@@ -184,7 +247,7 @@ export const createGroupManagementResolvers = (
       context,
       info,
     ) => {
-      const invitations = invitationsOf(useCases);
+      const invitations = injected(useCases?.recipientInvitations);
       // 形式は公開情報なので、未認証でも専用leaseより前に拒否する（ADR §2）。
       if (
         !isCanonicalEntityId(input.groupId) ||
@@ -210,18 +273,12 @@ export const createGroupManagementResolvers = (
       return toCreateInvitationFromRecipientCodeOutput(created);
     },
     acceptInvitation: (_parent, { input }, context, info) => {
-      const invitations = invitationsOf(useCases);
+      const invitations = injected(useCases?.recipientInvitations);
       return context.authenticated.run(
         info,
         async ({ actorSubject }) => {
           // 本人性・CSRF・予約の後に入力を検査する（形式不正も予算を消費する、ADR §2・§7）。
-          if (
-            !isCanonicalEntityId(input.groupId) ||
-            !isCanonicalEntityId(input.invitationId) ||
-            !isCanonicalOperationId(input.operationId) ||
-            !isAcceptableExpectedVersion(input.expectedVersion)
-          )
-            throw new PublicGraphQLError('INVALID_INPUT');
+          assertInvitationCommandInput(input);
           return guarded(
             async () =>
               toAcceptInvitationOutput(
@@ -240,6 +297,29 @@ export const createGroupManagementResolvers = (
         },
         'invitation-accept',
       );
+    },
+    cancelInvitation: (_parent, { input }, context, info) => {
+      const { cancellations } = injected(useCases?.ownerInvitations);
+      // ADR group-overview-and-owner-invitation-cancel-contract 5Aにより予約しない。
+      // 本人性とCSRFを確かめた後に入力を検査し、違反ではUse Caseを呼ばない（§4）。
+      return context.authenticated.run(info, async ({ actorSubject }) => {
+        assertInvitationCommandInput(input);
+        return guarded(
+          async () =>
+            toCancelInvitationOutput(
+              await cancellations.cancel(
+                cancelOwnerInvitationCommandFrom({
+                  actorSubject,
+                  operationId: input.operationId,
+                  groupId: input.groupId,
+                  invitationId: input.invitationId,
+                  expectedVersion: input.expectedVersion,
+                }),
+              ),
+            ),
+          toPublicCancellationError,
+        );
+      });
     },
   },
 });
