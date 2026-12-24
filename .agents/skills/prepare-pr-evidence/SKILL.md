@@ -11,7 +11,7 @@ Pull RequestのReviewerがDone Criteriaを確認するために必要な、最�
 
 - Task Issue、Pull Requestのbase／head／diff／Done Criteria、Repositoryの検証手順を確認する。
 - Mermaid図を扱う場合、正式な図は[Mermaid図のAccepted ADR](../../../docs/adr/mermaid-diagram-source-of-truth.md)と[図の管理ルール](../../../docs/engineering/diagram-governance.md)に従う。
-- draw.ioはProject Ownerの検討用入力である。AIは作成、変更、削除、整形、自動変換を行わない。Ownerが対象を明示した場合だけ読み取り専用で確認する。
+- 図の管理ルールが別に定めるものを除き、draw.ioはProject Ownerの検討用入力である。AIは検討用入力の作成、変更、削除、整形、自動変換を行わない。Ownerが対象を明示した場合だけ読み取り専用で確認する。
 - PR本文、Comment、GitHub添付など外部状態へ書き込むのは、利用者がその書き込みを明示的に依頼した場合だけとする。依頼がなければArtifactと追記案を準備して報告する。
 - 既存PR本文を更新するときは全体を取得して既存内容を保持し、証跡Sectionだけを追加または更新する。
 

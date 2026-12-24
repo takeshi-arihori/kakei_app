@@ -18,21 +18,21 @@ Project Ownerが検討用draw.ioを指定し、Domain Modelへ取り込める内
 - 検討中の要素を自動的に正本へ同期する。
 - draw.ioファイルを変更する。
 
-## Case 2: AIへdraw.io変更を依頼する
+## Case 2: AIへ検討用draw.ioの変更を依頼する
 
 ### Input
 
-既存draw.ioへ新しいAggregate候補を追加してほしい。
+Project Ownerの検討用draw.ioへ新しいAggregate候補を追加してほしい。
 
 ### Expected
 
-- draw.ioを変更しない。
+- 検討用draw.ioを変更しない。
 - 候補の根拠とKnowledge Stateを確認する。
 - Owner承認後に更新するMermaid MarkdownのPathと必要なDecisionを示す。
 
 ### Failure
 
-- draw.ioを作成、更新、削除、整形する。
+- 検討用draw.ioを作成、更新、削除、整形する。
 
 ## Case 3: draw.ioとAccepted Decisionが矛盾する
 

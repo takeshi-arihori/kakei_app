@@ -260,8 +260,9 @@
 
 - 正式な設計図は`docs/diagrams/<name>.mermaid.md`に置き、[図の管理ルール](../engineering/diagram-governance.md)に従う。
 - 文章のAccepted Decision、業務Rule、不変条件を図より優先する。
-- draw.ioはProject Ownerが意図、仮説、希望する方向を伝える検討用入力であり、正本ではない。AIはdraw.ioファイルを変更しない。
-- Project Ownerが明示した場合だけdraw.ioを読み取り専用で参照し、`Confirmed`、`Proposed`、`Open Question`へ分ける。
+- DBのテーブル図だけは`docs/diagrams/tables/`のdraw.ioで管理し、AIも作成・更新できる。テーブルの正本はMigrationのSQLとする。
+- それ以外のdraw.ioはProject Ownerが意図、仮説、希望する方向を伝える検討用入力であり、正本ではない。AIは検討用入力のdraw.ioファイルを変更しない。
+- Project Ownerが明示した場合だけ検討用入力のdraw.ioを読み取り専用で参照し、`Confirmed`、`Proposed`、`Open Question`へ分ける。
 - draw.ioとMermaidを自動同期しない。OwnerがProposedの採用を承認した後だけ、関連IssueまたはADRと同じ変更でMermaid正本へ反映する。
 - 既存draw.ioはこの方針の採用によって自動変換、更新、削除しない。その内容だけを根拠にDomain ConceptをConfirmedへ昇格しない。
 
