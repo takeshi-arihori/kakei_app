@@ -62,6 +62,7 @@ const classifyModule = (path: string): ModuleRole => {
   if (
     relativePath === 'app.ts' ||
     relativePath === 'main.ts' ||
+    relativePath === 'http-server-lifecycle.ts' ||
     relativePath === 'recipient-invitation-runtime.ts'
   ) {
     return { kind: 'composition' };
