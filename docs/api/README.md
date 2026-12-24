@@ -61,7 +61,7 @@ pnpm check
 
 `api-docs:check`は専用validator testを実行した後、OpenAPIとREADMEの公開Method集合、GraphQL SDLとOperation catalogの完全一致、entryの必須項目とRepository参照、固定Image、read-only mount、Request送信と外部Validatorの無効化を検査します。
 
-Knowledge State: `GET /health`と`POST /graphql`は現行公開契約。Group Managementの`createGroup`・`myGroups`・招待3操作（#337）と招待コード3操作以外の業務OperationとProduction認証Provider/Deploymentは別Task/Gateです。認証HTTP Errorと共有Rateは本Taskの契約です。
+Knowledge State: `GET /health`と`POST /graphql`は現行公開契約。Group Managementの`createGroup`・`myGroups`・招待3操作（#337）・Group概要`group`と招待取消`cancelInvitation`（#360）と招待コード3操作以外の業務OperationとProduction認証Provider/Deploymentは別Task/Gateです。認証HTTP Errorと共有Rateは本Taskの契約です。
 
 関連Task: [#93](https://github.com/takeshi-arihori/kakei_app/issues/93)、[#142](https://github.com/takeshi-arihori/kakei_app/issues/142)
 
