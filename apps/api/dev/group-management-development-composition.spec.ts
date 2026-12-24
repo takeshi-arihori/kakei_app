@@ -31,7 +31,7 @@ const secret = () => {
 };
 
 describe('開発Compositionの/graphqlからGroup Managementまでの接続取得失敗（#314 DC-6）', () => {
-  it('createGroup・myGroupsは業務接続を取得できないとSERVICE_UNAVAILABLEになり、認証leaseをrollbackする', async () => {
+  it('createGroup・myGroups・概要・取消（#361）は業務接続を取得できないとSERVICE_UNAVAILABLEになり、認証leaseをrollbackする', async () => {
     const business = createDevelopmentBusinessPool({
       databaseUrl: 'postgresql://user@127.0.0.1:5432/synthetic_auth_dev',
       client: RefusingClient as unknown as PoolConfig['Client'],
@@ -71,6 +71,7 @@ describe('開発Compositionの/graphqlからGroup Managementまでの接続取�
         pool: business.pool,
         keys,
         onIntegrityAlert: alert,
+        onOverviewIntegrityAlert: alert,
       }),
     });
     const send = async (query: string) => {
@@ -96,6 +97,14 @@ describe('開発Compositionの/graphqlからGroup Managementまでの接続取�
           randomUUID() +
           '" }) { groupId } }',
         'query { myGroups { items { groupId } hasMore } }',
+        'query { group(groupId: "' + randomUUID() + '") { groupId } }',
+        'mutation { cancelInvitation(input: { groupId: "' +
+          randomUUID() +
+          '", invitationId: "' +
+          randomUUID() +
+          '", expectedVersion: 1, operationId: "' +
+          randomUUID() +
+          '" }) { groupId } }',
       ]) {
         const body = await send(query);
         expect(body.errors?.map((e) => e.extensions?.code)).toEqual([
@@ -103,8 +112,8 @@ describe('開発Compositionの/graphqlからGroup Managementまでの接続取�
         ]);
         expect(JSON.stringify(body)).not.toMatch(/synthetic|refused/);
       }
-      // 両Operationとも業務接続の取得失敗で認証leaseをrollbackした。
-      expect(outcomes).toEqual(['rollback', 'rollback']);
+      // どのOperationも業務接続の取得失敗で認証leaseをrollbackした。
+      expect(outcomes).toEqual(Array(4).fill('rollback'));
       expect(alert).not.toHaveBeenCalled();
     } finally {
       keys.dispose();
@@ -156,6 +165,7 @@ describe('開発Compositionの/graphqlからGroup Managementまでの接続取�
         pool: business.pool,
         keys,
         onIntegrityAlert: vi.fn(),
+        onOverviewIntegrityAlert: pendingAlert,
         invitations: {
           codeEntries: { create },
           onIntegrityAlert: pendingAlert,
