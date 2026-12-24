@@ -2,13 +2,13 @@
 
 このDirectoryは過去の互換性と監査のために残している。家計アプリのAI作業では起動、登録、呼び出しを行わない。
 
-正式な設計図はRepositoryの`docs/diagrams/*.mermaid.md`で管理する。draw.ioはProject Ownerが意図、仮説、希望する方向を表現する検討用入力であり、正本ではない。
+正式な設計図はRepositoryの`docs/diagrams/*.mermaid.md`で管理する。DBのテーブル図だけは`docs/diagrams/tables/*.drawio`で管理するが、その作成・更新にもこのDirectoryの実装は使わない。それ以外のdraw.ioはProject Ownerが意図、仮説、希望する方向を表現する検討用入力であり、正本ではない。
 
 ## Rules
 
-- AIはdraw.ioファイルを作成、更新、削除、整形しない。
-- draw.ioを変更するToolを使用しない。
-- Project Ownerが対象を明示して参照を依頼した場合だけ、入力を読み取り専用で確認する。
+- AIは検討用入力のdraw.ioファイルを作成、更新、削除、整形しない。
+- 検討用入力のdraw.ioを変更するToolを使用しない。
+- 検討用入力は、Project Ownerが対象を明示して参照を依頼した場合だけ、読み取り専用で確認する。
 - draw.ioとMermaidを自動同期しない。
 - 入力内容を`Confirmed`、`Proposed`、`Open Question`、`Conflict`へ分類する。
 - `Proposed`はProject Ownerが採用を承認した後だけ、関連IssueまたはADRと同じPull RequestでMermaid正本へ反映する。

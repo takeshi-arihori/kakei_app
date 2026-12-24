@@ -34,7 +34,7 @@ Skillは特定の言語、DB、Framework、ORM、API Protocol、Runtimeを固定
 - [implementation-review.md](implementation-review.md): Reviewerの起動条件、共通契約、修正上限、Draft PR Gate
 - [pr-dependency-gate.md](pr-dependency-gate.md): Task／PR依存とStacked PR
 - [stacked-pr-delivery.md](stacked-pr-delivery.md): gh-stackとRepository RuleのIntegration境界
-- [diagram-governance.md](diagram-governance.md): 正式図、Knowledge State、検討用入力との境界
+- [diagram-governance.md](diagram-governance.md): 正式図、テーブル図、Knowledge State、検討用入力との境界
 - [正本入口](../governance/README.md): 正本の所在、ADR一覧と未確定・未移行Gateへの入口。ADRの要否は[ADR必須条件](delivery-workflow.md#adr必須条件)、手順は[Delivery WorkflowのADR節](delivery-workflow.md#adr)
 - [API設計書](../api/README.md): 現行の公開契約方式とその正本
 
@@ -73,7 +73,7 @@ Skillは特定の言語、DB、Framework、ORM、API Protocol、Runtimeを固定
 | Domain Rule／Aggregate／Event | `domain-design.md`、関連Product／Domain docs、Accepted ADR |
 | Use Case契約 | `specification-contract.md`、`domain-design.md`、`testing.md` |
 | 公開API契約 | `docs/api/`、`backend.md`、Security／Testing関連docs |
-| Persistence／Migration | `backend.md`、`domain-design.md`、Data／Testing関連docs |
+| Persistence／Migration | `backend.md`、`domain-design.md`、Data／Testing関連docs、`diagram-governance.md`（テーブル図） |
 | Production Code | 対象Layerのdocs、`coding-standards.md`、`testing.md` |
 | Frontend | `frontend.md`、`coding-standards.md`、`testing.md` |
 | Security／Privacy | 対象Security／Architecture docs、Accepted ADR |
