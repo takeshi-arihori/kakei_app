@@ -31,7 +31,7 @@
     "eslint-config-next": "16.2.10",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",
-    "prettier": "^3.4.2",
+    "prettier": "^3.9.10",
     "tailwindcss": "^4",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "^4.1.10"
