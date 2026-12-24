@@ -13,6 +13,21 @@ pnpm -C apps/api test:e2e
 pnpm -C apps/api build
 ```
 
+## 起動設定と終了
+
+通常main（`pnpm -C apps/api dev`、Build後の`pnpm -C apps/api start`）は、次の環境変数だけを起動設定として読みます。`.env`は自動で読み込みません。
+
+| 環境変数 | 未指定時 | 受け付ける値 |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | IPv4またはIPv6アドレス。`localhost`等のHost名は受け付けない |
+| `PORT` | `3001` | 1〜65535の10進整数 |
+
+- 既定では、同じ機械の中からだけ接続できます。コンテナ等で外から接続させる場合だけ、`HOST=0.0.0.0`のように明示します。本番の配置、TLS、Peerの識別はこの設定では決まらず、[認証HTTP境界ADR](../../docs/adr/authentication-http-and-development-boundary.md)のDeployment Gateに従います。
+- 不正な値（空文字を含む）では待受を始めず、`API_START_FAILED`と対象の変数名を出して終了Code 1で終わります。入力値は出しません。
+- SIGINT／SIGTERMを受けると新規接続を止め、処理中のRequestを最大8秒待ちます。すべて終われば終了Code 0、期限を過ぎたら残る接続を強制的に閉じ、`API_SHUTDOWN_TIMEOUT`を出して終了Code 1で終わります。同じSignalをもう一度送ると、待たずに終わります。
+
+専用開発入口（`dev:auth`）の設定は別で、[専用開発Runbook](../../docs/operations/authentication-local-development.md)に従います。
+
 ## Endpoint
 
 - `GET /health`: Liveness
