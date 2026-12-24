@@ -15,9 +15,9 @@
     "test:auth:e2e": "playwright test --config playwright.auth.config.ts"
   },
   "dependencies": {
-    "next": "16.2.10",
-    "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
@@ -28,7 +28,7 @@
     "@typescript/native": "npm:typescript@7.0.2",
     "axe-core": "4.12.1",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "16.5.3",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",
     "prettier": "^3.9.10",
