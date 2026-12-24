@@ -129,18 +129,18 @@ CIは `pnpm check` のBuild後、Chromiumを `playwright install --with-deps chr
 
 開発依存 `axe-core` は4.12.1に固定する（#339）。業務journeyのE2Eで`page.addScriptTag`により注入し、WCAG 2.x A／AAの自動検査に使う。`apps/web`の`app`・`src`からはImportせず、Production Bundleに入らない。Lockfileは`eslint-plugin-jsx-a11y`経由で解決済みの同じ版を参照するだけで、ほかの解決を変えない。公式の[README](https://github.com/dequelabs/axe-core#readme)、[Release Notes（v4.12.1は型定義の修正だけ）](https://github.com/dequelabs/axe-core/releases/tag/v4.12.1)、[MPL-2.0 License](https://github.com/dequelabs/axe-core/blob/develop/LICENSE)、[Security Advisories](https://github.com/dequelabs/axe-core/security/advisories)とGitHub Advisory Databaseを2026-12-18に確認。公開Advisoryの掲載なし。install系のscriptはない。axeの結果は自動検査で見つかる違反だけで、WCAG適合の証明にはならない。
 
-開発依存 `prettier`・`eslint-plugin-prettier`・`eslint-config-prettier` は、APIと同じ版範囲でWebにも追加した（#296）。Lockfileは、APIで解決済みの同じ版を参照するだけで、新しいPackageを増やさない。Sourceの整形とlintだけに使い、Production Bundleに入らない。install系のscriptはない。2026-12-25に次を確認した。
+開発依存 `prettier`・`eslint-plugin-prettier`・`eslint-config-prettier` は、APIと同じ版範囲でWebにも追加した（#296）。Lockfileは、APIで解決済みの同じ版を参照するだけで、新しいPackageを増やさない。Sourceの整形とlintだけに使い、Production Bundleに入らない。install系のscriptはない。`prettier`はその後、両方の範囲を`^3.9.10`へ上げて3.9.10へ更新した（#374）。2026-12-25に次を確認した。
 
 | Package（解決済みの版） | 公式文書 | Release Notes | License |
 | --- | --- | --- | --- |
-| `prettier` 3.9.5 | [Docs](https://prettier.io/docs/) | [3.9.5](https://github.com/prettier/prettier/blob/3.9.5/CHANGELOG.md#395)（MarkdownとLess等の整形の修正） | [MIT](https://github.com/prettier/prettier/blob/main/LICENSE) |
+| `prettier` 3.9.10 | [Docs](https://prettier.io/docs/) | [3.9.6〜3.9.10](https://github.com/prettier/prettier/blob/3.9.10/CHANGELOG.md#3910)（3.9.10はMarkdownの表の解析の性能修正。APIとWebの整形結果は変わらない） | [MIT](https://github.com/prettier/prettier/blob/main/LICENSE) |
 | `eslint-plugin-prettier` 5.5.6 | [README](https://github.com/prettier/eslint-plugin-prettier#readme)（Flat configでは`recommended`を他の設定の後に置く） | [v5.5.6](https://github.com/prettier/eslint-plugin-prettier/releases/tag/v5.5.6)（依存の更新だけ） | [MIT](https://github.com/prettier/eslint-plugin-prettier/blob/main/LICENSE.md) |
 | `eslint-config-prettier` 10.1.8 | [README](https://github.com/prettier/eslint-config-prettier#readme) | [v10.1.8](https://github.com/prettier/eslint-config-prettier/releases/tag/v10.1.8)（10.1.5の内容の再公開） | [MIT](https://github.com/prettier/eslint-config-prettier/blob/main/LICENSE) |
 
 Security Advisoryは、GitHub Advisory Databaseと各RepositoryのSecurity Advisoriesで確認した。
 
 - [GHSA-f29h-pxvx-f335](https://github.com/advisories/GHSA-f29h-pxvx-f335)（High、悪意あるCodeの混入）: `eslint-config-prettier` 10.1.6〜10.1.7等が対象。解決済みの版と、推移的依存の`synckit`・`@pkgr/core`・`napi-postinstall`の版は該当しない。範囲指定は対象版を含みうるので、更新時はLockfileの版を確認する。
-- [GHSA-4cm8-f57v-mqm6](https://github.com/prettier/prettier/security/advisories/GHSA-4cm8-f57v-mqm6)（Medium、Markdownの表の整形でCPUを過剰に使う）: `prettier` 3.9.0〜3.9.9が対象で、解決済みの3.9.5も該当する（修正は3.9.10）。`format`とlintはRepository内のTypeScript／JavaScriptだけを処理し、Markdownと外部入力を処理しないので、この使い方では影響しない。更新はAPIの整形結果にも関わるため、#296では版を変えない。対象をMarkdownへ広げる前に、3.9.10以降へ更新する。
+- [GHSA-4cm8-f57v-mqm6](https://github.com/prettier/prettier/security/advisories/GHSA-4cm8-f57v-mqm6)（Medium、Markdownの表の整形でCPUを過剰に使う）: `prettier` 3.9.0〜3.9.9が対象で、3.9.10で修正された。解決済みの版は該当せず、範囲の下限も3.9.10なので対象版へ戻らない。
 
 ## 完了条件
 
