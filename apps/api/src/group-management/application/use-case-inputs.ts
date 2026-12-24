@@ -4,6 +4,8 @@ import { ActorSubject, GroupId, InvitationId } from '../domain/group.js';
 import type { CreateGroupCommand } from './group-command-service.js';
 import { OperationId } from './group-repository.js';
 import type { AcceptRecipientInvitationCommand } from './use-cases/accept-recipient-invitation.js';
+import type { CancelOwnerInvitationCommand } from './use-cases/cancel-owner-invitation.js';
+import type { GetGroupOverviewQuery } from './use-cases/get-group-overview.js';
 import type { ListMyGroupsQuery } from './use-cases/list-my-groups.js';
 import type { ListMyPendingInvitationsQuery } from './use-cases/list-my-pending-invitations.js';
 import type { CreateInvitationFromRecipientCodeCommand } from './use-cases/registered-recipient-invitation-service.js';
@@ -120,6 +122,45 @@ export const acceptRecipientInvitationCommandFrom = (
     expectedVersion: number;
   }>,
 ): AcceptRecipientInvitationCommand =>
+  Object.freeze({
+    actorSubject: ActorSubject.from(input.actorSubject),
+    operationId: OperationId.from(input.operationId),
+    groupId: GroupId.from(input.groupId),
+    invitationId: InvitationId.from(input.invitationId),
+    expectedVersion: input.expectedVersion,
+  });
+
+/**
+ * 公開Transportが受けたprimitiveからGroup概要のQueryを組み立てる。
+ * `groupId`のUUIDv4の検査は呼出し側のPresentationが先に行う。
+ * @param input 認証leaseが与えた閲覧者と、Clientが指定したGroup。
+ * @returns 凍結済みQuery。
+ * @throws GroupInvariantViolation 空のActor・ID。
+ */
+export const getGroupOverviewQueryFrom = (
+  input: Readonly<{ actorSubject: string; groupId: string }>,
+): GetGroupOverviewQuery =>
+  Object.freeze({
+    actorSubject: ActorSubject.from(input.actorSubject),
+    groupId: GroupId.from(input.groupId),
+  });
+
+/**
+ * 公開Transportが受けたprimitiveからOwnerの招待取消のCommandを組み立てる。
+ * 形式の公開検査（UUIDv4、期待版の範囲）は呼出し側のPresentationが先に行う。
+ * @param input 認証leaseが与えた操作者と、Clientの入力。
+ * @returns Domain Value Objectで構成した凍結済みCommand。
+ * @throws GroupInvariantViolation 空のActor・ID。
+ */
+export const cancelOwnerInvitationCommandFrom = (
+  input: Readonly<{
+    actorSubject: string;
+    operationId: string;
+    groupId: string;
+    invitationId: string;
+    expectedVersion: number;
+  }>,
+): CancelOwnerInvitationCommand =>
   Object.freeze({
     actorSubject: ActorSubject.from(input.actorSubject),
     operationId: OperationId.from(input.operationId),
