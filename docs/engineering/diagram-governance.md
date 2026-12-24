@@ -14,6 +14,7 @@ Decisionは[テーブル図をdraw.ioで管理する](../adr/drawio-table-diagra
 - Path: `docs/diagrams/tables/<kebab-case-name>.drawio`。このDirectoryの図は、AIも作成・更新できる。
 - テーブルの正本は`apps/api/migrations/`のSQLである。食い違ったらSQLに合わせて図を直す。図を設計判断やMigrationの根拠にしない。
 - テーブル、列、型、NULL可否、主キー、外部キー、一意制約、一意Indexを載せる。条件付きの一意Indexには「（条件付き）」を付ける。CHECK制約など、載せていない内容はSQLを参照する。
+- 上の項目のいずれかを変えるMigrationのPRは、同じPRでテーブル図も更新する。
 - どのMigrationまで反映したかと確認日を、図の中に書く。
 - 差分を読めるように、非圧縮のXMLで保存する。
 - 下の「FileとMetadata」のうち、Mermaidの書式に関する項目は適用しない。Secret等を含めない規則は適用する。
@@ -50,7 +51,8 @@ Pull Requestでは次を確認する。
 4. Repository内Linkが存在する。
 5. ProposedまたはOpen Questionが確定表現で混入していない。
 6. `docs/diagrams/tables/`以外のdraw.ioファイルへの変更が差分にない。
-7. テーブル図の変更が、全Migrationを適用したDBのカタログと一致する。
-8. 公開前Security Gateを通過している。
+7. テーブル図に載せる項目を変えるMigrationが差分にある場合、テーブル図も更新されている。
+8. テーブル図の変更が、全Migrationを適用したDBのカタログと一致する。
+9. 公開前Security Gateを通過している。
 
 Conflictを見つけた場合はMermaidを暗黙に合わせず、Issueへ差分、影響、必要なDecisionを記録する。Owner判断が必要な変更はAcceptedになるまで正本へ反映しない。

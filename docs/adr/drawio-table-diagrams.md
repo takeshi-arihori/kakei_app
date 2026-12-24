@@ -2,9 +2,9 @@
 
 - Status: Accepted
 - Owner: Project Owner（takeshi-arihori）
-- 承認日: 2026-12-24
+- 承認日: 2026-12-24（Decision 1〜3）、2026-12-25（Decision 4）
 - Decision Check: 方針変更あり（Accepted ADRの一部変更）
-- 承認記録: [Issue #370](https://github.com/takeshi-arihori/kakei_app/issues/370#issuecomment-8037040159)（Owner会話承認。Decision 1〜3を採用）
+- 承認記録: [Issue #370](https://github.com/takeshi-arihori/kakei_app/issues/370#issuecomment-8037040159)（Owner会話承認。Decision 1〜3を採用）、[同Issue](https://github.com/takeshi-arihori/kakei_app/issues/370#issuecomment-8037170509)（Owner会話承認。Decision 4を採用）
 - Amends: [Mermaid図をRepository正本とする](mermaid-diagram-source-of-truth.md)のうち、draw.ioの位置づけとAIによる変更の禁止を、テーブル図についてだけ変える。設計図の正本、文章を図より優先する規則、draw.ioとMermaidを自動同期しない規則は変えない
 
 ## Context
@@ -20,6 +20,7 @@ DBのテーブル全体を、draw.ioの図で見られるようにしたいと�
 1. DBのテーブル図だけを、draw.ioで管理する。AIも作成・更新できる。設計図（境界、状態遷移、Sequenceなど）とIssue内の図は、Mermaidのままとする。設計の説明に使う既存の`erDiagram`も残す。
 2. テーブルの正本は`apps/api/migrations/`のSQLとする。テーブル図はSQLから起こした閲覧用の図で、食い違ったらSQLに合わせて図を直す。
 3. 既存の`docs/modering/kakei_app.drawio`は、Ownerの検討用入力のままとする。AIは変更しない。
+4. テーブル、列、型、NULL可否、主キー、外部キー、一意制約、一意Indexのいずれかを変えるMigrationのPRは、同じPRでテーブル図も更新する。
 
 ### 実装時の具体化
 
@@ -42,13 +43,9 @@ Decisionの範囲内で実装者が決めたもので、Ownerの個別の承認�
 
 - [図の管理ルール](../engineering/diagram-governance.md)、[現行モデル](../product/current-model.md)のDiagram Convention、[図一覧](../diagrams/README.md)、[開発ガイド](../engineering/README.md)を同期する。AIによるdraw.ioの変更を禁じるSkillなどの記述は、Ownerの検討用入力に対する規則だと分かるようにする。
 - 最初のテーブル図として[kakei-app-tables.drawio](../diagrams/tables/kakei-app-tables.drawio)を追加する。
-- SQLと図の一致はCIで検査しない。更新漏れはReviewで確認する。
+- SQLと図の一致はCIで検査しない。Decision 4の更新漏れはReviewで確認する。
 - GitHubは`.drawio`を描画しない。見るにはdraw.ioのアプリが要る。
 - 列名と型は公開済みのSQLと同じで、新しく公開する情報はない。
-
-## Open Question
-
-テーブルを変えるMigrationのPRに、テーブル図の更新を必須とするGateを新しく設けるかは決めていない。当面は、変更範囲に対応する図をPR前に同期する既存の規則（[Delivery Workflow](../engineering/delivery-workflow.md#pr前の文書同期)）に従う。
 
 ## Rollback
 
