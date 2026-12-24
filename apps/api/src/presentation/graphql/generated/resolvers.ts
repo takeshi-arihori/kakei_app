@@ -28,6 +28,19 @@ export type ApiStatus = {
   status: Scalars['String']['output'];
 };
 
+export type CancelInvitationInput = {
+  expectedVersion: Scalars['Int']['input'];
+  groupId: Scalars['ID']['input'];
+  invitationId: Scalars['ID']['input'];
+  operationId: Scalars['ID']['input'];
+};
+
+export type CancelInvitationResult = {
+  __typename?: 'CancelInvitationResult';
+  groupId: Scalars['ID']['output'];
+  invitationId: Scalars['ID']['output'];
+};
+
 export type CreateGroupInput = {
   operationId: Scalars['ID']['input'];
 };
@@ -57,6 +70,32 @@ export enum GroupLifecycle {
   Closing = 'CLOSING'
 }
 
+export type GroupOverview = {
+  __typename?: 'GroupOverview';
+  activeParticipantCount: Scalars['Int']['output'];
+  createdAt: Scalars['String']['output'];
+  deleteEligibleAt?: Maybe<Scalars['String']['output']>;
+  groupId: Scalars['ID']['output'];
+  joinedAt: Scalars['String']['output'];
+  lifecycle: GroupLifecycle;
+  myRole: GroupRole;
+  pendingInvitations?: Maybe<GroupPendingInvitationList>;
+  version: Scalars['Int']['output'];
+};
+
+export type GroupPendingInvitation = {
+  __typename?: 'GroupPendingInvitation';
+  expiresAt: Scalars['String']['output'];
+  invitationId: Scalars['ID']['output'];
+  invitedAt: Scalars['String']['output'];
+};
+
+export type GroupPendingInvitationList = {
+  __typename?: 'GroupPendingInvitationList';
+  hasMore: Scalars['Boolean']['output'];
+  items: Array<GroupPendingInvitation>;
+};
+
 export enum GroupRole {
   Owner = 'OWNER',
   Participant = 'PARTICIPANT'
@@ -72,6 +111,7 @@ export type IssueRecipientCodeResult = {
 export type Mutation = {
   __typename?: 'Mutation';
   acceptInvitation: AcceptInvitationResult;
+  cancelInvitation: CancelInvitationResult;
   createGroup: CreateGroupResult;
   createInvitationFromRecipientCode: CreateInvitationFromRecipientCodeResult;
   issueRecipientCode: IssueRecipientCodeResult;
@@ -81,6 +121,11 @@ export type Mutation = {
 
 export type MutationAcceptInvitationArgs = {
   input: AcceptInvitationInput;
+};
+
+
+export type MutationCancelInvitationArgs = {
+  input: CancelInvitationInput;
 };
 
 
@@ -135,9 +180,15 @@ export type MyPendingInvitationList = {
 export type Query = {
   __typename?: 'Query';
   apiStatus: ApiStatus;
+  group: GroupOverview;
   myGroups: MyGroupList;
   myPendingInvitations: MyPendingInvitationList;
   myRecipientCode?: Maybe<RecipientCodeStatus>;
+};
+
+
+export type QueryGroupArgs = {
+  groupId: Scalars['ID']['input'];
 };
 
 export enum RecipientCodeRevokeStatus {
@@ -246,11 +297,16 @@ export type ResolversTypes = {
   AcceptInvitationResult: ResolverTypeWrapper<AcceptInvitationResult>;
   ApiStatus: ResolverTypeWrapper<ApiStatus>;
   Boolean: ResolverTypeWrapper<Scalars['Boolean']['output']>;
+  CancelInvitationInput: CancelInvitationInput;
+  CancelInvitationResult: ResolverTypeWrapper<CancelInvitationResult>;
   CreateGroupInput: CreateGroupInput;
   CreateGroupResult: ResolverTypeWrapper<CreateGroupResult>;
   CreateInvitationFromRecipientCodeInput: CreateInvitationFromRecipientCodeInput;
   CreateInvitationFromRecipientCodeResult: ResolverTypeWrapper<CreateInvitationFromRecipientCodeResult>;
   GroupLifecycle: GroupLifecycle;
+  GroupOverview: ResolverTypeWrapper<GroupOverview>;
+  GroupPendingInvitation: ResolverTypeWrapper<GroupPendingInvitation>;
+  GroupPendingInvitationList: ResolverTypeWrapper<GroupPendingInvitationList>;
   GroupRole: GroupRole;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   Int: ResolverTypeWrapper<Scalars['Int']['output']>;
@@ -275,10 +331,15 @@ export type ResolversParentTypes = {
   AcceptInvitationResult: AcceptInvitationResult;
   ApiStatus: ApiStatus;
   Boolean: Scalars['Boolean']['output'];
+  CancelInvitationInput: CancelInvitationInput;
+  CancelInvitationResult: CancelInvitationResult;
   CreateGroupInput: CreateGroupInput;
   CreateGroupResult: CreateGroupResult;
   CreateInvitationFromRecipientCodeInput: CreateInvitationFromRecipientCodeInput;
   CreateInvitationFromRecipientCodeResult: CreateInvitationFromRecipientCodeResult;
+  GroupOverview: GroupOverview;
+  GroupPendingInvitation: GroupPendingInvitation;
+  GroupPendingInvitationList: GroupPendingInvitationList;
   ID: Scalars['ID']['output'];
   Int: Scalars['Int']['output'];
   IssueRecipientCodeResult: IssueRecipientCodeResult;
@@ -302,6 +363,11 @@ export type ApiStatusResolvers<ContextType = any, ParentType extends ResolversPa
   status?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 };
 
+export type CancelInvitationResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CancelInvitationResult'] = ResolversParentTypes['CancelInvitationResult']> = {
+  groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  invitationId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
 export type CreateGroupResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CreateGroupResult'] = ResolversParentTypes['CreateGroupResult']> = {
   groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
@@ -309,6 +375,29 @@ export type CreateGroupResultResolvers<ContextType = any, ParentType extends Res
 export type CreateInvitationFromRecipientCodeResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CreateInvitationFromRecipientCodeResult'] = ResolversParentTypes['CreateInvitationFromRecipientCodeResult']> = {
   groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   invitationId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
+export type GroupOverviewResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupOverview'] = ResolversParentTypes['GroupOverview']> = {
+  activeParticipantCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  createdAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  deleteEligibleAt?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  joinedAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  lifecycle?: Resolver<ResolversTypes['GroupLifecycle'], ParentType, ContextType>;
+  myRole?: Resolver<ResolversTypes['GroupRole'], ParentType, ContextType>;
+  pendingInvitations?: Resolver<Maybe<ResolversTypes['GroupPendingInvitationList']>, ParentType, ContextType>;
+  version?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+};
+
+export type GroupPendingInvitationResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupPendingInvitation'] = ResolversParentTypes['GroupPendingInvitation']> = {
+  expiresAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  invitationId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  invitedAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+};
+
+export type GroupPendingInvitationListResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupPendingInvitationList'] = ResolversParentTypes['GroupPendingInvitationList']> = {
+  hasMore?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  items?: Resolver<Array<ResolversTypes['GroupPendingInvitation']>, ParentType, ContextType>;
 };
 
 export type IssueRecipientCodeResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['IssueRecipientCodeResult'] = ResolversParentTypes['IssueRecipientCodeResult']> = {
@@ -319,6 +408,7 @@ export type IssueRecipientCodeResultResolvers<ContextType = any, ParentType exte
 
 export type MutationResolvers<ContextType = any, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
   acceptInvitation?: Resolver<ResolversTypes['AcceptInvitationResult'], ParentType, ContextType, RequireFields<MutationAcceptInvitationArgs, 'input'>>;
+  cancelInvitation?: Resolver<ResolversTypes['CancelInvitationResult'], ParentType, ContextType, RequireFields<MutationCancelInvitationArgs, 'input'>>;
   createGroup?: Resolver<ResolversTypes['CreateGroupResult'], ParentType, ContextType, RequireFields<MutationCreateGroupArgs, 'input'>>;
   createInvitationFromRecipientCode?: Resolver<ResolversTypes['CreateInvitationFromRecipientCodeResult'], ParentType, ContextType, RequireFields<MutationCreateInvitationFromRecipientCodeArgs, 'input'>>;
   issueRecipientCode?: Resolver<ResolversTypes['IssueRecipientCodeResult'], ParentType, ContextType>;
@@ -357,6 +447,7 @@ export type MyPendingInvitationListResolvers<ContextType = any, ParentType exten
 
 export type QueryResolvers<ContextType = any, ParentType extends ResolversParentTypes['Query'] = ResolversParentTypes['Query']> = {
   apiStatus?: Resolver<ResolversTypes['ApiStatus'], ParentType, ContextType>;
+  group?: Resolver<ResolversTypes['GroupOverview'], ParentType, ContextType, RequireFields<QueryGroupArgs, 'groupId'>>;
   myGroups?: Resolver<ResolversTypes['MyGroupList'], ParentType, ContextType>;
   myPendingInvitations?: Resolver<ResolversTypes['MyPendingInvitationList'], ParentType, ContextType>;
   myRecipientCode?: Resolver<Maybe<ResolversTypes['RecipientCodeStatus']>, ParentType, ContextType>;
@@ -375,8 +466,12 @@ export type RevokeRecipientCodeResultResolvers<ContextType = any, ParentType ext
 export type Resolvers<ContextType = any> = {
   AcceptInvitationResult?: AcceptInvitationResultResolvers<ContextType>;
   ApiStatus?: ApiStatusResolvers<ContextType>;
+  CancelInvitationResult?: CancelInvitationResultResolvers<ContextType>;
   CreateGroupResult?: CreateGroupResultResolvers<ContextType>;
   CreateInvitationFromRecipientCodeResult?: CreateInvitationFromRecipientCodeResultResolvers<ContextType>;
+  GroupOverview?: GroupOverviewResolvers<ContextType>;
+  GroupPendingInvitation?: GroupPendingInvitationResolvers<ContextType>;
+  GroupPendingInvitationList?: GroupPendingInvitationListResolvers<ContextType>;
   IssueRecipientCodeResult?: IssueRecipientCodeResultResolvers<ContextType>;
   Mutation?: MutationResolvers<ContextType>;
   MyGroupList?: MyGroupListResolvers<ContextType>;

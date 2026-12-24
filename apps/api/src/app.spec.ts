@@ -120,7 +120,7 @@ describe('Hono API', () => {
       expect(calls).toEqual([]);
     });
 
-    it('通常mainではコード入力・受諾のMutationを照合先のないOriginとして実行前に403で拒否する（#337）', async () => {
+    it('通常mainではコード入力・受諾・取消のMutationを照合先のないOriginとして実行前に403で拒否する（#337、#360）', async () => {
       const ids = {
         groupId: '3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
         expectedVersion: 1,
@@ -133,6 +133,10 @@ describe('Hono API', () => {
         ],
         [
           'mutation M($input: AcceptInvitationInput!) { acceptInvitation(input: $input) { groupId } }',
+          { ...ids, invitationId: '9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d' },
+        ],
+        [
+          'mutation M($input: CancelInvitationInput!) { cancelInvitation(input: $input) { groupId } }',
           { ...ids, invitationId: '9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d' },
         ],
       ] as const) {
@@ -151,6 +155,44 @@ describe('Hono API', () => {
         };
         expect(body.errors[0]?.extensions.code).toBe('REQUEST_REJECTED');
       }
+    });
+
+    const overview = {
+      ...myGroups,
+      body: JSON.stringify({
+        query:
+          '{ group(groupId: "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d") { version } }',
+      }),
+    };
+
+    it('通常mainと概要・取消の組が未注入の構成では、Group概要をleaseを開かずに封鎖する（#360）', async () => {
+      expect(await codeOf(await app.request('/graphql', overview))).toBe(
+        'SERVICE_UNAVAILABLE',
+      );
+      const { configured, calls } = withLease({
+        commands: { createGroup: unused },
+        queries: { listMyGroups: unused },
+        recipientInvitations,
+      });
+      expect(await codeOf(await configured.request('/graphql', overview))).toBe(
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(calls).toEqual([]);
+    });
+
+    it('注入した概要・取消の組は、招待Rateがなくても認証leaseの後ろに接続される（#360）', async () => {
+      const { configured, calls } = withLease({
+        commands: { createGroup: unused },
+        queries: { listMyGroups: unused },
+        ownerInvitations: {
+          overviews: { getGroupOverview: unused },
+          cancellations: { cancel: unused },
+        },
+      });
+      expect(await codeOf(await configured.request('/graphql', overview))).toBe(
+        'AUTHENTICATION_REQUIRED',
+      );
+      expect(calls).toEqual(['activity']);
     });
 
     it('招待の組を注入しても招待Rateがなければ、予約を素通りさせずleaseを開かない（#337）', async () => {

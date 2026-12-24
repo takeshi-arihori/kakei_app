@@ -8,6 +8,14 @@ import {
   RecipientInvitationAcceptanceApplicationError,
   type RecipientInvitationAcceptanceApplicationErrorCode,
 } from '../../application/use-cases/accept-recipient-invitation.js';
+import {
+  OwnerInvitationCancellationApplicationError,
+  type OwnerInvitationCancellationApplicationErrorCode,
+} from '../../application/use-cases/cancel-owner-invitation.js';
+import {
+  GroupOverviewApplicationError,
+  type GroupOverviewApplicationErrorCode,
+} from '../../application/use-cases/get-group-overview.js';
 import type { RegisteredRecipientInvitationService } from '../../application/use-cases/registered-recipient-invitation-service.js';
 
 /**
@@ -94,3 +102,54 @@ export const toPublicCodeEntryRejection = (
       ? codeEntryRejections[status]
       : 'SERVICE_UNAVAILABLE',
   );
+
+const overviewCodes: Readonly<
+  Record<GroupOverviewApplicationErrorCode, PublicGraphQLErrorCode>
+> = Object.freeze({
+  // 索引のmiss、Lock後の索引の消滅、再認可の否。不在と権限外を区別しない（GO-FAIL-1）。
+  NOT_FOUND: 'NOT_FOUND',
+  UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+});
+
+/**
+ * Group概要のApplication Errorを公開Errorへ写像する
+ * （ADR group-overview-and-owner-invitation-cancel-contract §10）。
+ * 原因例外・入力値・IDは公開Errorへ引き継がない。
+ * @param error Use Caseまたは結果の写像から届いた未検証の例外。
+ * @returns 許可Listのcodeだけを持つ公開Error。想定外は`SERVICE_UNAVAILABLE`。
+ */
+export const toPublicOverviewError = (error: unknown): PublicGraphQLError =>
+  error instanceof GroupOverviewApplicationError &&
+  Object.hasOwn(overviewCodes, error.code)
+    ? new PublicGraphQLError(overviewCodes[error.code])
+    : new PublicGraphQLError('SERVICE_UNAVAILABLE');
+
+const cancellationCodes: Readonly<
+  Record<
+    OwnerInvitationCancellationApplicationErrorCode,
+    PublicGraphQLErrorCode
+  >
+> = Object.freeze({
+  // access索引のmissと、期待版の一致後のDomainの拒否（現在Ownerでない、非Active、招待の不在・終端・期限切れ）。
+  NOT_FOUND: 'NOT_FOUND',
+  // access索引でhitした在籍者だけが受ける、期待版の不一致。
+  CONFLICT: 'CONFLICT',
+  OPERATION_MISMATCH: 'OPERATION_MISMATCH',
+  // Presentationで期待版を先に検査するので通常は届かないが、届けば入力の誤りとして返す。
+  INVALID_EXPECTED_VERSION: 'INVALID_INPUT',
+  UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+});
+
+/**
+ * Ownerの招待取消のApplication Errorを公開Errorへ写像する（同ADR §4・§10）。
+ * 原因例外・入力値・IDは公開Errorへ引き継がない。
+ * @param error Use Caseまたは結果の写像から届いた未検証の例外。
+ * @returns 許可Listのcodeだけを持つ公開Error。想定外は`SERVICE_UNAVAILABLE`。
+ */
+export const toPublicCancellationError = (
+  error: unknown,
+): PublicGraphQLError =>
+  error instanceof OwnerInvitationCancellationApplicationError &&
+  Object.hasOwn(cancellationCodes, error.code)
+    ? new PublicGraphQLError(cancellationCodes[error.code])
+    : new PublicGraphQLError('SERVICE_UNAVAILABLE');

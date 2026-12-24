@@ -172,6 +172,42 @@ Knowledge Stateは次の3値だけを使う。
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`accept-recipient-invitation.ts`](../../apps/api/src/group-management/application/use-cases/accept-recipient-invitation.ts)。注入は`Mutation.createInvitationFromRecipientCode`と同じ
 - Test: [`recipient-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/recipient-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)。Use Caseと宛先索引の照合は#353、HTTP経由の実PGは#338の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 
+## Query.group
+
+- Knowledge State: Confirmed
+- Context: Group Management（[Group概要と招待取消のADR](../adr/group-overview-and-owner-invitation-cancel-contract.md) §1〜§3・§8、#358・#360）
+- Use Case: ログインした本人が、参照できる1つのGroupの概要を確認する。現在Ownerは、Pending招待の一覧も確認する（`GroupOverviewQueryService.getGroupOverview`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。対象者は`myGroups`と同じ（Archived以外は自分がActive Participant、ArchivedはownerAtArchiveだけ）。access索引での事前認可とLock後の再認可は読取PortとApplicationが行う
+- Input: 引数`groupId`だけ。小文字canonicalのUUIDv4以外は、本人性を確かめた後にUse Caseを呼ばず`INVALID_INPUT`
+- Result: `GroupOverview`。`myGroups`の1行と同じ7項目と`version`（Lockで固定した版。取消とコード入力の期待版に使う）、`pendingInvitations`を返す。`pendingInvitations`は、GroupがActiveで閲覧者が現在Ownerのときだけ値を持ち、それ以外は`null`（Errorにしない）。各要素は`invitationId`・`invitedAt`・`expiresAt`だけで、期限前のPendingを`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。対象がなければ`items: []`・`hasMore: false`。時刻はRFC 3339 UTC（ミリ秒）。宛先・発行者・参加者の識別子は返さない
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、自分宛てのPendingがあるだけの非在籍者、他GroupのID。区別しない）、`SERVICE_UNAVAILABLE`（読取・Clock・Alertの障害、写像できない値（`Int`の範囲外の版を含む）、想定外例外、能力未注入。一部だけは返さない）。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
+- Rate: 掛けない（ADR 5A）。Production Gateで業務GraphQLのRateを決めるときに対象へ含める
+- Idempotency: 状態を変更しないQuery。認証leaseのidle延長だけが起こる
+- Concurrency / Retry: 同じQueryを再実行できる。`version`と一覧は同じ固定版から作る
+- Compatibility: 参加者一覧・履歴・表示属性は未提供で、後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする。ネストListは1つのAggregateから作る最大20件で追加のI/Oがないので、Cost分析は不要とした（ADR §2）
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`get-group-overview.ts`](../../apps/api/src/group-management/application/use-cases/get-group-overview.ts)。能力は`createApp`の`groupManagement.ownerInvitations`へ取消と1組で注入する。注入する構成はまだなく、どの構成でも`SERVICE_UNAVAILABLE`で封鎖する（開発Compositionへの接続は#361）
+- Test: [`owner-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/owner-invitation-graphql.spec.ts)（Fakeの認証能力とUse Case）、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと実PGの読取は#358の[`group-overview-reader.integration.spec.ts`](../../apps/api/test/group-overview-reader.integration.spec.ts)、HTTP経由の実PGは#361
+
+## Mutation.cancelInvitation
+
+- Knowledge State: Confirmed
+- Context: Group Management（[Group概要と招待取消のADR](../adr/group-overview-and-owner-invitation-cancel-contract.md) §4・§8〜§10、#359・#360）
+- Use Case: Groupの現在Ownerが、Pending招待を取り消す（`OwnerInvitationCancellationService.cancel`）。内部Commandの`GroupCommandService.cancelInvitation`は事前認可をしないので、公開経路へ接続しない
+- Actor: 認証lease（`activity`）の`actorSubject`だけ。Inputに`actorSubject`・Roleを持たせない
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、一致Origin必須、canonical形式の`X-CSRF-Token`、lease内のSession束縛CSRF照合）を通った本人。access索引での事前認可、期待版、Domainの取消（現在Owner、Active、Pending、期限前）はUse Caseが判定する
+- Input: `CancelInvitationInput`（`groupId`、`invitationId`、`expectedVersion`、`operationId`）。ID類は小文字canonicalのUUIDv4、`expectedVersion`は1以上。違反は本人性とCSRFを確かめた後に`INVALID_INPUT`。`Int`の範囲を超える値は入口の`INVALID_REQUEST`
+- Result: `CancelInvitationResult`（`groupId`、`invitationId`）だけ。成功再送で古い版を返さないよう、`version`は返さない
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（access索引のmiss、または期待版が一致したうえで、現在Ownerでない・Group非Active・招待の不在・取消済み・受諾済み・期限切れ。区別しない）、`CONFLICT`（在籍者で期待版が不一致）、`OPERATION_MISMATCH`、`SERVICE_UNAVAILABLE`（障害、ADRに列挙のないDomainの拒否、業務commit後の認証commit失敗を含む結果不明、想定外例外、能力未注入）。Applicationの`INVALID_EXPECTED_VERSION`は`INVALID_INPUT`、`UNAVAILABLE`は`SERVICE_UNAVAILABLE`。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
+- Rate: 掛けない（ADR 5A）。扱いは`Query.group`と同じ
+- Idempotency: 同じ本人・同じ`operationId`・同じ内容の再送は、現在の権限を問わず最初と同じ結果を返す。別の内容・別Commandでの再使用は`OPERATION_MISMATCH`
+- Concurrency / Retry: Clientは取消の操作ごとに`crypto.randomUUID()`で生成する。結果不明の再試行は、最初の入力（`expectedVersion`を含む）のまま同じ`operationId`で送る。成功・`CONFLICT`・`NOT_FOUND`・結果不明の後は`group(groupId)`を取り直し、取り直した`version`は新しい`operationId`の操作にだけ使う（ADR §9）
+- Compatibility: Field名・型の変更はSDL変更としてReviewする
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`cancel-owner-invitation.ts`](../../apps/api/src/group-management/application/use-cases/cancel-owner-invitation.ts)。注入は`Query.group`と同じ
+- Test: [`owner-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/owner-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと実PGの取消は#359の[`owner-invitation-cancellation.integration.spec.ts`](../../apps/api/test/owner-invitation-cancellation.integration.spec.ts)、HTTP経由の実PGは#361
+
 ## 入口制限
 
 - Knowledge State: Confirmed（[Accepted ADR](../adr/graphql-entry-hardening.md)、#293・#316）
@@ -185,8 +221,8 @@ Knowledge Stateは次の3値だけを使う。
 
 ## Open Questions / Gate
 
-- Group Managementのその他のOperation（概要、Membership等）、Expense Recording、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
-- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
+- Group Managementのその他のOperation（Membership等）、Expense Recording、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
+- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
 - Pagination、N+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335、一覧・受諾への適用は#337）
 - 未決事項をこのcatalogだけでAcceptedにせず、必要なDecisionと実装Evidenceが揃うまで`Confirmed`にしない
 

@@ -140,3 +140,7 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - Errorのmessageと原因にActor・Group・Invitation・digestを含めない。ADR 6AによりSecurity auditとGMの招待Auditは書かず、ADR 5AによりRateも掛けない。取消は消費済みの招待コードを戻さない（OC-INV-2）。
 
 `cancel-owner-invitation.spec.ts`はfake Port・Clockで入力検査、fingerprintが内部Commandの保存するものと一致すること、判断の順序（版→Clock→Domain）と写像、保存計画、結果の形、再送、結果不明の照合を検証する。PostgreSQLの事前認可・Lock・競合・復号0は`test/owner-invitation-cancellation.integration.spec.ts`で実PG検証する。入力の組立とGraphQL `cancelInvitation`での公開は#360、開発Compositionへの接続は#361。
+
+## #360 Group概要と招待取消の入力組立
+
+`use-case-inputs.ts`の`getGroupOverviewQueryFrom`と`cancelOwnerInvitationCommandFrom`は、認証leaseが与えたActorとClientの入力から、概要（#358）のQueryと取消（#359）のCommandをDomain Value Objectで組み立てる。IDのUUIDv4形式と期待版の範囲の公開検査は、[GraphQL Presentation](../presentation/graphql/README.md)が先に行う。`cancelOwnerInvitationCommandFrom`のCommandは公開経路専用の`OwnerInvitationCancellationService`へ渡し、内部Commandの`GroupCommandService.cancelInvitation`には使わない。

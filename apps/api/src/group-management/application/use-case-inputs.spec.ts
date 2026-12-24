@@ -7,8 +7,10 @@ import { GroupInvariantViolation } from '../domain/group-invariant-violation.js'
 import { OperationId } from './group-repository.js';
 import {
   acceptRecipientInvitationCommandFrom,
+  cancelOwnerInvitationCommandFrom,
   createGroupCommandFrom,
   createInvitationFromRecipientCodeCommandFrom,
+  getGroupOverviewQueryFrom,
   listMyGroupsQueryFrom,
   listMyPendingInvitationsQueryFrom,
   recipientCodeEntryFrom,
@@ -181,6 +183,55 @@ describe('招待の公開経路の入力の組立（#337）', () => {
     ).toThrow(GroupInvariantViolation);
     expect(() =>
       acceptRecipientInvitationCommandFrom({
+        actorSubject: '',
+        operationId,
+        groupId,
+        invitationId,
+        expectedVersion: 1,
+      }),
+    ).toThrow(GroupInvariantViolation);
+  });
+});
+
+describe('Group概要と招待取消の入力の組立（#360）', () => {
+  it('概要のQueryを信頼済みActorとgroupIdのVOだけで組み立てる', () => {
+    const query = getGroupOverviewQueryFrom({
+      actorSubject: 'actor-1',
+      groupId,
+    });
+
+    expect(query).toEqual({
+      actorSubject: ActorSubject.from('actor-1'),
+      groupId: GroupId.from(groupId),
+    });
+    expect(Object.isFrozen(query)).toBe(true);
+  });
+
+  it('取消のCommandを信頼済みActorと入力のVOだけで組み立てる', () => {
+    const command = cancelOwnerInvitationCommandFrom({
+      actorSubject: 'actor-1',
+      operationId,
+      groupId,
+      invitationId,
+      expectedVersion: 4,
+    });
+
+    expect(command).toEqual({
+      actorSubject: ActorSubject.from('actor-1'),
+      operationId: OperationId.from(operationId),
+      groupId: GroupId.from(groupId),
+      invitationId: InvitationId.from(invitationId),
+      expectedVersion: 4,
+    });
+    expect(Object.isFrozen(command)).toBe(true);
+  });
+
+  it('空のActorはDomainの不変条件で拒否する', () => {
+    expect(() =>
+      getGroupOverviewQueryFrom({ actorSubject: ' ', groupId }),
+    ).toThrow(GroupInvariantViolation);
+    expect(() =>
+      cancelOwnerInvitationCommandFrom({
         actorSubject: '',
         operationId,
         groupId,
