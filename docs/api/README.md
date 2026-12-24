@@ -16,7 +16,7 @@ OpenAPIはGraphQL業務TypeやFieldを再定義しません。業務契約の確
 
 3業務Contextの4層、shared、共通GraphQLと`app.ts`／`main.ts`の責務・実在Path・予定Pathは、[Backend配置ガイド](../engineering/backend.md#context別4層と共通入口の実装状況)を参照します。Context固有Resolver／入出力変換は`src/<context>/presentation/graphql`、SDL読込・生成型・Resolver集約の共通入口は`src/presentation/graphql`に配置します。Contextに属さない共有認証の招待コード3操作のResolverも共通入口に置きます（#335）。
 
-現在の公開GraphQL Operationは`Query.apiStatus`、`Query.myGroups`、`Mutation.createGroup`、`Query.myRecipientCode`、`Mutation.issueRecipientCode`、`Mutation.revokeRecipientCode`、`Mutation.createInvitationFromRecipientCode`、`Query.myPendingInvitations`、`Mutation.acceptInvitation`、`Query.group`、`Mutation.cancelInvitation`です。`apiStatus`以外は認証付きで、能力を注入したCompositionだけで実行できます。Group Managementの作成・一覧（#314）と、共有認証の招待コード3つ（#335）・Group Managementの招待3つ（#337）は、使い捨ての開発Compositionだけが注入します（招待は#338）。Group概要と招待取消（#360）は、まだどの構成も注入しないので封鎖されています（開発Compositionへの接続は#361）。通常mainでは照合先のOriginがないので、MutationとOrigin付きのRequestは実行前の403（`REQUEST_REJECTED`）、OriginのないQueryは`SERVICE_UNAVAILABLE`で封鎖されます。内部Domain／Use Case／Adapterの実装と、公開経路への接続・機能完成を区別します。確認基準CommitとContext別の未実装／未接続、未決Decisionは配置ガイドを参照してください。
+現在の公開GraphQL Operationは`Query.apiStatus`、`Query.myGroups`、`Mutation.createGroup`、`Query.myRecipientCode`、`Mutation.issueRecipientCode`、`Mutation.revokeRecipientCode`、`Mutation.createInvitationFromRecipientCode`、`Query.myPendingInvitations`、`Mutation.acceptInvitation`、`Query.group`、`Mutation.cancelInvitation`です。`apiStatus`以外は認証付きで、能力を注入したCompositionだけで実行できます。Group Managementの作成・一覧（#314）と、共有認証の招待コード3つ（#335）・Group Managementの招待3つ（#337）は、使い捨ての開発Compositionだけが注入します（招待は#338）。Group概要と招待取消（#360）も、同じ開発Compositionだけが注入します（#361）。通常mainでは照合先のOriginがないので、MutationとOrigin付きのRequestは実行前の403（`REQUEST_REJECTED`）、OriginのないQueryは`SERVICE_UNAVAILABLE`で封鎖されます。内部Domain／Use Case／Adapterの実装と、公開経路への接続・機能完成を区別します。確認基準CommitとContext別の未実装／未接続、未決Decisionは配置ガイドを参照してください。
 
 Context／Layer／共有基盤の配置・責務やwiring、公開Operationを変更するTaskは、同じ差分で配置ガイドの実装状況・基準Commitと本入口の参照も同期します。公開契約の更新は下記のSDL／Operation catalog更新Ruleに従います。
 
@@ -61,7 +61,7 @@ pnpm check
 
 `api-docs:check`は専用validator testを実行した後、OpenAPIとREADMEの公開Method集合、GraphQL SDLとOperation catalogの完全一致、entryの必須項目とRepository参照、固定Image、read-only mount、Request送信と外部Validatorの無効化を検査します。
 
-Knowledge State: `GET /health`と`POST /graphql`は現行公開契約。Group Managementの`createGroup`・`myGroups`・招待3操作（#337）と招待コード3操作以外の業務OperationとProduction認証Provider/Deploymentは別Task/Gateです。認証HTTP Errorと共有Rateは本Taskの契約です。
+Knowledge State: `GET /health`と`POST /graphql`は現行公開契約。Group Managementの`createGroup`・`myGroups`・招待3操作（#337）・Group概要`group`と招待取消`cancelInvitation`（#360）と招待コード3操作以外の業務OperationとProduction認証Provider/Deploymentは別Task/Gateです。認証HTTP Errorと共有Rateは本Taskの契約です。
 
 関連Task: [#93](https://github.com/takeshi-arihori/kakei_app/issues/93)、[#142](https://github.com/takeshi-arihori/kakei_app/issues/142)
 

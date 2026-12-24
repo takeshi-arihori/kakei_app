@@ -12,6 +12,6 @@
 - 入力検査は本人性とCSRFの後に行う（受諾は予約の後なので、形式不正も予算を消費する）。例外はコード入力で、形式は公開情報なので専用leaseより前に（未認証でも）検査する（ADR §2）。コードの形式はApplicationの組立関数が共有認証の`RecipientCodeSecret`で検査し、ここへ複製しない。違反ではUse Caseを呼ばない。
 - 業務Errorは公開Errorとしてlease内で投げる。認証はcommitし、業務値は返さない。業務commit後に認証commitが失敗した場合は共通境界が結果不明として`SERVICE_UNAVAILABLE`を返し、Clientは同じ`operationId`で再送する。
 - コード入力の成功本文（内部の保存結果）はApplicationの`readRecipientInvitationCreated`で厳格に読み、`groupId`と`invitationId`だけを返す。形が違う、または`groupId`が入力と違えば`SERVICE_UNAVAILABLE`。
-- Use Caseは`createApp`の`groupManagement`へCompositionが注入する。開発Compositionへの注入と実DBでの検証は#314、一覧の実読取Adapterは#310。招待の組の注入とHTTP経由の実PGは#338（開発Compositionだけ。通常mainは未注入）。概要と取消の組の注入とHTTP経由の実PGは#361で、それまではどの構成でも封鎖する。取消には公開経路専用の`OwnerInvitationCancellationService`を使い、内部Commandの`GroupCommandService.cancelInvitation`を接続しない。
+- Use Caseは`createApp`の`groupManagement`へCompositionが注入する。開発Compositionへの注入と実DBでの検証は#314、一覧の実読取Adapterは#310。招待の組の注入とHTTP経由の実PGは#338（開発Compositionだけ。通常mainは未注入）。概要と取消の組の注入とHTTP経由の実PGは#361（同じく開発Compositionだけ）。取消には公開経路専用の`OwnerInvitationCancellationService`を使い、内部Commandの`GroupCommandService.cancelInvitation`を接続しない。
 
 `group-management-graphql.spec.ts`（作成・一覧）と`recipient-invitation-graphql.spec.ts`（コード入力・Pending一覧・受諾）、`owner-invitation-graphql.spec.ts`（概要・取消）は、Fakeの認証能力・招待Rate・Use Caseで`/graphql`入口を通した契約（認証・CSRF・予約の順序・入力形式と検査の位置・写像・公開Error・封鎖・再送の透過）を検証する。Fakeの成功は実DB・実Session・実Rateでの動作の証明ではない。

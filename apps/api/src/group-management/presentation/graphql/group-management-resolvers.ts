@@ -64,7 +64,7 @@ export interface RecipientInvitationGraphQLUseCases {
 
 /**
  * Group概要とOwnerの招待取消（ADR group-overview-and-owner-invitation-cancel-contract §8）のUse Case。
- * 2つを1組で注入する。注入する構成はまだなく、開発Compositionへの接続は#361が行う。
+ * 2つを1組で注入する。使い捨て開発Compositionだけが注入する（#361）。通常mainは未注入で封鎖する。
  */
 export interface OwnerInvitationGraphQLUseCases {
   /** Group概要とOwner向けPending招待一覧（#358）。access索引で事前認可する。 */

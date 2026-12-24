@@ -38,8 +38,8 @@ export interface CreateAppOptions {
    * 招待の3 field（`createInvitationFromRecipientCode`・`myPendingInvitations`・`acceptInvitation`）を、
    * どのleaseも開かずに`SERVICE_UNAVAILABLE`で封鎖する。`recipientInvitations`だけが未指定なら
    * 招待の3 fieldだけを、`ownerInvitations`が未指定ならGroup概要と招待取消（`group`・`cancelInvitation`、
-   * #360）だけを同じく封鎖する。通常mainは未注入で、注入するのは使い捨て開発Compositionだけ（#338。
-   * `ownerInvitations`の注入は#361）。
+   * #360）だけを同じく封鎖する。通常mainは未注入で、注入するのは使い捨て開発Compositionだけ（#338、
+   * `ownerInvitations`は#361）。
    */
   readonly groupManagement?: GroupManagementGraphQLUseCases;
   /**
