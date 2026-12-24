@@ -128,6 +128,29 @@ export const acceptInvitationFingerprint = (
     ]),
   );
 
+/**
+ * 取消Commandの再送照合に使うfingerprint。内部Command（`GroupCommandService.cancelInvitation`）と
+ * 公開経路の取消（`OwnerInvitationCancellationService`）が同じ値を使い、Actor内・全Command共通の
+ * namespaceで再送とMismatchを判定する。形式を変えると保存済みの取消を再送できなくなる。
+ * @param groupId 取り消すInvitationのGroup。
+ * @param invitationId 取り消すInvitation。
+ * @param expectedVersion Clientが期待したGroupの版。
+ * @returns 既存の文字列形式のfingerprint。
+ */
+export const cancelInvitationFingerprint = (
+  groupId: GroupId,
+  invitationId: InvitationId,
+  expectedVersion: number,
+): CommandFingerprint =>
+  CommandFingerprint.from(
+    JSON.stringify([
+      'CancelInvitation',
+      groupId.value,
+      invitationId.value,
+      expectedVersion,
+    ]),
+  );
+
 export type StartGroupClosingCommand = Readonly<{
   actorSubject: ActorSubject;
   operationId: OperationId;
@@ -392,16 +415,24 @@ export class GroupCommandService {
     return this.expectResultKind(result, ['InvitationCreated']);
   }
 
+  /**
+   * 内部Commandとしての取消。`group_actor_access_index`による事前認可をせず、非在籍者にも
+   * Groupを復号して版の不一致を`CONFLICT`で返すので、公開経路へ接続しない。公開経路の取消は
+   * `OwnerInvitationCancellationService`（#359）を使う。
+   * @param command 取り消すActor、operation、Group、Invitation、期待版。
+   * @returns 保存または再送した取消の結果。
+   * @throws GroupCommandApplicationError 期待版の形式、Groupの不在、版の不一致、Mismatch、障害。
+   * @throws GroupInvariantViolation Domainが取消を拒否した場合。
+   */
   async cancelInvitation(
     command: CancelInvitationCommand,
   ): Promise<InvitationCancelledResult> {
     this.assertExpectedVersion(command.expectedVersion);
-    const fingerprint = this.fingerprint([
-      'CancelInvitation',
-      command.groupId.value,
-      command.invitationId.value,
+    const fingerprint = cancelInvitationFingerprint(
+      command.groupId,
+      command.invitationId,
       command.expectedVersion,
-    ]);
+    );
     const replay = await this.findReplay(command, fingerprint);
     if (replay !== null) {
       return this.expectResultKind(replay, ['InvitationCancelled']);

@@ -43,12 +43,12 @@
 
 ## #353 受諾の事前認可
 
-[`PostgresRecipientInvitationAcceptance`](recipient-invitation-acceptance.ts)が[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5 受諾の事前認可に従い、Applicationの`RecipientInvitationAcceptancePort`を実装する。業務Poolの接続と1 TransactionのBEGIN／COMMIT／ROLLBACK／releaseを所有し、保存は[共通kernel](group-commit-kernel.ts)とState Writerを使う（自分の宛先索引行の削除もState Writerが同じTransactionで行う）。認証Poolは扱わない。
+[`PostgresRecipientInvitationAcceptance`](recipient-invitation-acceptance.ts)が[招待の公開契約ADR](../../../../../../docs/adr/recipient-invitation-public-contract.md)§5 受諾の事前認可に従い、Applicationの`RecipientInvitationAcceptancePort`を実装する。業務Poolの接続と1 TransactionのBEGIN／COMMIT／ROLLBACK／releaseを所有し、保存は[共通kernel](group-commit-kernel.ts)とState Writerを使う（自分の宛先索引行の削除もState Writerが同じTransactionで行う）。認証Poolは扱わない。#359で、手順2・4〜6とTransactionの所有を、取消と共通の[`PostgresPreauthorizedGroupCommand`](preauthorized-group-command.ts)へ切り出した。このAdapterは手順1と手順3・4の宛先索引の照会文だけを用意する。
 
 1. 宛先索引の鍵Portの`candidateDigests`で現行＋Retiredの全候補digestを得る。候補の検証と、鍵Providerの待機中に接続を取らないことは#310・#352と同じ。鍵の障害で`Unavailable`を返しても、Applicationの結果不明の照合が保存済みの成功を返す。
 2. kernelの`prepare`でlocatorの鍵世代を`FOR SHARE`で固定し、同じoperationの保存成功を共通Readerで照合する。同じ内容なら`Replayed`、別内容・別actionなら`OperationMismatch`にする（受諾後に自分の索引行が消えていても再送を返す）。
 3. 全候補のOR条件で、そのGroupの自分の`group_invitation_recipient_index`行を照会する。missならGroupをLockも復号もせず`NotRecipient`にする。
-4. Groupを`FOR UPDATE`で固定し、同じ候補で索引を再照会する。Groupの削除や索引行の消失（並行の取消・受諾・Close等）なら、まず保存成功を再照合して並行した同じoperationの成功へ収束させ、無ければ復号せず`NotRecipient`にする。
+4. Groupを`FOR UPDATE`で固定し、同じTransactionで保存成功を再照合して並行した同じoperationの成功へ収束させてから、同じ候補で索引を再照会する。Groupの削除や索引行の消失（並行の取消・受諾・Close等）なら、復号せず`NotRecipient`にする。
 5. Groupを復号し、固定した`aggregate_version`／`access_policy_version`と一致することを確かめ、Applicationの`decide`をLock中に同期で呼ぶ。拒否は保存せず`Rejected`、例外は保存せず`Unavailable`にする。
 6. 受諾計画が事前認可したGroup・Actor・`operationId`・fingerprintと一致し、結果が受諾であることを確かめ、kernelの`stage`で状態・履歴・索引・operation・locatorを保存してCOMMITする。計画の期待版はLock中のGroupに対するCASが、結果のGroupは保存するGroupとの一致をState Writerが強制する。
 
@@ -73,9 +73,29 @@
 4. 同じ条件で索引を再照合する。消えていれば退出・Archive等との正常な競合として、復号せず、Alertもせずに`NotIndexed`にする。
 5. 既存の[共通Reader](group-read-repository.ts)で復号し、固定した版・Policy版と一致することを確かめ、commitしてからGroupと固定版を返す。operation locatorは読まない。
 
-Transactionの所有（失敗時のrollbackと、rollbackにも失敗した接続の破棄）と保存行の版の読取は、[`context-index-candidate-read.ts`](context-index-candidate-read.ts)の`runIndexReadTransaction`と`storedVersion`を使う。access索引はGroup単位の用途鍵でGroupIdを入力に含むので、Context単位の射影索引の共通Helper（`readLockedIndexedGroups`）は使わない。対象者の再認可、Clock、要約はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../group-overview-integrity-alert.ts)が固定の種別`GroupOverviewDeniedIndexHit`と`groupId`だけをCompositionの通知先へ渡す（一覧の`MyGroupListDeniedIndexHit`と区別する）。鍵Port・接続・SQL・Lock・復号・版の不一致は`Unavailable`にしてrollbackする。Lock timeout等のTransaction設定と開発Compositionへの接続は#361が持つ。Security auditは書かない（ADR 6A）。
+Transactionの所有（失敗時のrollbackと、rollbackにも失敗した接続の破棄）と保存行の版の読取は、[`context-index-candidate-read.ts`](context-index-candidate-read.ts)の`runIndexReadTransaction`と`storedVersion`を使う。手順1の照会値の準備（digestと鍵版の検証）と手順2・4の照会は、#359で取消と共通の[`group-actor-access-index.ts`](group-actor-access-index.ts)へ切り出した。access索引はGroup単位の用途鍵でGroupIdを入力に含むので、Context単位の射影索引の共通Helper（`readLockedIndexedGroups`）は使わない。対象者の再認可、Clock、要約はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../group-overview-integrity-alert.ts)が固定の種別`GroupOverviewDeniedIndexHit`と`groupId`だけをCompositionの通知先へ渡す（一覧の`MyGroupListDeniedIndexHit`と区別する）。鍵Port・接続・SQL・Lock・復号・版の不一致は`Unavailable`にしてrollbackする。Lock timeout等のTransaction設定と開発Compositionへの接続は#361が持つ。Security auditは書かない（ADR 6A）。
 
 `test/group-overview-reader.integration.spec.ts`は実PostgreSQLで、索引miss（不在、非在籍、自分宛てのPendingだけ、退出済み、ArchivedのownerAtArchiveでない元参加者、別Groupの在籍者）での復号0と区別しない`NOT_FOUND`、missでは他接続のLockを待たないこと、Use Caseを通した7項目・保存済みの版・期限前のPendingだけの一覧（Closing・Archived・非Ownerは一覧なし）、2接続でのLock後の競合（退出・削除で復号0、Lock待ち後のcommit後の版と一覧、読取が先に固定したときの旧版と書込の待機）、索引の不整合時の通知、読取の前後で保存行と索引が変わらないこと、各障害の全体失敗と、読取とは別のSessionから見たLock解放を検証する。`group-overview-reader.spec.ts`は鍵の失敗・不正なdigestで接続を取らないこと、照会の順序、rollback失敗時の接続破棄を検証する。
+
+## #359 Ownerによる招待取消の事前認可
+
+[`PostgresOwnerInvitationCancellation`](owner-invitation-cancellation.ts)が[Group概要と招待取消のADR](../../../../../../docs/adr/group-overview-and-owner-invitation-cancel-contract.md)§4の判定順1〜5と契約OCに従い、Applicationの`OwnerInvitationCancellationPort`を実装する。業務Poolの接続と1 Transactionを所有し、認証Poolは扱わない。
+
+- 事前認可の索引は#358の概要と同じ`group_actor_access_index`で、照会値の準備と照会は共通の[`group-actor-access-index.ts`](group-actor-access-index.ts)を使う（Group単位の用途鍵の現行版digestだけ。空digest・不正な鍵版は照会せずに失敗し、鍵Providerの待機中は接続を取らない）。索引はActive Participantと、ArchivedのGroupのownerAtArchiveを持つ。
+- Transactionは#353の受諾と共通の[`PostgresPreauthorizedGroupCommand`](preauthorized-group-command.ts)が持つ。順に、kernelの`prepare`（locatorの鍵世代を`FOR SHARE`）と成功再送の照合（hitすれば索引もGroupも見ずに`Replayed`／`OperationMismatch`）、access索引の照会（missならGroupをLockも復号もせず`NotIndexed`）、Groupの`FOR UPDATE`、成功再送の再照合、索引の再照合（Group行・索引行が消えていれば復号せず`NotIndexed`）、復号と固定した`aggregate_version`／`access_policy_version`の確認、Lock中に同期の`decide`、計画の検証（事前認可したGroup・Actor・`operationId`・fingerprintと一致し、結果が`InvitationCancelled`）、kernelの`stage`による保存（宛先索引の置き換えはState Writerが同じTransactionで行う）とCOMMITである。
+- 取消の成功後も操作者の索引行は残るので、Lock後の成功再送の再照合がないと、並行した同じoperationの取消が`CONFLICT`になる。このため共通部品は、索引の再照合より先に常に成功再送を再照合する（受諾の結果は変わらない）。
+- locatorの一意制約で後になった同じ`operationId`の並行使用、鍵・接続・SQL・Lock・復号・版の不一致・保存の失敗、rollback失敗とCOMMIT送信後の障害の扱いは#353と同じである。Lock timeout等のTransaction設定と開発Compositionへの接続は#361が持つ。Security auditとGMの招待Auditは書かない（ADR 6A）。
+
+`test/owner-invitation-cancellation.integration.spec.ts`は実PostgreSQLで次を検証する。`owner-invitation-cancellation.spec.ts`は鍵の失敗・不正なdigestで接続を取らないことを検証する。
+
+- 索引miss（別Groupの在籍者、自分宛てのPendingだけの非在籍者、退出済み、不在）: Groupの復号0、期待版によらない`NOT_FOUND`、GroupのLockを待たないこと
+- 判定順: Ownerの版の不一致は`CONFLICT`、非Ownerの在籍者は版の一致で`NOT_FOUND`・不一致で`CONFLICT`、期限ちょうど・取消済み・受諾済み・別Groupの招待ID・Closingは`NOT_FOUND`
+- 保存: 1 Transactionでの招待・版・`accessPolicyVersion`・operation結果と宛先索引の対象行だけの削除、Owner譲渡後の現在Ownerによる取消
+- 再送: Owner譲渡と退出の後の再送、内部Commandで保存した取消の再送、Mismatch
+- 2接続でのLock後の競合: 受諾との並行（どちらが先でも片方だけ成立）、別operationの取消、同じoperationの取消の収束、版の進行、索引行の消失、削除、別Groupでのlocator競合
+- 障害: 鍵・復号・Clock・保存・COMMIT前後・ROLLBACKの障害でのrollback、Lockの解放、接続の破棄
+- `decide`: 例外の扱い、事前認可外の計画の拒否
+- 招待コードから作った招待を取り消しても、コードは`consumed`のままで再入力でも招待できないこと（OC-INV-2）
 
 ## 認証Scopeへの参加
 

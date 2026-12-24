@@ -87,8 +87,9 @@ export type RecipientInvitationAcceptanceOutcome =
  *
  * 1. 成功再送の照合。hitすれば宛先索引もGroupも見ずに返す
  * 2. 自分のdigest（現行とRetiredの全候補）と`groupId`の宛先索引行。missなら復号せず`NotRecipient`
- * 3. Groupを`FOR UPDATE`で固定し、同じTransactionで自分の索引行を再照合する。消えていれば
- *    同じoperationの並行成功を照合し、無ければ復号せず`NotRecipient`
+ * 3. Groupを`FOR UPDATE`で固定し、同じTransactionで同じoperationの成功再送を再照合してから
+ *    （並行した同じoperationの成功へ収束させる）、自分の索引行を再照合する。消えていれば
+ *    復号せず`NotRecipient`
  * 4. 復号して固定した版と一致することを確かめ、`decide`の判断に従って保存する
  *
  * 索引のhitは認可の根拠にしない。期待版とDomainの判断は`decide`が行う。
