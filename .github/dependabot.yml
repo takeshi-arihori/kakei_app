@@ -1,0 +1,60 @@
+# 判断と理由: docs/adr/dependency-update-automation.md
+# PRの扱いと手動更新の対象: docs/engineering/delivery-workflow.md「依存更新のBot PR」
+version: 2
+
+updates:
+  # SHA固定のActionsにはDependabot alertsが作られないので、脆弱性の修正もこの定期更新で受け取る
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: 'chore(ci)'
+    # RepositoryのLabel規約にない既定Labelを作らせない
+    labels: []
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+      time: '09:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    # version updatesだけに効く。security updatesは待たない
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: 'chore(deps)'
+    labels: []
+    # update-typesによるignoreはversion updatesだけに効く。security updatesは対象のまま残る
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      # 版と確認記録を文書に書いて固定している依存。更新は通常のTaskで行う
+      - dependency-name: google-auth-library
+        update-types: ['version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: '@playwright/test'
+        update-types: ['version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: axe-core
+        update-types: ['version-update:semver-minor', 'version-update:semver-patch']
+    groups:
+      next-react:
+        patterns: [next, eslint-config-next, react, react-dom, '@types/react', '@types/react-dom']
+      others:
+        patterns: ['*']
+        exclude-patterns:
+          [next, eslint-config-next, react, react-dom, '@types/react', '@types/react-dom']
+      security-minor-and-patch:
+        applies-to: security-updates
+        patterns: ['*']
+        exclude-patterns: [google-auth-library, '@playwright/test', axe-core]
+        update-types: [minor, patch]

@@ -23,7 +23,7 @@ Private GitHub Project
 - Notionは読み書きしない。
 - IssueをRequirement／Done Criteria、Private Projectを進捗、Repositoryを仕様・設計・ADRの正本とする。
 - GitHubの取得先と固定Commitは[正本入口](../governance/README.md)で確認する。
-- Pull Requestは1つのTaskを検証可能な差分として届ける。例外は、[Epic統合Branch](#epic統合branch)と`develop`の間の追従PRと統合PRだけとする。
+- Pull Requestは1つのTaskを検証可能な差分として届ける。例外は、[Epic統合Branch](#epic統合branch)と`develop`の間の追従PRと統合PR、[依存更新のBot PR](#依存更新のbot-pr)だけとする。
 - 未承認Decisionに依存するTaskをReadyへ進めない。
 
 ## Epic
@@ -146,6 +146,7 @@ Branch名:
 - 不具合修正: `fix/issue-number-short-description`
 - 保守作業: `chore/issue-number-short-description`
 - Epic統合Branch: `epic/epic-number-short-description`
+- [依存更新のBot PR](#依存更新のbot-pr): Botが付ける名前のまま（`dependabot/...`）
 
 Rule:
 
@@ -211,7 +212,7 @@ Epic Branchは、未完成の機能を`develop`へ入れずに、Taskを独立�
 ## Pull Request
 
 - Draftで開始してよい。
-- GitHub Taskを必ずLinkする。
+- GitHub Taskを必ずLinkする。例外は[依存更新のBot PR](#依存更新のbot-pr)だけとする。
 - 変更内容より先にRequirement／Done Criteriaを示す。
 - 実行した検証Commandと結果を記載する。
 - 文書、公開契約、Persistence、Security、Privacy、Operations、Rollback等の影響を、変更範囲に応じて記載する。
@@ -220,6 +221,38 @@ Epic Branchは、未完成の機能を`develop`へ入れずに、Taskを独立�
 - PR Ready化・Mergeは利用者の明示依頼がある場合だけ行う。
 
 DoneはDone Criteria、必要なCI／Verification、文書同期、Issue／PR追跡が完了した後とする。
+
+### 依存更新のBot PR
+
+Decisionは[依存PackageとGitHub Actionsの更新の自動化](../adr/dependency-update-automation.md)とする。設定は[`.github/dependabot.yml`](../../.github/dependabot.yml)に置く。
+
+次をすべて満たすBot PRは、Task Issue、PR Template、Branch名、PR作成前の独立Reviewを免除する。
+
+- 作成者がDependabotで、人やAgentのCommitがない。
+- 変更が、`package.json`の版、`pnpm-lock.yaml`、Workflowの`uses:`行（同じ行の版Commentを含む）だけである。
+- npmの直接依存はminor・patchだけである。GitHub Actionsはmajorも含めてよい。
+- 下の「手動で更新するもの」を含まない。
+- 必須Checkがすべて成功している。
+
+利用者がMergeを依頼したら、親Agentが最新のHeadで次を行う。
+
+1. 上の条件と、[依存Package](coding-standards.md#依存package)の確認項目を確認する。Lockfile差分は推移的依存も見る。更新する各版の公開日も調べる。GitHub Actionsは、SHAと版Commentの対応を公式Repositoryで確かめる。
+2. [独立Review](implementation-review.md#依存更新のbot-prの例外)の例外に従い、`security-reviewer`を起動する。
+3. 条件の判定、確認結果、Reviewの要約をPR Commentへ1件書く。
+4. `pass`の後にHeadが変わっていないことを確かめてからMergeする。変わった場合は、1から差分を確認し直す。
+
+条件を外れるPR、確認で問題が見つかったPR、`security-reviewer`が`fail`としたPRは、Bot PRを修正せず、Mergeもしない。更新の通知として扱い、Task Issueを作って通常のBranch・PR・独立Reviewで更新する。Bot PRは、そのTask PRのMerge後に残っていれば閉じる。`blocked`は、原因が解消するまでMergeしない。
+
+手動で更新するもの（Botの定期更新が届かない、または届いても通常のTaskで更新する）:
+
+- npmのmajor
+- 版と確認記録を文書に書いて固定している依存（`google-auth-library`、`@playwright/test`、`axe-core`）。この一覧を変えるときは`.github/dependabot.yml`も変える
+- 別名で入れている依存（`typescript`、`@typescript/native`）
+- Docker Image（`compose.yml`とCIの`services`）、Node（`mise.toml`）、pnpm本体（`packageManager`）
+
+npmのBot PRを処理するときは、親Agentが`pnpm outdated -r`で残っている更新を確認し、Ownerへ報告する。
+
+自動Mergeは使わない。Epic Branchへは、`develop`からの追従PRで取り込む。
 
 ## PRサイズ
 
