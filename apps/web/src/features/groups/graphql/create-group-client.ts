@@ -1,6 +1,11 @@
 import { postBrowserGraphQL } from '../../../shared/graphql/business-graphql-browser';
 import { CREATE_GROUP_DOCUMENT } from './operations';
-import { parseCreateGroup, readGroupGraphQLResponse, type CreatedGroup, type GroupGraphQLResult } from './group-graphql-response';
+import {
+  parseCreateGroup,
+  readGroupGraphQLResponse,
+  type CreatedGroup,
+  type GroupGraphQLResult,
+} from './group-graphql-response';
 
 /** BrowserからGroup作成Mutationを送る能力。Cookieには触れない。 */
 export interface CreateGroupClient {
@@ -10,7 +15,10 @@ export interface CreateGroupClient {
    * @param csrfToken `/auth/session`が返したSession束縛のCSRF Token。表示・保存しない。
    * @returns 作成された`groupId`、または失敗の分類。通信断・想定外応答は`unavailable`。
    */
-  createGroup(operationId: string, csrfToken: string): Promise<GroupGraphQLResult<CreatedGroup>>;
+  createGroup(
+    operationId: string,
+    csrfToken: string,
+  ): Promise<GroupGraphQLResult<CreatedGroup>>;
 }
 
 /**
@@ -18,10 +26,20 @@ export interface CreateGroupClient {
  * @param fetcher 通信境界。既定はBrowserの`fetch`、Testだけが差し替える。
  * @returns 例外の診断を外へ出さないGroup作成Client。
  */
-export const createGroupClient = (fetcher: typeof fetch = fetch): CreateGroupClient => ({
+export const createGroupClient = (
+  fetcher: typeof fetch = fetch,
+): CreateGroupClient => ({
   createGroup: async (operationId, csrfToken) => {
     try {
-      const response = await postBrowserGraphQL(fetcher, { document: CREATE_GROUP_DOCUMENT, operationName: 'CreateGroup', variables: { input: { operationId } } }, csrfToken);
+      const response = await postBrowserGraphQL(
+        fetcher,
+        {
+          document: CREATE_GROUP_DOCUMENT,
+          operationName: 'CreateGroup',
+          variables: { input: { operationId } },
+        },
+        csrfToken,
+      );
       return await readGroupGraphQLResponse(response, parseCreateGroup);
     } catch {
       return { status: 'unavailable' };

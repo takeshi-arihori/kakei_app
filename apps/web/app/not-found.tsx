@@ -7,8 +7,14 @@ import { ContentState } from './_components/content-state';
  */
 export default function NotFound() {
   return (
-    <ContentState kind="unavailable" title="このページを表示できません" description="URLを確認するか、ホームへ戻ってください。">
-      <Link className="home-link" href="/">ホームへ戻る</Link>
+    <ContentState
+      kind="unavailable"
+      title="このページを表示できません"
+      description="URLを確認するか、ホームへ戻ってください。"
+    >
+      <Link className="home-link" href="/">
+        ホームへ戻る
+      </Link>
     </ContentState>
   );
 }

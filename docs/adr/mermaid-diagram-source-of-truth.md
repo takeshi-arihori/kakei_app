@@ -5,6 +5,7 @@
 - Accepted Date: 2026-09-06
 - Related Decision: [GitHub Issue #13](https://github.com/takeshi-arihori/kakei_app/issues/13)
 - Implementation Task: [GitHub Issue #22](https://github.com/takeshi-arihori/kakei_app/issues/22)
+- Amended By: [テーブル図をdraw.ioで管理する](drawio-table-diagrams.md)（#370、2026-12-24。DBのテーブル図だけをdraw.ioで管理し、AIも作成・更新できるようにする。設計図とProject Ownerの検討用入力の扱いは変えない）
 
 ## Context
 

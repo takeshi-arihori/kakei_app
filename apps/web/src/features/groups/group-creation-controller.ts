@@ -1,5 +1,8 @@
 import { ExternalStore } from '../../shared/lib/external-store';
-import type { AuthenticationResult, AuthenticationSession } from '../authentication/authentication-client';
+import type {
+  AuthenticationResult,
+  AuthenticationSession,
+} from '../authentication/authentication-client';
 import type { CreateGroupClient } from './graphql/create-group-client';
 
 /** `/auth/session`の非延長inspect結果。CSRF Tokenを得るためだけに使う。 */
@@ -11,7 +14,8 @@ export interface GroupCreationViewState {
    * 操作の段階。`retry`は同じ操作IDで再送できる結果不明、`failed`は操作IDを破棄した確定Error、
    * `redirecting`はログイン導線への移動中。
    */
-  readonly phase: 'idle' | 'submitting' | 'created' | 'retry' | 'failed' | 'redirecting';
+  readonly phase:
+    'idle' | 'submitting' | 'created' | 'retry' | 'failed' | 'redirecting';
   /** 診断や外部値を含まない固定の日本語案内。 */
   readonly message: string;
 }
@@ -47,9 +51,11 @@ export class GroupCreationController {
   /** @returns 秘密値を含まない現在の表示状態。 */
   readonly getSnapshot: () => GroupCreationViewState = this.store.getSnapshot;
   /** @returns SSR中の固定初期状態。 */
-  readonly getServerSnapshot: () => GroupCreationViewState = this.store.getServerSnapshot;
+  readonly getServerSnapshot: () => GroupCreationViewState =
+    this.store.getServerSnapshot;
   /** @param listener 表示の更新先。 @returns 購読解除。 */
-  readonly subscribe: (listener: () => void) => () => void = this.store.subscribe;
+  readonly subscribe: (listener: () => void) => () => void =
+    this.store.subscribe;
 
   private get state(): GroupCreationViewState {
     return this.store.getSnapshot();
@@ -65,14 +71,19 @@ export class GroupCreationController {
   }
 
   private redirect() {
-    this.settle({ phase: 'redirecting', message: 'ログインが必要です。ログイン画面へ移動します。' });
+    this.settle({
+      phase: 'redirecting',
+      message: 'ログインが必要です。ログイン画面へ移動します。',
+    });
     this.dependencies.onAuthenticationRequired();
   }
 
   /** 作成を1回送り、結果を状態へ反映する。送信中・移動中の押下は送らない。 */
   async submit(): Promise<void> {
-    if (this.state.phase === 'submitting' || this.state.phase === 'redirecting') return;
-    const operationId = (this.pendingOperationId ??= this.dependencies.newOperationId());
+    if (this.state.phase === 'submitting' || this.state.phase === 'redirecting')
+      return;
+    const operationId = (this.pendingOperationId ??=
+      this.dependencies.newOperationId());
     this.set({ phase: 'submitting', message: 'グループを作成しています。' });
     const session = await this.dependencies.inspectSession();
     if (session.status === 'required') {
@@ -81,16 +92,32 @@ export class GroupCreationController {
     }
     if (session.status !== 'ok') {
       // Mutationは未送信。操作IDを保ち、次の押下でも同じ意図として扱う。
-      this.set({ phase: 'retry', message: 'グループを作成できませんでした。同じ作成操作として、もう一度試せます。' });
+      this.set({
+        phase: 'retry',
+        message:
+          'グループを作成できませんでした。同じ作成操作として、もう一度試せます。',
+      });
       return;
     }
-    const result = await this.dependencies.client.createGroup(operationId, session.value.csrfToken);
+    const result = await this.dependencies.client.createGroup(
+      operationId,
+      session.value.csrfToken,
+    );
     if (result.status === 'ok') {
       this.settle({ phase: 'created', message: 'グループを作成しました。' });
       this.dependencies.onCreated();
     } else if (result.status === 'authentication-required') this.redirect();
     else if (result.status === 'unavailable')
-      this.set({ phase: 'retry', message: '作成できたか確認できませんでした。「もう一度試す」で同じ作成操作として再送します。' });
-    else this.settle({ phase: 'failed', message: 'グループを作成できませんでした。ページを再読み込みしてから、もう一度お試しください。' });
+      this.set({
+        phase: 'retry',
+        message:
+          '作成できたか確認できませんでした。「もう一度試す」で同じ作成操作として再送します。',
+      });
+    else
+      this.settle({
+        phase: 'failed',
+        message:
+          'グループを作成できませんでした。ページを再読み込みしてから、もう一度お試しください。',
+      });
   }
 }

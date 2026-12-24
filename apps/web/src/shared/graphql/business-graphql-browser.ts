@@ -16,7 +16,11 @@ export interface BrowserGraphQLRequest {
  * @returns 未読の応答。分類はFeatureが`readBusinessGraphQLResponse`で行う。
  * @throws 通信断・30秒の期限切れ・redirect。呼出し元は結果不明として扱う。
  */
-export const postBrowserGraphQL = (fetcher: typeof fetch, request: BrowserGraphQLRequest, csrfToken?: string): Promise<Response> =>
+export const postBrowserGraphQL = (
+  fetcher: typeof fetch,
+  request: BrowserGraphQLRequest,
+  csrfToken?: string,
+): Promise<Response> =>
   fetcher('/graphql', {
     method: 'POST',
     credentials: 'same-origin',
@@ -31,6 +35,8 @@ export const postBrowserGraphQL = (fetcher: typeof fetch, request: BrowserGraphQ
     body: JSON.stringify({
       query: request.document,
       operationName: request.operationName,
-      ...(request.variables === undefined ? {} : { variables: request.variables }),
+      ...(request.variables === undefined
+        ? {}
+        : { variables: request.variables }),
     }),
   });

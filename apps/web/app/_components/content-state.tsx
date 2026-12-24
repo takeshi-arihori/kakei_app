@@ -19,7 +19,10 @@ export type ContentStateProps = Readonly<{
  */
 export function ContentState(props: ContentStateProps) {
   return (
-    <div className="content-state" role={props.kind === 'loading' ? 'status' : undefined}>
+    <div
+      className="content-state"
+      role={props.kind === 'loading' ? 'status' : undefined}
+    >
       <h1>{props.title}</h1>
       <p>{props.description}</p>
       {props.children}

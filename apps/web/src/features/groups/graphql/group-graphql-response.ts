@@ -1,5 +1,15 @@
-import { isRecord, isUtcTimestamp, readBusinessGraphQLResponse, type BusinessGraphQLResult } from '../../../shared/graphql/business-graphql-response';
-import type { CreateGroupMutation, GroupLifecycle, GroupRole, MyGroupsQuery } from '../../../shared/graphql/generated';
+import {
+  isRecord,
+  isUtcTimestamp,
+  readBusinessGraphQLResponse,
+  type BusinessGraphQLResult,
+} from '../../../shared/graphql/business-graphql-response';
+import type {
+  CreateGroupMutation,
+  GroupLifecycle,
+  GroupRole,
+  MyGroupsQuery,
+} from '../../../shared/graphql/generated';
 
 /** 自分のGroup一覧の検査済みの値。 */
 export type MyGroupList = MyGroupsQuery['myGroups'];
@@ -15,17 +25,36 @@ export type CreatedGroup = CreateGroupMutation['createGroup'];
  * - `invalid-input`／`operation-mismatch`: 入力または操作IDの確定Error。
  * - `unavailable`: 結果不明・障害・想定外の応答。Mutationは同じ操作IDで再送できる。
  */
-export type GroupGraphQLFailure = 'authentication-required' | 'rejected' | 'invalid-input' | 'operation-mismatch' | 'unavailable';
+export type GroupGraphQLFailure =
+  | 'authentication-required'
+  | 'rejected'
+  | 'invalid-input'
+  | 'operation-mismatch'
+  | 'unavailable';
 
 /** 診断・生本文を含まないGroup GraphQLの結果。 */
-export type GroupGraphQLResult<T> = BusinessGraphQLResult<T, GroupGraphQLFailure>;
+export type GroupGraphQLResult<T> = BusinessGraphQLResult<
+  T,
+  GroupGraphQLFailure
+>;
 
-const identifier = (value: unknown): value is string => typeof value === 'string' && /^[\x21-\x7e]{1,128}$/.test(value);
+const identifier = (value: unknown): value is string =>
+  typeof value === 'string' && /^[\x21-\x7e]{1,128}$/.test(value);
 // 生成型のunionを網羅するRecordにし、Schemaの値の追加・削除をtypecheckで検出する。
-const lifecycles: Readonly<Record<GroupLifecycle, true>> = { ACTIVE: true, CLOSING: true, CANCELING: true, ARCHIVED: true };
-const roles: Readonly<Record<GroupRole, true>> = { OWNER: true, PARTICIPANT: true };
-const isLifecycle = (value: unknown): value is GroupLifecycle => typeof value === 'string' && Object.hasOwn(lifecycles, value);
-const isRole = (value: unknown): value is GroupRole => typeof value === 'string' && Object.hasOwn(roles, value);
+const lifecycles: Readonly<Record<GroupLifecycle, true>> = {
+  ACTIVE: true,
+  CLOSING: true,
+  CANCELING: true,
+  ARCHIVED: true,
+};
+const roles: Readonly<Record<GroupRole, true>> = {
+  OWNER: true,
+  PARTICIPANT: true,
+};
+const isLifecycle = (value: unknown): value is GroupLifecycle =>
+  typeof value === 'string' && Object.hasOwn(lifecycles, value);
+const isRole = (value: unknown): value is GroupRole =>
+  typeof value === 'string' && Object.hasOwn(roles, value);
 const codes: Readonly<Record<string, GroupGraphQLFailure>> = {
   AUTHENTICATION_REQUIRED: 'authentication-required',
   REQUEST_REJECTED: 'rejected',
@@ -36,11 +65,38 @@ const codes: Readonly<Record<string, GroupGraphQLFailure>> = {
 
 const summary = (value: unknown): MyGroupSummary | undefined => {
   if (!isRecord(value)) return undefined;
-  const { groupId, lifecycle, myRole, activeParticipantCount, createdAt, joinedAt, deleteEligibleAt } = value;
-  if (!identifier(groupId) || !isLifecycle(lifecycle) || !isRole(myRole)) return undefined;
-  if (typeof activeParticipantCount !== 'number' || !Number.isSafeInteger(activeParticipantCount) || activeParticipantCount < 0) return undefined;
-  if (!isUtcTimestamp(createdAt) || !isUtcTimestamp(joinedAt) || !(deleteEligibleAt === null || isUtcTimestamp(deleteEligibleAt))) return undefined;
-  return { groupId, lifecycle, myRole, activeParticipantCount, createdAt, joinedAt, deleteEligibleAt };
+  const {
+    groupId,
+    lifecycle,
+    myRole,
+    activeParticipantCount,
+    createdAt,
+    joinedAt,
+    deleteEligibleAt,
+  } = value;
+  if (!identifier(groupId) || !isLifecycle(lifecycle) || !isRole(myRole))
+    return undefined;
+  if (
+    typeof activeParticipantCount !== 'number' ||
+    !Number.isSafeInteger(activeParticipantCount) ||
+    activeParticipantCount < 0
+  )
+    return undefined;
+  if (
+    !isUtcTimestamp(createdAt) ||
+    !isUtcTimestamp(joinedAt) ||
+    !(deleteEligibleAt === null || isUtcTimestamp(deleteEligibleAt))
+  )
+    return undefined;
+  return {
+    groupId,
+    lifecycle,
+    myRole,
+    activeParticipantCount,
+    createdAt,
+    joinedAt,
+    deleteEligibleAt,
+  };
 };
 
 /**
@@ -51,9 +107,16 @@ const summary = (value: unknown): MyGroupSummary | undefined => {
 export const parseMyGroups = (data: unknown): MyGroupList | undefined => {
   if (!isRecord(data) || !isRecord(data.myGroups)) return undefined;
   const { items, hasMore } = data.myGroups;
-  if (!Array.isArray(items) || items.length > 50 || typeof hasMore !== 'boolean') return undefined;
+  if (
+    !Array.isArray(items) ||
+    items.length > 50 ||
+    typeof hasMore !== 'boolean'
+  )
+    return undefined;
   const parsed = items.map(summary);
-  return parsed.every((item): item is MyGroupSummary => item !== undefined) ? { items: parsed, hasMore } : undefined;
+  return parsed.every((item): item is MyGroupSummary => item !== undefined)
+    ? { items: parsed, hasMore }
+    : undefined;
 };
 
 /**
@@ -62,7 +125,11 @@ export const parseMyGroups = (data: unknown): MyGroupList | undefined => {
  * @returns 作成されたGroupの`groupId`。契約外ならundefined。
  */
 export const parseCreateGroup = (data: unknown): CreatedGroup | undefined =>
-  isRecord(data) && isRecord(data.createGroup) && identifier(data.createGroup.groupId) ? { groupId: data.createGroup.groupId } : undefined;
+  isRecord(data) &&
+  isRecord(data.createGroup) &&
+  identifier(data.createGroup.groupId)
+    ? { groupId: data.createGroup.groupId }
+    : undefined;
 
 /**
  * Group Operationの応答を、共通の読取り（#304 §5）とGroupのcode表で分類する。
@@ -70,5 +137,8 @@ export const parseCreateGroup = (data: unknown): CreatedGroup | undefined =>
  * @param parse 成功時の`data`を検査する関数。
  * @returns 検査済みの値、または失敗の分類。表にない公開Error（`NOT_FOUND`等）と契約外の応答は`unavailable`。
  */
-export const readGroupGraphQLResponse = <T>(response: Response, parse: (data: unknown) => T | undefined): Promise<GroupGraphQLResult<T>> =>
+export const readGroupGraphQLResponse = <T>(
+  response: Response,
+  parse: (data: unknown) => T | undefined,
+): Promise<GroupGraphQLResult<T>> =>
   readBusinessGraphQLResponse(response, parse, codes);

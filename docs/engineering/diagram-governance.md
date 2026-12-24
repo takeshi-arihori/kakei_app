@@ -2,9 +2,22 @@
 
 ## 正本と役割
 
-設計図の正本は`docs/diagrams/<name>.mermaid.md`である。仕様、ADR、業務Rule、不変条件など文章のAccepted Decisionが図より優先する。図は文章を可視化するReview対象であり、図だけで新しいDecisionを確定しない。
+設計図の正本は`docs/diagrams/<name>.mermaid.md`である。DBのテーブル一覧を見るための図だけは、下の[テーブル図](#テーブル図)に従いdraw.ioで管理する。仕様、ADR、業務Rule、不変条件など文章のAccepted Decisionが図より優先する。図は文章を可視化するReview対象であり、図だけで新しいDecisionを確定しない。
 
-draw.ioはProject Ownerが意図、仮説、希望する方向を表現するための検討用入力である。AIはdraw.ioファイルを作成、更新、削除、整形しない。draw.ioを扱うToolによる変更も行わない。Project Ownerが対象を明示して参照を依頼した場合だけ、読み取り専用で確認する。
+[テーブル図](#テーブル図)以外のdraw.ioは、Project Ownerが意図、仮説、希望する方向を表現するための検討用入力である。AIは検討用入力のdraw.ioファイルを作成、更新、削除、整形しない。draw.ioを扱うToolで検討用入力を変更することもしない。Project Ownerが対象を明示して参照を依頼した場合だけ、読み取り専用で確認する。
+
+## テーブル図
+
+Decisionは[テーブル図をdraw.ioで管理する](../adr/drawio-table-diagrams.md)とする。
+
+- 対象は、DBのテーブルを一覧するための図だけとする。設計の説明に必要なテーブルだけを示す図は、設計図としてMermaidの`erDiagram`で書く。
+- Path: `docs/diagrams/tables/<kebab-case-name>.drawio`。このDirectoryの図は、AIも作成・更新できる。
+- テーブルの正本は`apps/api/migrations/`のSQLである。食い違ったらSQLに合わせて図を直す。図を設計判断やMigrationの根拠にしない。
+- テーブル、列、型、NULL可否、主キー、外部キー、一意制約、一意Indexを載せる。条件付きの一意Indexには「（条件付き）」を付ける。CHECK制約など、載せていない内容はSQLを参照する。
+- 上の項目のいずれかを変えるMigrationのPRは、同じPRでテーブル図も更新する。
+- どのMigrationまで反映したかと確認日を、図の中に書く。
+- 差分を読めるように、非圧縮のXMLで保存する。
+- 下の「FileとMetadata」のうち、Mermaidの書式に関する項目は適用しない。Secret等を含めない規則は適用する。
 
 ## Knowledge State
 
@@ -37,7 +50,9 @@ Pull Requestでは次を確認する。
 3. MermaidのFenced Code Blockが閉じ、基本構文が解析できる。
 4. Repository内Linkが存在する。
 5. ProposedまたはOpen Questionが確定表現で混入していない。
-6. draw.ioファイルへの変更が差分にない。
-7. 公開前Security Gateを通過している。
+6. `docs/diagrams/tables/`以外のdraw.ioファイルへの変更が差分にない。
+7. テーブル図に載せる項目を変えるMigrationが差分にある場合、テーブル図も更新されている。
+8. テーブル図の変更が、全Migrationを適用したDBのカタログと一致する。
+9. 公開前Security Gateを通過している。
 
 Conflictを見つけた場合はMermaidを暗黙に合わせず、Issueへ差分、影響、必要なDecisionを記録する。Owner判断が必要な変更はAcceptedになるまで正本へ反映しない。

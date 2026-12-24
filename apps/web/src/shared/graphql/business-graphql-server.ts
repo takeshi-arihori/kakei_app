@@ -5,18 +5,23 @@ const sessionCookieName = 'kakei_dev_auth_session';
 // RFC 6265のcookie-octet。CTL・空白・`"`・`,`・`;`・`\`を含む値は転送しない。
 const cookieValue = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}$/;
 
-type SessionCookie = Readonly<{ status: 'found'; value: string }> | Readonly<{ status: 'absent' }> | Readonly<{ status: 'invalid' }>;
+type SessionCookie =
+  | Readonly<{ status: 'found'; value: string }>
+  | Readonly<{ status: 'absent' }>
+  | Readonly<{ status: 'invalid' }>;
 
 const selectSessionCookie = (header: string | null): SessionCookie => {
   const values: string[] = [];
   for (const part of (header ?? '').split(';')) {
     const separator = part.indexOf('=');
-    if (separator < 0 || part.slice(0, separator).trim() !== sessionCookieName) continue;
+    if (separator < 0 || part.slice(0, separator).trim() !== sessionCookieName)
+      continue;
     values.push(part.slice(separator + 1).trim());
   }
   if (values.length === 0) return { status: 'absent' };
   // 重複は本人性を一意に決められないため、APIへ渡して選ばせず取得不能にする。
-  if (values.length > 1 || !cookieValue.test(values[0])) return { status: 'invalid' };
+  if (values.length > 1 || !cookieValue.test(values[0]))
+    return { status: 'invalid' };
   return { status: 'found', value: values[0] };
 };
 
@@ -37,7 +42,10 @@ export interface ServerGraphQLQuery {
 }
 
 /** 送信前または通信で決まる失敗。Featureの分類にも同じ値がある。 */
-export type ServerGraphQLFailure = Readonly<{ /** Cookieなしは未認証、それ以外は取得不能。 */ status: 'authentication-required' | 'unavailable' }>;
+export type ServerGraphQLFailure = Readonly<{
+  /** Cookieなしは未認証、それ以外は取得不能。 */ status:
+    'authentication-required' | 'unavailable';
+}>;
 
 /**
  * Server ComponentからQueryだけをAPIへServer間で送る（#304 §4）。
@@ -60,14 +68,24 @@ export const sendServerGraphQL = async <R>(
   if (cookie.status === 'absent') return { status: 'authentication-required' };
   if (cookie.status === 'invalid') return { status: 'unavailable' };
   try {
-    const response = await (options.fetcher ?? fetch)('http://127.0.0.1:3001/graphql', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Kakei-Request': '1', Cookie: `${sessionCookieName}=${cookie.value}` },
-      body: JSON.stringify({ query: query.document, operationName: query.operationName }),
-      cache: 'no-store',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(10_000),
-    });
+    const response = await (options.fetcher ?? fetch)(
+      'http://127.0.0.1:3001/graphql',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Kakei-Request': '1',
+          Cookie: `${sessionCookieName}=${cookie.value}`,
+        },
+        body: JSON.stringify({
+          query: query.document,
+          operationName: query.operationName,
+        }),
+        cache: 'no-store',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
     return await read(response);
   } catch {
     return { status: 'unavailable' };
