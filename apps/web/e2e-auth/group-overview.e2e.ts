@@ -78,15 +78,16 @@ const publicError = (code: string) => ({
     data: null,
   },
 });
-/** 画面の次の取消1回だけの応答を差し替える。 */
-const interceptCancel = async (
+/** 画面が次に送る、指定したOperationの1回だけの応答を差し替える。 */
+const interceptOnce = async (
   page: Page,
+  operationName: 'CancelInvitation' | 'GroupOverview',
   handle: (route: Route) => Promise<void>,
 ) => {
   let handled = false;
   await page.route('**/graphql', async (route) => {
     const body = route.request().postDataJSON() as { operationName?: string };
-    if (handled || body.operationName !== 'CancelInvitation') {
+    if (handled || body.operationName !== operationName) {
       await route.fallback();
       return;
     }
@@ -290,7 +291,7 @@ test('取消の応答が結果不明なら同じ入力と操作IDで再試行し
   await openOverview(page, groupId);
   const { cancels, loads } = record(page);
   // APIではcommit済みだが、Browserへは結果不明として届くことを再現する。
-  await interceptCancel(page, async (route) => {
+  await interceptOnce(page, 'CancelInvitation', async (route) => {
     const response = await route.fetch();
     expect(await response.json()).not.toHaveProperty('errors');
     await route.fulfill(publicError('SERVICE_UNAVAILABLE'));
@@ -332,7 +333,7 @@ test('結果不明の後にやめると、取り消された可能性を伝え�
   const target = await invite(page, recipient, groupId);
   await openOverview(page, groupId);
   const { cancels, loads } = record(page);
-  await interceptCancel(page, (route) => route.abort());
+  await interceptOnce(page, 'CancelInvitation', (route) => route.abort());
 
   await opener(page, target).click();
   await dialogButton(page, '招待を取り消す').click();
@@ -380,7 +381,7 @@ test('競合と取り消せない招待では、理由に応じて案内して�
   expect(cancels[1].input.operationId).not.toBe(cancels[0].input.operationId);
 
   // 期限切れ等（版は変わらない）のNOT_FOUND。
-  await interceptCancel(page, (route) =>
+  await interceptOnce(page, 'CancelInvitation', (route) =>
     route.fulfill(publicError('NOT_FOUND')),
   );
   await opener(page, added).click();
@@ -424,6 +425,76 @@ test('Ownerでない参加者に一覧と取消を出さず、参加していな
   await expect(recipient.locator('main')).toContainText('2人');
   await expect(recipient.getByText('返事待ちの招待')).toHaveCount(0);
   await expect(recipient.locator('main').getByRole('button')).toHaveCount(0);
+});
+
+test('取消の後の取り直しでGroupを見られなくなっていれば、概要を消して案内へFocusを移す', async ({
+  page,
+  control,
+  browser,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const recipient = await signInRecipient(browser, control);
+  const target = await invite(page, recipient, groupId);
+  await openOverview(page, groupId);
+  await interceptOnce(page, 'GroupOverview', (route) =>
+    route.fulfill(publicError('NOT_FOUND')),
+  );
+  await opener(page, target).click();
+  await dialogButton(page, '招待を取り消す').click();
+  await expect(heading(page)).toHaveText('このグループを表示できません');
+  await expect(page.locator('.group-overview')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(reference(target));
+  await expect(page.locator('#main')).toBeFocused();
+});
+
+test('取消の送信中にEscapeを続けて押しても確認を閉じず、1回だけ送って結果を示す', async ({
+  page,
+  control,
+  browser,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const recipient = await signInRecipient(browser, control);
+  const target = await invite(page, recipient, groupId);
+  await openOverview(page, groupId);
+  const { cancels } = record(page);
+  // `<dialog>`が閉じた回数を数え、Browserが強制的に閉じて開き直した場合も通ったことを確かめる。
+  await page.evaluate(() => {
+    const counter = window as unknown as { dialogCloses: number };
+    counter.dialogCloses = 0;
+    document.addEventListener('close', () => counter.dialogCloses++, true);
+  });
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await interceptOnce(page, 'CancelInvitation', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await opener(page, target).click();
+  await dialogButton(page, '招待を取り消す').click();
+  await expect(dialog(page).getByRole('status')).toHaveText(
+    '招待を取り消しています。',
+  );
+  await expect.poll(() => cancels.length).toBe(1);
+  for (let n = 0; n < 4; n++) await page.keyboard.press('Escape');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { dialogCloses: number }).dialogCloses,
+      ),
+    )
+    .toBeGreaterThan(0);
+  await expect(dialog(page)).toBeVisible();
+  expect(
+    await dialog(page).evaluate((element) => element.matches(':modal')),
+  ).toBe(true);
+  await expect(dialog(page).getByRole('status')).toHaveText(
+    '招待を取り消しています。',
+  );
+  release();
+  await expect(notice(page)).toHaveText('招待を取り消しました。');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(items(page)).toHaveCount(0);
+  expect(cancels).toHaveLength(1);
 });
 
 test('取消時にSessionが失効していれば、取消を送らずログイン画面へ移る', async ({
