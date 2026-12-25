@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { invitationReferenceNumber } from '../invitation-reference-number';
 import type { CancelDialogState } from '../owner-invitation-state';
 import { Time } from './group-summary-items';
+import { ModalDialog } from './modal-dialog';
 
 /**
  * 送信が確定しなかった理由の案内を作る。一度でも送っていれば「取り消していない」とは言わない。
@@ -24,7 +25,7 @@ const problemText = ({
 };
 
 /**
- * 招待取消の確認dialog。Browser標準のmodal `<dialog>`で、Focusの閉じ込めと背面の操作の無効化を任せる。
+ * 招待取消の確認dialog。
  * 閉じた後のFocusの戻し先は、結果によって変わるので呼出し元が決める。
  * @param props 対象と段階、確定・Cancelの処理。
  * @returns 照合番号・期限・影響と、確定（再試行）・「やめる」のボタン。
@@ -44,29 +45,17 @@ export function CancelInvitationDialog(
   const dismiss = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // 押したボタンは送信中に無効になりFocusを失うので、段階ごとに置き直す。最初は取り消さない側に置く。
-    if (!element.current?.open) element.current?.showModal();
     if (phase === 'confirming') dismiss.current?.focus();
     else if (phase === 'retry') submit.current?.focus();
     else element.current?.focus();
   }, [phase]);
   return (
-    <dialog
+    <ModalDialog
       ref={element}
-      className="confirm-dialog"
-      tabIndex={-1}
-      aria-labelledby="cancel-invitation-heading"
-      aria-describedby="cancel-invitation-note"
-      aria-busy={busy}
-      onCancel={(event) => {
-        // Escape。閉じるかどうかは状態で決める。送信中は閉じない。
-        event.preventDefault();
-        props.onDismiss();
-      }}
-      onClose={() => {
-        // Browserは、続けて押されたEscapeを止めさせずに閉じることがある。送信中なら開き直す。
-        if (busy) element.current?.showModal();
-        else props.onDismiss();
-      }}
+      labelledBy="cancel-invitation-heading"
+      describedBy="cancel-invitation-note"
+      busy={busy}
+      onDismiss={props.onDismiss}
     >
       <h2 id="cancel-invitation-heading">招待を取り消しますか？</h2>
       <dl>
@@ -108,6 +97,6 @@ export function CancelInvitationDialog(
       >
         やめる
       </button>
-    </dialog>
+    </ModalDialog>
   );
 }

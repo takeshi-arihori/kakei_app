@@ -2,7 +2,9 @@
 import Link from 'next/link';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createAuthenticationClient } from '../../../src/features/authentication/authentication-client';
+import { CodeEntryController } from '../../../src/features/groups/code-entry-controller';
 import { GroupOverviewView } from '../../../src/features/groups/components/group-overview-view';
+import { createInvitationClient } from '../../../src/features/groups/graphql/create-invitation-client';
 import { createGroupOverviewClient } from '../../../src/features/groups/graphql/group-overview-client';
 import type { GroupOverview } from '../../../src/features/groups/graphql/group-overview-response';
 import { OwnerInvitationController } from '../../../src/features/groups/owner-invitation-controller';
@@ -15,7 +17,7 @@ import { GroupNotVisible } from './group-not-visible';
 const outdated = new Set<string>();
 
 /**
- * Group概要と招待取消を、Browserの能力（`/auth/session`のCSRF、同一Origin`/graphql`、乱数）へ接続する。
+ * Group概要・招待取消・コード入力を、Browserの能力（`/auth/session`のCSRF、同一Origin`/graphql`、乱数）へ接続する。
  * Server Actionsは使わない（#304 §4）。
  * @param props Server Componentが取得した概要。
  * @returns 概要の画面。取り直しで見られなくなったら、概要を消して案内に替える。
@@ -23,21 +25,46 @@ const outdated = new Set<string>();
 export function GroupOverviewSection(
   props: Readonly<{ /** `group`の検査済みの値。 */ initial: GroupOverview }>,
 ) {
-  const [controller] = useState(() => {
+  const [{ controller, codeEntry }] = useState(() => {
     const authentication = createAuthenticationClient();
-    return new OwnerInvitationController(props.initial, {
-      inspectSession: () => authentication.inspect(),
+    const inspectSession = () => authentication.inspect();
+    const newOperationId = () => crypto.randomUUID();
+    const controller = new OwnerInvitationController(props.initial, {
+      inspectSession,
       client: createGroupOverviewClient(),
-      newOperationId: () => crypto.randomUUID(),
+      newOperationId,
       onOutdated: () => outdated.add(props.initial.groupId),
       onAuthenticationRequired: () => window.location.assign('/login'),
     });
+    return {
+      controller,
+      codeEntry: new CodeEntryController({
+        inspectSession,
+        client: createInvitationClient(),
+        newOperationId,
+        overview: controller,
+      }),
+    };
   });
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getServerSnapshot,
   );
+  const codeEntryState = useSyncExternalStore(
+    codeEntry.subscribe,
+    codeEntry.getSnapshot,
+    codeEntry.getServerSnapshot,
+  );
+  useEffect(() => {
+    // 画面を離れるときとbfcacheへ入る前に、入力された招待コードを消す（#246 §9）。
+    const hide = () => codeEntry.detach();
+    window.addEventListener('pagehide', hide);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      codeEntry.detach();
+    };
+  }, [codeEntry]);
   useEffect(() => {
     if (outdated.has(props.initial.groupId)) void controller.revalidate();
   }, [controller, props.initial.groupId]);
@@ -56,9 +83,20 @@ export function GroupOverviewSection(
       </Link>
       <GroupOverviewView
         state={{ ...state, overview }}
-        onOpen={(invitationId) => controller.open(invitationId)}
+        onOpen={(invitationId) => {
+          codeEntry.clearNotice();
+          controller.open(invitationId);
+        }}
         onSubmit={() => void controller.submit()}
         onDismiss={() => void controller.dismiss()}
+        codeEntry={{
+          state: codeEntryState,
+          onOpen: () => void codeEntry.open(),
+          onChange: (code) => codeEntry.change(code),
+          onSubmit: () => void codeEntry.submit(),
+          onDismiss: () => void codeEntry.dismiss(),
+          onReload: () => void codeEntry.reload(),
+        }}
       />
     </>
   );

@@ -1,6 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import {
+  initialCodeEntryState,
+  type CodeEntryForm,
+  type CodeEntryViewState,
+} from '../code-entry-state';
 import type { GroupOverview } from '../graphql/group-overview-response';
 import type {
   CancelDialogState,
@@ -31,7 +36,10 @@ const overview: GroupOverview = {
     hasMore: false,
   },
 };
-const render = (state: Partial<ShownState> = {}) => {
+const render = (
+  state: Partial<ShownState> = {},
+  codeEntry: CodeEntryViewState = initialCodeEntryState,
+) => {
   const html = renderToStaticMarkup(
     createElement(GroupOverviewView, {
       state: {
@@ -45,6 +53,14 @@ const render = (state: Partial<ShownState> = {}) => {
       onOpen: () => {},
       onSubmit: () => {},
       onDismiss: () => {},
+      codeEntry: {
+        state: codeEntry,
+        onOpen: () => {},
+        onChange: () => {},
+        onSubmit: () => {},
+        onDismiss: () => {},
+        onReload: () => {},
+      },
     }),
   );
   return { html, text: html.replace(/<[^>]*>/g, '') };
@@ -225,5 +241,161 @@ describe('取消の確認dialog', () => {
     });
     expect(text).not.toContain('まだ取り消していません');
     expect(text).toContain('取り消せたか確認できていません。');
+  });
+});
+
+const code = `${'aB3-_'.repeat(8)}xyA`;
+const entry = (
+  state: Partial<CodeEntryForm> = {},
+  shown: Partial<ShownState> = {},
+) => {
+  const { html } = render(shown, {
+    notice: 'none',
+    dialog: {
+      phase: 'editing',
+      code: '',
+      touched: false,
+      fieldError: 'none',
+      problem: 'none',
+      request: null,
+      uncertain: false,
+      abandoned: false,
+      ...state,
+    },
+  });
+  const body = html.slice(html.indexOf('<dialog'));
+  return { body, text: body.replace(/<[^>]*>/g, '') };
+};
+const input = (body: string) => /<input[^>]*>/.exec(body)?.[0] ?? '';
+
+describe('コード入力の入口', () => {
+  it('一覧を見られるOwnerだけに出し、招待が空でも出す', () => {
+    const items = { items: [], hasMore: false };
+    expect(
+      render({ overview: { ...overview, pendingInvitations: items } }).html,
+    ).toMatch(/<button type="button"[^>]*>招待コードを入力<\/button>/);
+    expect(
+      render({ overview: { ...overview, pendingInvitations: null } }).text,
+    ).not.toContain('招待コードを入力');
+  });
+
+  it.each([
+    ['maybe-invited', '招待がすでに作成されている可能性があります。'],
+    ['not-invitable', 'このグループでは、いま招待できません。'],
+  ] as const)('閉じた後の%sを警告として伝える', (notice, message) => {
+    expect(render({}, { dialog: null, notice }).html).toMatch(
+      new RegExp(`<p role="alert"[^>]*>${message}`),
+    );
+  });
+});
+
+describe('コード入力のdialog', () => {
+  it('可視LabelとURLへ出ない入力欄を示し、Browserの補完と補正を止める', () => {
+    const { body } = entry();
+    expect(body).toMatch(
+      /<label for="recipient-code-input">招待コード<\/label>/,
+    );
+    expect(input(body)).toContain('id="recipient-code-input"');
+    expect(input(body)).toContain('autoComplete="off"');
+    expect(input(body)).toContain('autoCapitalize="none"');
+    expect(input(body)).toContain('autoCorrect="off"');
+    expect(input(body)).toContain('spellCheck="false"');
+    expect(input(body)).not.toMatch(/ name=| aria-invalid="true"/);
+    expect(body).toMatch(/<form noValidate=""/);
+    expect(body).toMatch(/<button type="submit"[^>]*>招待する<\/button>/);
+    expect(body).toMatch(/<button type="button"[^>]*>やめる<\/button>/);
+  });
+
+  it.each([
+    ['empty', '招待コードを入力してください。'],
+    ['malformed', '招待コードの形式が正しくありません。'],
+  ] as const)(
+    '%sを、項目の直下と上部の要約に示し、入力欄へ結び付ける',
+    (fieldError, message) => {
+      const { body, text } = entry({ fieldError, problem: 'invalid-input' });
+      expect(text).toContain('入力内容を確かめてください。');
+      expect(body).toMatch(
+        new RegExp(`<p id="recipient-code-error"[^>]*>${message}`),
+      );
+      expect(input(body)).toContain('aria-invalid="true"');
+      expect(input(body)).toMatch(
+        /aria-describedby="[^"]*recipient-code-error[^"]*"/,
+      );
+    },
+  );
+
+  it.each([
+    ['conflict', 'コードはまだ使われていません。'],
+    ['not-found', '今のグループや相手の状態では招待できない可能性があります。'],
+    ['rejected', '招待を受け付けられませんでした。'],
+    ['rate-limited', '60秒ほど待ってから'],
+    ['session-unavailable', 'まだ招待していません。'],
+    ['maybe-invited', '招待がすでに作成されている可能性があります。'],
+  ] as const)(
+    '%sを要約に警告として示し、入力とコードを残す',
+    (problem, message) => {
+      const { body } = entry({ code, problem });
+      const alert = /<p role="alert"[^>]*>([^<]*)<\/p>/.exec(body)?.[1];
+      expect(alert).toContain(message);
+      expect(alert).not.toContain(code);
+      expect(input(body)).toContain(`value="${code}"`);
+      expect(input(body)).not.toContain('readOnly');
+    },
+  );
+
+  it('取り直しの間は送れず、失敗したら取り直すボタンを示す', () => {
+    const running = entry({ code }, { refresh: 'running' });
+    expect(running.body).toMatch(/<button type="submit" disabled=""/);
+    expect(running.text).toContain('グループの最新の状態を確認しています。');
+    expect(input(running.body)).not.toContain('readOnly');
+    const failed = entry({ code }, { refresh: 'failed' });
+    expect(failed.body).toMatch(/<button type="submit" disabled=""/);
+    expect(failed.text).toContain('最新の状態を確認できませんでした。');
+    expect(failed.body).toMatch(
+      /<button type="button"[^>]*>もう一度確認する<\/button>/,
+    );
+  });
+
+  it('送信中は入力とボタンを無効にして進行を伝える', () => {
+    const { body, text } = entry({ code, phase: 'submitting' });
+    expect(input(body)).toContain('readOnly=""');
+    expect(body.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
+    expect(text).toContain('招待しています。');
+  });
+
+  it('結果不明では入力を固定し、概要の取り直し中でも再試行できる', () => {
+    const { body, text } = entry(
+      { code, phase: 'retry', problem: 'unknown', uncertain: true },
+      { refresh: 'running' },
+    );
+    expect(input(body)).toContain('readOnly=""');
+    expect(text).toContain('招待できたか確認できませんでした。');
+    expect(body).toMatch(/<button type="submit">もう一度試す<\/button>/);
+  });
+
+  it.each(['rate-limited', 'session-unavailable'] as const)(
+    '結果不明の後に%sで止まっても「まだ招待していません」とは言わない',
+    (problem) => {
+      const { text } = entry({ phase: 'retry', problem, uncertain: true });
+      expect(text).not.toContain('まだ招待していません');
+      expect(text).toContain('招待できたか確認できていません。');
+    },
+  );
+
+  it('成功後は照合番号と伝え方だけを示し、入力欄を残さない', () => {
+    const { html } = render(
+      {},
+      {
+        notice: 'none',
+        dialog: { phase: 'done', invitationId: invitation.invitationId },
+      },
+    );
+    const body = html.slice(html.indexOf('<dialog'));
+    expect(body).toMatch(/<h2[^>]*>招待しました<\/h2>/);
+    expect(body).toContain('AB12-CD34');
+    expect(body).not.toContain(invitation.invitationId);
+    expect(body).toContain('この番号を相手に伝えてください。');
+    expect(body).not.toContain('<input');
+    expect(body).toMatch(/<button type="button"[^>]*>閉じる<\/button>/);
   });
 });
