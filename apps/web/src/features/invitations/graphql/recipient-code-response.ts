@@ -10,6 +10,7 @@ import type {
   RecipientCodeRevokeStatus,
   RecipientCodeState,
 } from '../../../shared/graphql/generated';
+import { isRecipientCode } from '../../../shared/lib/recipient-code-format';
 
 /** 自分の招待コードの最新Recordの状態。原値は含まない（#246 §2、R1）。 */
 export type RecipientCodeStatus = NonNullable<
@@ -39,8 +40,6 @@ export type RecipientCodeResult<T> = BusinessGraphQLResult<
 
 const canonicalUuidV4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// 32 byteを表すbase64url 43文字。末尾の文字は余りの2 bitが0になる16文字だけ（API・#246 §2と同じ正規形）。
-const canonicalCode = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 // 生成型のunionを網羅するRecordにし、Schemaの値の追加・削除をtypecheckで検出する。
 const states: Readonly<Record<RecipientCodeState, true>> = {
   ISSUED: true,
@@ -102,12 +101,7 @@ export const parseIssueRecipientCode = (
 ): IssuedRecipientCode | undefined => {
   if (!isRecord(data) || !isRecord(data.issueRecipientCode)) return undefined;
   const { code, codeId, expiresAt } = data.issueRecipientCode;
-  if (
-    typeof code !== 'string' ||
-    !canonicalCode.test(code) ||
-    !isCodeId(codeId) ||
-    !isUtcTimestamp(expiresAt)
-  )
+  if (!isRecipientCode(code) || !isCodeId(codeId) || !isUtcTimestamp(expiresAt))
     return undefined;
   return { code, codeId, expiresAt };
 };

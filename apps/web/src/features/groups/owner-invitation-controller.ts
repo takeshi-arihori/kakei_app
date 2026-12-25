@@ -13,6 +13,7 @@ import {
   type OwnerInvitationEvent,
   type OwnerInvitationViewState,
 } from './owner-invitation-state';
+import { sendWithSession } from './session-mutation';
 
 /** Group概要画面が使う能力。画面組立だけが実体を渡し、Testは差し替える。 */
 export interface OwnerInvitationDependencies {
@@ -71,7 +72,8 @@ export class OwnerInvitationController {
     if (next !== this.state) this.store.set(next);
   }
 
-  private redirect(): void {
+  /** 進行中の操作を終え、ログイン画面へ移す。 */
+  requireAuthentication(): void {
     this.operationId.discard();
     this.dispatch({ type: 'authentication-required' });
     this.dependencies.onAuthenticationRequired();
@@ -99,26 +101,20 @@ export class OwnerInvitationController {
     const operationId = this.operationId.acquire();
     this.generation++;
     this.dispatch({ type: 'submitted' });
-    const session = await this.dependencies.inspectSession();
-    if (session.status === 'required') {
-      this.redirect();
-      return;
-    }
-    if (session.status !== 'ok') {
-      this.dispatch({
-        type: 'not-sent',
-        reason:
-          session.status === 'limited' ? 'rate-limited' : 'session-unavailable',
-      });
-      return;
-    }
-    const result = await this.dependencies.client.cancelInvitation(
-      { groupId, invitationId, expectedVersion, operationId },
-      session.value.csrfToken,
+    const result = await sendWithSession(
+      this.dependencies.inspectSession,
+      (csrfToken) =>
+        this.dependencies.client.cancelInvitation(
+          { groupId, invitationId, expectedVersion, operationId },
+          csrfToken,
+        ),
     );
     switch (result.status) {
       case 'authentication-required':
-        this.redirect();
+        this.requireAuthentication();
+        return;
+      case 'not-sent':
+        this.dispatch({ type: 'not-sent', reason: result.reason });
         return;
       case 'unavailable':
         this.dispatch({ type: 'result-unknown' });
@@ -150,10 +146,15 @@ export class OwnerInvitationController {
     this.dispatch({ type: 'settled', outcome });
   }
 
-  /** 概要を1回だけ取り直す（#331 §9の4）。Pollingはしない。 */
-  private async refresh(): Promise<void> {
+  /** 前の取消の案内を消す。コード入力を始めるときに使う。 */
+  clearNotice(): void {
+    this.dispatch({ type: 'notice-cleared' });
+  }
+
+  /** 概要を1回だけ取り直す（#331 §9の4）。Pollingはしない。後から始めた取り直しがあれば、その結果を優先する。 */
+  async refresh(): Promise<void> {
     const groupId = this.state.overview?.groupId;
-    if (groupId === undefined) return;
+    if (groupId === undefined || this.state.redirecting) return;
     const generation = ++this.generation;
     this.dependencies.onOutdated();
     this.dispatch({ type: 'refresh-started' });
@@ -161,7 +162,8 @@ export class OwnerInvitationController {
     if (generation !== this.generation) return;
     if (result.status === 'ok')
       this.dispatch({ type: 'refreshed', overview: result.value });
-    else if (result.status === 'authentication-required') this.redirect();
+    else if (result.status === 'authentication-required')
+      this.requireAuthentication();
     else if (
       result.status === 'not-found' ||
       result.status === 'invalid-input'

@@ -13,6 +13,13 @@ export type CreateGroupInput = {
   operationId: string | number;
 };
 
+export type CreateInvitationFromRecipientCodeInput = {
+  code: string;
+  expectedVersion: number;
+  groupId: string | number;
+  operationId: string | number;
+};
+
 export type GroupLifecycle =
   | 'ACTIVE'
   | 'ARCHIVED'
@@ -63,6 +70,13 @@ export type CancelInvitationMutationVariables = Exact<{
 
 
 export type CancelInvitationMutation = { cancelInvitation: { groupId: string, invitationId: string } };
+
+export type CreateInvitationFromRecipientCodeMutationVariables = Exact<{
+  input: CreateInvitationFromRecipientCodeInput;
+}>;
+
+
+export type CreateInvitationFromRecipientCodeMutation = { createInvitationFromRecipientCode: { groupId: string, invitationId: string } };
 
 export type MyRecipientCodeQueryVariables = Exact<{ [key: string]: never; }>;
 
