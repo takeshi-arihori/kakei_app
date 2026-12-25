@@ -142,6 +142,8 @@ export class CodeEntryController {
     if (left() || result.status === 'abandoned') return;
     switch (result.status) {
       case 'authentication-required':
+        // この送信は実行されていない。前の送信が結果不明でなければ、可能性の案内を残さない。
+        this.stop('session-unavailable');
         this.detach();
         overview.requireAuthentication();
         return;

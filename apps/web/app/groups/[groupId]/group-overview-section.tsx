@@ -11,8 +11,8 @@ import { OwnerInvitationController } from '../../../src/features/groups/owner-in
 import { GroupNotVisible } from './group-not-visible';
 
 /**
- * このTabで取消を送り、Server Componentの概要が古くなったGroup。
- * Next.jsは「戻る」で前の画面の値をそのまま使うので、取り消した招待が再び出ないよう、表示し直すときに取り直す。
+ * このTabで取消やコード入力を行い、Server Componentの概要が古くなったGroup。
+ * Next.jsは「戻る」で前の画面の値をそのまま使うので、変更前の一覧が再び出ないよう、表示し直すときに取り直す。
  */
 const outdated = new Set<string>();
 

@@ -339,10 +339,29 @@ describe('Ownerのコード入力Controller', () => {
       await enter(controller);
       await controller.submit();
       expect(overview.requireAuthentication).toHaveBeenCalledTimes(1);
-      expect(controller.getSnapshot().dialog).toBeNull();
+      // 実行されていないので、招待した可能性があるとは伝えない。
+      expect(controller.getSnapshot()).toEqual({
+        dialog: null,
+        notice: 'none',
+      });
       expect(stateText(controller)).not.toContain(code);
     },
   );
+
+  it('結果不明の後の再試行が未認証なら、招待した可能性を伝えたまま移す', async () => {
+    const { controller, overview } = setup(
+      [unavailable],
+      [session, { status: 'required' }],
+    );
+    await enter(controller);
+    await controller.submit();
+    await controller.submit();
+    expect(overview.requireAuthentication).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot()).toEqual({
+      dialog: null,
+      notice: 'maybe-invited',
+    });
+  });
 
   it.each<[string, Partial<Overview>, string]>([
     ['Groupを見られない', { overview: null }, 'none'],
