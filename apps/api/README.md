@@ -13,6 +13,21 @@ pnpm -C apps/api test:e2e
 pnpm -C apps/api build
 ```
 
+## 起動設定と終了
+
+通常main（`pnpm -C apps/api dev`、Build後の`pnpm -C apps/api start`）は、次の環境変数だけを起動設定として読みます。`.env`は自動で読み込みません。
+
+| 環境変数 | 未指定時 | 受け付ける値 |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | IPv4またはIPv6アドレス。`localhost`等のHost名は受け付けない |
+| `PORT` | `3001` | 1〜65535の10進整数 |
+
+- 既定では、同じ機械の中からだけ接続できます。コンテナ等で外から接続させる場合だけ、`HOST=0.0.0.0`のように明示します。本番の配置、TLS、Peerの識別はこの設定では決まらず、[認証HTTP境界ADR](../../docs/adr/authentication-http-and-development-boundary.md)のDeployment Gateに従います。
+- 不正な値（空文字を含む）では待受を始めず、`API_START_FAILED`と対象の変数名を出して終了Code 1で終わります。入力値は出しません。
+- SIGINT／SIGTERMを受けると新規接続を止め、処理中のRequestを最大8秒待ちます。すべて終われば終了Code 0、期限を過ぎたら残る接続を強制的に閉じ、`API_SHUTDOWN_TIMEOUT`を出して終了Code 1で終わります。同じSignalをもう一度送ると、待たずに終わります。
+
+専用開発入口（`dev:auth`）の設定は別で、[専用開発Runbook](../../docs/operations/authentication-local-development.md)に従います。
+
 ## Endpoint
 
 - `GET /health`: Liveness
@@ -55,6 +70,6 @@ Knowledge State: Confirmed。[HTTP契約](../../docs/security/authentication-htt
 
 ## 招待コードの内部共通commit（#243）
 
-[`createRecipientInvitationRuntime`](src/recipient-invitation-runtime.ts)は、同じregistryへ実Session lease、実コード消費、GM Application/参加保存Adapter、両用途Auditを一度だけ組む内部Factoryである。Provider/Clock/ID/timeout能力を注入し、create/issue/revoke/inspectだけを返す。接続/registry/証跡issuerは返さない。通常main・`app.ts`へは未接続で、#338で使い捨て開発Composition（`dev/`）だけがこのFactoryを組み、`/graphql`の招待コード3操作とコード入力へ接続する（[招待の開発Composition ADR](../../docs/adr/development-composition-recipient-invitation.md)）。コードの清掃/Restore・本番Capabilityは別Gateとし、開発へも接続しない。
+[`createRecipientInvitationRuntime`](src/recipient-invitation-runtime.ts)は、同じregistryへ実Session lease、実コード消費、GM Application/参加保存Adapter、両用途Auditを一度だけ組む内部Factoryである。Provider/Clock/ID/timeout能力を注入し、create/issue/revoke/inspectだけを返す。接続/registry/証跡issuerは返さない。通常main・`app.ts`へは未接続で、#338で使い捨て開発Composition（`dev/`）だけがこのFactoryを組み、`/graphql`の招待コード3操作とコード入力へ接続する（[招待の開発Composition ADR](../../docs/adr/development-composition-recipient-invitation.md)）。同じ開発Compositionは、このFactoryを通さず業務Poolで、本人Pending一覧・受諾（#338）とGroup概要・招待取消（#361）も接続する。コードの清掃/Restore・本番Capabilityは別Gateとし、開発へも接続しない。
 
 必要Schemaは既存1〜10と[認証Migration11](migrations/authentication/README.md#version-11-コード消費監査243)。実PG17の[`recipient-invitation-atomicity.integration.spec.ts`](test/recipient-invitation-atomicity.integration.spec.ts)で、実Session/実消費/GM/両Auditの一回保存、競合、全rollback、結果不明からの照合を検証する。合成鍵Providerを使うため、鍵耐久性/破棄/物理Backupの保証にはならない。

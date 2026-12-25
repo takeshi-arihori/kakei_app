@@ -103,6 +103,7 @@ Taskの着手からDelivery
 
 - `work-planning-evaluator`（条件付き）: 設計判断を含むPlanningをread-onlyで独立評価。起動条件と再評価の上限は[Engineering Loop](docs/engineering/engineering-loop.md)のD3に従う。
 - `code-reviewer`／`test-reviewer`（常に）、`security-reviewer`（条件付き）: 実装後の対象をそれぞれ独立にread-onlyで評価。起動条件、共通契約、上限・停止条件は[独立Review](docs/engineering/implementation-review.md)に従う。
+- 依存更新のBot PRは、Task、Branch、独立Reviewの例外を[Delivery Workflow](docs/engineering/delivery-workflow.md#依存更新のbot-pr)に定める。
 
 親AgentだけがCode、文書、GitHub状態を変更する。Planning Evaluatorの`fail`は親Agentが修正し、新しいEvaluatorで再評価する。実装Reviewの`fail`は親AgentがScope内で修正・再検証し、`fail`したRoleが修正差分を再評価する。`blocked`は阻害要因を解消するまで依存作業を止める。Planningは起動条件に該当する場合はEvaluatorの`pass`（D3の上限に達した後は、Ownerが保存を選んだ場合を含む）、実装は最新対象を確認した対象Roleすべての`pass`かつFinding／不足Evidenceなしの場合だけ次のDelivery段階へ進む。
 
@@ -122,7 +123,7 @@ Root Gateとして次だけを守る。
 - `develop`を統合Branchとし、直接Pushしない。Task Issueを2つ以上持つEpicでは、`epic/<番号>-<名前>`をEpic統合Branchとし、Task PRをそこへMergeする。Epic Branchにも、作成時を除いて直接Pushしない。適用範囲（2026-11-17以降に実装を始めるEpicだけ。進行中のEpicは従来のRule）は[Delivery Workflow](docs/engineering/delivery-workflow.md#epic統合branch)に従う。
 - 1 Task／1 Branch／1 PRを基本とし、Taskごとに新しいSessionで開始する。
 - Commitはレビュー可能な論理単位にする。
-- PR作成前にSelf Reviewと独立Reviewを完了する。
+- PR作成前にSelf Reviewと独立Reviewを完了する。例外は[依存更新のBot PR](docs/engineering/delivery-workflow.md#依存更新のbot-pr)だけとする。
 - PR Ready化・Mergeは利用者の明示依頼がある場合だけ行う。
 
 ## 完了条件

@@ -22,6 +22,9 @@ import {
 import { openAuthenticationDevelopmentRuntime } from '../dev/authentication-development-runtime.js';
 import { createAuthenticationDevelopmentServer } from '../dev/authentication-development-server.js';
 import type { GroupManagementDevelopmentKeys } from '../dev/group-management-development-keys.js';
+import { GroupCommandService } from '../src/group-management/application/group-command-service.js';
+import { actorAccessIndexDigestInput } from '../src/group-management/application/group-policy-digest.js';
+import { ActorSubject, GroupId } from '../src/group-management/domain/group.js';
 import { applySqlMigrations } from '../src/group-management/infrastructure/postgres/sql-migration.js';
 import { GoogleIdTokenVerifier } from '../src/shared/infrastructure/authentication/google-id-token-verifier.js';
 
@@ -76,6 +79,7 @@ const fixedCodes = new Set([
   'RECIPIENT_INVITATION_UNAVAILABLE',
   'PENDING_INVITATION_LIST_INTEGRITY_ALERT',
   'GROUP_LIST_INTEGRITY_ALERT',
+  'GROUP_OVERVIEW_INTEGRITY_ALERT',
   'INVITATION_RATE_CLEANUP_UNAVAILABLE',
   'AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE',
 ]);
@@ -104,6 +108,10 @@ const operations = {
     'mutation Create($input: CreateGroupInput!) { createGroup(input: $input) { groupId } }',
   myGroups:
     'query Mine { myGroups { items { groupId myRole activeParticipantCount version } hasMore } }',
+  overview:
+    'query Overview($groupId: ID!) { group(groupId: $groupId) { groupId version lifecycle myRole activeParticipantCount createdAt joinedAt deleteEligibleAt pendingInvitations { items { invitationId invitedAt expiresAt } hasMore } } }',
+  cancel:
+    'mutation Cancel($input: CancelInvitationInput!) { cancelInvitation(input: $input) { groupId invitationId } }',
 } as const;
 
 describe('開発Compositionの招待コードと招待保存（#338、実PG17・/graphql経由）', () => {
@@ -406,6 +414,42 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
     post(base, operations.accept, actor, {
       input: { operationId: randomUUID(), ...input },
     });
+  const overview = (base: string, actor: Partial<Actor>, groupId: string) =>
+    post(base, operations.overview, actor, { groupId });
+  const overviewOf = async (base: string, actor: Actor, groupId: string) =>
+    data<{
+      version: number;
+      pendingInvitations: {
+        items: { invitationId: string }[];
+        hasMore: boolean;
+      } | null;
+    }>(await overview(base, actor, groupId), 'group');
+  const cancel = (
+    base: string,
+    actor: Partial<Actor>,
+    input: {
+      groupId: string;
+      invitationId: string;
+      expectedVersion: number;
+      operationId?: string;
+    },
+    headers?: Record<string, string>,
+  ) =>
+    post(
+      base,
+      operations.cancel,
+      actor,
+      { input: { operationId: randomUUID(), ...input } },
+      headers,
+    );
+  /** `requestId`以外の公開Errorの形。区別しない拒否が同じ形かを比べる。 */
+  const errorShape = ({ body }: { body: GraphQLBody }) => ({
+    data: body.data,
+    errors: body.errors?.map(({ message, extensions }) => ({
+      message,
+      code: extensions?.code,
+    })),
+  });
   /** OwnerがGroupを作り、宛先のコードで招待を作る。 */
   const invite = async (base: string, owner: Actor, recipient: Actor) => {
     const issued = await issue(base, recipient);
@@ -1073,7 +1117,7 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
     });
   }, 30_000);
 
-  it('招待Rateの予約障害とRate Poolの上限では、業務を実行せずSERVICE_UNAVAILABLEになり、認証leaseもcommitしない（FAIL-2。コード3操作は#335の固定拒否Auditを独立に残す）', async () => {
+  it('招待Rateの予約障害とRate Poolの上限では、業務を実行せずSERVICE_UNAVAILABLEになり、認証leaseもcommitしない（FAIL-2。コード3操作は#240の固定拒否Auditを独立に残す）', async () => {
     await withServer(async (base) => {
       const recipient = await login(base, 'recipient');
       const owner = await login(base, 'owner');
@@ -1132,7 +1176,7 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
         expect(await snapshot()).toEqual(before);
 
         // コード3操作は専用leaseをrollbackした後、予約なし・idle非延長の別のinspect leaseで、本人の
-        // 固定拒否Auditと、そのSession確認の`inspect/allow/success`を独立に保存する（#335の既存設計）。
+        // 固定拒否Auditと、そのSession確認の`inspect/allow/success`を独立に保存する（#240。予約しないのは#332）。
         // `activity`のallow Auditとidleの延長はない。
         for (const [query, variables] of [
           [operations.issue, undefined],
@@ -1200,6 +1244,406 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
     });
   }, 30_000);
 
+  describe('Group概要と招待取消（#361）', () => {
+    it('Ownerが概要の版で招待を取り消すと、概要と宛先の一覧から消えて受諾はNOT_FOUNDになり、再送は同じ結果で、公開経路専用のUse Caseだけを使う', async () => {
+      const internal = vi.spyOn(
+        GroupCommandService.prototype,
+        'cancelInvitation',
+      );
+      await withServer(async (base) => {
+        const [owner, member, recipient] = [
+          await login(base, 'owner'),
+          await login(base, 'member'),
+          await login(base, 'recipient'),
+        ];
+        const joined = await invite(base, owner, member);
+        const { groupId } = joined;
+        data(
+          await accept(base, member, {
+            groupId,
+            invitationId: joined.invitationId,
+            expectedVersion: joined.version + 1,
+          }),
+          'acceptInvitation',
+        );
+        const issued = await issue(base, recipient);
+        const { invitationId } = data<{ invitationId: string }>(
+          await enter(base, owner, {
+            code: issued.code,
+            groupId,
+            expectedVersion: (await overviewOf(base, owner, groupId)).version,
+          }),
+          'createInvitationFromRecipientCode',
+        );
+
+        const iso = expect.stringMatching(
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+        ) as string;
+        const before = await overviewOf(base, owner, groupId);
+        expect(before).toEqual({
+          groupId,
+          version: await versionOf(base, owner, groupId),
+          lifecycle: 'ACTIVE',
+          myRole: 'OWNER',
+          activeParticipantCount: 2,
+          createdAt: iso,
+          joinedAt: iso,
+          deleteEligibleAt: null,
+          pendingInvitations: {
+            items: [{ invitationId, invitedAt: iso, expiresAt: iso }],
+            hasMore: false,
+          },
+        });
+        // 参加者には同じ版の要約だけを返し、招待一覧は空ではなくnullにする。
+        expect(await overviewOf(base, member, groupId)).toMatchObject({
+          version: before.version,
+          myRole: 'PARTICIPANT',
+          activeParticipantCount: 2,
+          pendingInvitations: null,
+        });
+        expect(await count('group_invitation_recipient_index')).toBe(1);
+        const audits = await count('group_recipient_invitation_audit_record');
+        const windows = (
+          await database!.query(
+            'SELECT operation,kind,count FROM authentication_http.invitation_rate_window ORDER BY operation,kind,subject_digest,window_start_ms',
+          )
+        ).rows;
+
+        const target = {
+          groupId,
+          invitationId,
+          expectedVersion: before.version,
+          operationId: randomUUID(),
+        };
+        const cancelled = data(
+          await cancel(base, owner, target),
+          'cancelInvitation',
+        );
+        expect(cancelled).toEqual({ groupId, invitationId });
+        const after = await overviewOf(base, owner, groupId);
+        expect(after).toEqual({
+          ...before,
+          version: before.version + 1,
+          pendingInvitations: { items: [], hasMore: false },
+        });
+        // 成功再送は最初の期待版のままで同じ結果を返し、版を進めない。別の招待なら不一致。
+        expect(
+          data(await cancel(base, owner, target), 'cancelInvitation'),
+        ).toEqual(cancelled);
+        expect(
+          errorCode(
+            (
+              await cancel(base, owner, {
+                ...target,
+                invitationId: randomUUID(),
+              })
+            ).body,
+          ),
+        ).toBe('OPERATION_MISMATCH');
+        expect(await overviewOf(base, owner, groupId)).toEqual(after);
+        // 取消済みの招待を、新しい操作で取り消してもNOT_FOUND。
+        expect(
+          errorCode(
+            (
+              await cancel(base, owner, {
+                groupId,
+                invitationId,
+                expectedVersion: after.version,
+              })
+            ).body,
+          ),
+        ).toBe('NOT_FOUND');
+        // 概要と取消は予約せず（ADR 5A）、GMの招待Auditも書かない（6A）。
+        expect(
+          (
+            await database!.query(
+              'SELECT operation,kind,count FROM authentication_http.invitation_rate_window ORDER BY operation,kind,subject_digest,window_start_ms',
+            )
+          ).rows,
+        ).toEqual(windows);
+        expect(await count('group_recipient_invitation_audit_record')).toBe(
+          audits,
+        );
+
+        // 宛先索引は取消と同じWriterが置き換え、宛先からは一覧にも受諾にも現れない。
+        expect(await count('group_invitation_recipient_index')).toBe(0);
+        expect(
+          data(await pending(base, recipient), 'myPendingInvitations'),
+        ).toEqual({ items: [], hasMore: false });
+        expect(
+          errorCode(
+            (
+              await accept(base, recipient, {
+                groupId,
+                invitationId,
+                expectedVersion: after.version,
+              })
+            ).body,
+          ),
+        ).toBe('NOT_FOUND');
+        // 消費済みのコードは戻らない。
+        expect(await status(base, recipient)).toMatchObject({
+          codeId: issued.codeId,
+          state: 'CONSUMED',
+        });
+        expect(
+          errorCode(
+            (
+              await enter(base, owner, {
+                code: issued.code,
+                groupId,
+                expectedVersion: after.version,
+              })
+            ).body,
+          ),
+        ).toBe('NOT_FOUND');
+        expect(internal).not.toHaveBeenCalled();
+        expect(logs).toEqual([]);
+      });
+    }, 30_000);
+
+    it('不在・非在籍・自分宛てのPendingだけの者は、版が違っても復号せず同じNOT_FOUNDで、CONFLICTは在籍者だけが受ける', async () => {
+      await withServer(async (base) => {
+        const [owner, member, recipient, stranger] = [
+          await login(base, 'owner'),
+          await login(base, 'member'),
+          await login(base, 'recipient'),
+          await login(base, 'stranger'),
+        ];
+        const joined = await invite(base, owner, member);
+        const { groupId } = joined;
+        data(
+          await accept(base, member, {
+            groupId,
+            invitationId: joined.invitationId,
+            expectedVersion: joined.version + 1,
+          }),
+          'acceptInvitation',
+        );
+        // strangerは別Groupの在籍者でもある。
+        await createGroup(base, stranger);
+        const { version } = await overviewOf(base, owner, groupId);
+        const { invitationId } = data<{ invitationId: string }>(
+          await enter(base, owner, {
+            code: (await issue(base, recipient)).code,
+            groupId,
+            expectedVersion: version,
+          }),
+          'createInvitationFromRecipientCode',
+        );
+        const current = version + 1;
+        const denied = async () => {
+          const results = [
+            await overview(base, owner, randomUUID()),
+            await overview(base, stranger, groupId),
+            await overview(base, recipient, groupId),
+          ];
+          for (const expectedVersion of [current, current + 5])
+            results.push(
+              await cancel(base, stranger, {
+                groupId,
+                invitationId,
+                expectedVersion,
+              }),
+              await cancel(base, recipient, {
+                groupId,
+                invitationId,
+                expectedVersion,
+              }),
+              await cancel(base, owner, {
+                groupId: randomUUID(),
+                invitationId,
+                expectedVersion,
+              }),
+            );
+          return results;
+        };
+        const business = async () => {
+          const { groups, codes, invitationAudits, recipientIndex } =
+            await snapshot();
+          return { groups, codes, invitationAudits, recipientIndex };
+        };
+        const before = await business();
+        const results = await denied();
+        expect(errorCode(results[0].body)).toBe('NOT_FOUND');
+        for (const result of results) {
+          expect(errorShape(result)).toEqual({
+            ...errorShape(results[0]),
+            data: result.body.data,
+          });
+          expect(result.text).not.toContain(groupId);
+          expect(result.text).not.toContain(invitationId);
+        }
+        // 在籍者だけが版の不一致をCONFLICTで受け、Ownerでない在籍者の取消はNOT_FOUNDになる。
+        for (const actor of [owner, member])
+          expect(
+            errorCode(
+              (
+                await cancel(base, actor, {
+                  groupId,
+                  invitationId,
+                  expectedVersion: version,
+                })
+              ).body,
+            ),
+          ).toBe('CONFLICT');
+        expect(
+          errorShape(
+            await cancel(base, member, {
+              groupId,
+              invitationId,
+              expectedVersion: current,
+            }),
+          ).errors,
+        ).toEqual(errorShape(results[0]).errors);
+        expect(await business()).toEqual(before);
+
+        // 暗号文を壊すと、復号する在籍者だけが障害になる。非在籍者の拒否は復号の前に決まる。
+        await database!.query(
+          "UPDATE group_aggregate_record SET ciphertext=decode(repeat('00',length(ciphertext)),'hex') WHERE group_id=$1",
+          [groupId],
+        );
+        expect((await denied()).map(({ body }) => errorCode(body))).toEqual(
+          results.map(() => 'NOT_FOUND'),
+        );
+        expect(errorCode((await overview(base, owner, groupId)).body)).toBe(
+          'SERVICE_UNAVAILABLE',
+        );
+        expect(
+          errorCode(
+            (
+              await cancel(base, owner, {
+                groupId,
+                invitationId,
+                expectedVersion: current,
+              })
+            ).body,
+          ),
+        ).toBe('SERVICE_UNAVAILABLE');
+        expectOnlyFixedLogs([cookieValue(owner), cookieValue(stranger)]);
+      });
+    }, 30_000);
+
+    it('未認証・CSRF不一致・Origin違反・形式違反・業務Lockの待機超過では、招待を取り消さない', async () => {
+      await withServer(async (base) => {
+        const owner = await login(base, 'owner');
+        const recipient = await login(base, 'recipient');
+        const { groupId, version, invitationId } = await invite(
+          base,
+          owner,
+          recipient,
+        );
+        const target = {
+          groupId,
+          invitationId,
+          expectedVersion: version + 1,
+        };
+        const before = await snapshot();
+        expect(errorCode((await overview(base, {}, groupId)).body)).toBe(
+          'AUTHENTICATION_REQUIRED',
+        );
+        expect(
+          errorCode(
+            (await cancel(base, { csrfToken: owner.csrfToken }, target)).body,
+          ),
+        ).toBe('AUTHENTICATION_REQUIRED');
+        for (const rejected of [
+          await cancel(
+            base,
+            { ...owner, csrfToken: recipient.csrfToken },
+            target,
+          ),
+          await cancel(base, owner, target, {
+            Origin: 'https://attacker.example',
+          }),
+        ])
+          expect(errorCode(rejected.body)).toBe('REQUEST_REJECTED');
+        expect(await snapshot()).toEqual(before);
+
+        for (const invalid of [
+          await overview(base, owner, 'not-a-group-id'),
+          await cancel(base, owner, {
+            ...target,
+            invitationId: 'not-an-invitation-id',
+          }),
+          await cancel(base, owner, { ...target, expectedVersion: 0 }),
+        ]) {
+          expect(errorCode(invalid.body)).toBe('INVALID_INPUT');
+          expect(invalid.text).not.toMatch(/not-a|not-an/);
+        }
+
+        const blocker = new Client({ connectionString });
+        await blocker.connect();
+        try {
+          await blocker.query('BEGIN');
+          await blocker.query(
+            'SELECT 1 FROM group_aggregate_record WHERE group_id=$1 FOR UPDATE',
+            [groupId],
+          );
+          const blocked = await Promise.all([
+            overview(base, owner, groupId),
+            cancel(base, owner, target),
+          ]);
+          for (const result of blocked) {
+            expect(errorCode(result.body)).toBe('SERVICE_UNAVAILABLE');
+            expect(result.text).not.toMatch(/lock|timeout/i);
+          }
+        } finally {
+          await blocker.query('ROLLBACK');
+          await blocker.end();
+        }
+        const after = await snapshot();
+        expect(after.groups).toEqual(before.groups);
+        expect(after.recipientIndex).toBe(before.recipientIndex);
+        // 障害が解けると、同じ版で取り消せる。
+        expect(
+          data(await cancel(base, owner, target), 'cancelInvitation'),
+        ).toEqual({ groupId, invitationId });
+        expectOnlyFixedLogs([
+          cookieValue(owner),
+          owner.csrfToken,
+          recipient.csrfToken,
+        ]);
+      });
+    }, 30_000);
+
+    it('access索引にhitしたが再認可で否となった概要はNOT_FOUNDにし、概要専用の固定CodeとGroup IDだけを通知する', async () => {
+      await withServer(async (base) => {
+        const owner = await login(base, 'owner');
+        const known = await database!.query<{ actor_id: string }>(
+          'SELECT actor_id FROM authentication.actor',
+        );
+        const stranger = await login(base, 'stranger');
+        const { actor_id: strangerId } = (
+          await database!.query<{ actor_id: string }>(
+            'SELECT actor_id FROM authentication.actor WHERE actor_id<>$1',
+            [known.rows[0].actor_id],
+          )
+        ).rows[0];
+        const groupId = await createGroup(base, owner);
+        // 在籍しない本人の索引行を、Runtimeと同じ鍵で書く（索引の不整合を再現する合成行）。
+        const { digest, digestKeyVersion } = await created.groupKeys
+          .at(-1)!
+          .policyDigests.digest(
+            actorAccessIndexDigestInput(
+              GroupId.from(groupId),
+              ActorSubject.from(strangerId),
+            ),
+          );
+        await database!.query(
+          'INSERT INTO group_actor_access_index(group_id,actor_digest,digest_key_version,created_at,updated_at) VALUES ($1,$2,$3,now(),now())',
+          [groupId, Buffer.from(digest), digestKeyVersion],
+        );
+        const result = await overview(base, stranger, groupId);
+        expect(errorShape(result)).toEqual(
+          errorShape(await overview(base, stranger, randomUUID())),
+        );
+        expect(errorCode(result.body)).toBe('NOT_FOUND');
+        expect(logs).toEqual([['GROUP_OVERVIEW_INTEGRITY_ALERT', groupId]]);
+      });
+    }, 30_000);
+  });
+
   it('招待Rateの期限行を1分Timerで清掃し、遅延・障害は招待専用の固定Codeだけを通知する', async () => {
     const intervals = vi.spyOn(globalThis, 'setInterval');
     const runtime = await open();
@@ -1264,7 +1708,7 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
     }
   }, 30_000);
 
-  it('lease喪失で招待の7操作と既存操作を封鎖し、コード・proof・Audit・索引の鍵を破棄し、closeで3つのPoolを閉じる', async () => {
+  it('lease喪失で招待の7操作・概要・取消（#361）と既存操作を封鎖し、コード・proof・Audit・索引の鍵を破棄し、closeで3つのPoolを閉じる', async () => {
     const lost = vi.fn();
     const runtime = await open(lost);
     const keys = created.authenticationKeys.at(-1)!;
@@ -1346,6 +1790,12 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
         }),
         await pending(base, recipient),
         await accept(base, recipient, {
+          groupId,
+          invitationId,
+          expectedVersion: version + 1,
+        }),
+        await overview(base, owner, groupId),
+        await cancel(base, owner, {
           groupId,
           invitationId,
           expectedVersion: version + 1,

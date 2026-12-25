@@ -64,7 +64,7 @@ export interface AuthenticationDevelopmentRuntime {
   readonly authentication: AuthenticationHttpHandler;
   /** 業務GraphQLの本人性能力。lease喪失後は認証leaseを開かず`SERVICE_UNAVAILABLE`にする。 */
   readonly graphql: GraphQLAuthenticationCapability;
-  /** 業務Poolと使い捨てGroup鍵へ接続したGroup ManagementのUse Case。招待の3操作を含む（#338）。 */
+  /** 業務Poolと使い捨てGroup鍵へ接続したGroup ManagementのUse Case。招待の3操作（#338）とGroup概要・招待取消（#361）を含む。 */
   readonly groupManagement: GroupManagementGraphQLUseCases;
   /** 招待コードの発行・取消・状態確認（#338）。lease喪失後は専用leaseを開かず`SERVICE_UNAVAILABLE`にする。 */
   readonly recipientCodes: RecipientCodeGraphQLPorts;
@@ -415,6 +415,10 @@ export const openAuthenticationDevelopmentRuntime = async (
       onIntegrityAlert: ({ groupId }) => {
         // 運用者が対象Groupを特定するRandom UUIDだけを出す。Actor・本文・鍵は出さない。
         console.error('GROUP_LIST_INTEGRITY_ALERT', groupId);
+      },
+      onOverviewIntegrityAlert: ({ groupId }) => {
+        // 一覧と同じ形で、Random UUIDだけを出す。経路を区別できるよう固定Codeを分ける。
+        console.error('GROUP_OVERVIEW_INTEGRITY_ALERT', groupId);
       },
       invitations: {
         codeEntries: invitations.codeEntries,
