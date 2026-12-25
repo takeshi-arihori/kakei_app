@@ -73,10 +73,22 @@ export const test = base.extend<{ control: string }>({
   },
 });
 export const gisScript = `let configuration;window.google={accounts:{id:{initialize(c){configuration=c;},renderButton(element,options){const button=document.createElement('button');button.textContent='Googleでログイン';button.type='button';button.style.width=options.width+'px';button.style.minHeight='40px';button.style.height='40px';button.style.padding='0';button.style.margin='0';button.addEventListener('click',()=>{options.click_listener();window.syntheticCredential(configuration.nonce).then(credential=>configuration.callback({credential}));});element.append(button);},disableAutoSelect(){}}}};window.addEventListener('synthetic-late-credential',()=>window.syntheticCredential(configuration.nonce).then(credential=>configuration.callback({credential})));`;
-export const prepare = async (page: Page, control: string, mode = 'valid') => {
+/**
+ * ログイン画面を開き、Google Scriptの代替を用意する。
+ * @param page 対象のPage。
+ * @param control Test専用APIの操作用URL。
+ * @param mode 署名の作り方。
+ * @param user 省略時は既定の利用者。`recipient`は招待の宛先になる別の合成利用者。
+ */
+export const prepare = async (
+  page: Page,
+  control: string,
+  mode = 'valid',
+  user?: 'recipient',
+) => {
   await page.exposeFunction('syntheticCredential', async (nonce: string) => {
     const r = await page.request.post(control + '/credential', {
-      data: { nonce, mode },
+      data: { nonce, mode, user },
     });
     if (r.status() !== 200) throw new Error('Test署名の準備失敗');
     const body: unknown = await r.json();

@@ -89,7 +89,10 @@ test('ログインした本人が空の一覧からグループを作成し、�
   await expect(groups(page).first()).toContainText('利用中');
   await expect(groups(page).first()).toContainText('オーナー');
   await expect(groups(page).first()).toContainText('1人');
-  await expect(groups(page).first().getByRole('link')).toHaveCount(0);
+  await expect(groups(page).first().getByRole('link')).toHaveAttribute(
+    'href',
+    /^\/groups\/[0-9a-f-]{36}$/,
+  );
 
   expect(created.status()).toBe(200);
   expect(created.headers()['cache-control']).toBe('no-store');

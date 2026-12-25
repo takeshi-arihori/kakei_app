@@ -39,6 +39,8 @@ export interface ServerGraphQLQuery {
   readonly document: string;
   /** 文書内のOperation名。 */
   readonly operationName: string;
+  /** Queryの変数。不要なら省略する。値をLogへ出さない。 */
+  readonly variables?: Readonly<Record<string, unknown>>;
 }
 
 /** 送信前または通信で決まる失敗。Featureの分類にも同じ値がある。 */
@@ -80,6 +82,9 @@ export const sendServerGraphQL = async <R>(
         body: JSON.stringify({
           query: query.document,
           operationName: query.operationName,
+          ...(query.variables === undefined
+            ? {}
+            : { variables: query.variables }),
         }),
         cache: 'no-store',
         redirect: 'manual',
