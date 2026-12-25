@@ -222,6 +222,7 @@
 - 初回の1 Bundleと対応Group Expenseは共通commitで登録し、複数Pairは段階登録できる。別Pairの失敗で成功済みPairを取り消さず、失敗Pairを再試行できる。応答喪失時の再送は同一Group Expenseを再利用し重複作成しないという結果要件とし、具体保存・冪等契約は後続Gateへ残す。
 - すべてのReceipt ItemがExpense Bundleへ割り当てられ、対応するGroup Expenseが登録されるまでは月別Category集計へ含めない。
 - Receiptを使わずGroup Expenseを手入力することも許可する。
+- 手入力Group Expenseには、任意の「内容」を1つ付けられる。1〜50文字で、改行・制御文字を含まない。文字の数え方などの条件は[手入力支出の公開契約](../adr/manual-expense-public-contract.md)に従う。
 - Receipt画像は、関連するすべてのGroup Expenseを含むSettlement SnapshotがArchiveされるまで保持する。
 - 関連する一部のGroup Expenseだけが精算済みの場合は画像を削除しない。
 - 関連する全Group Expenseの精算完了後、再実行可能なImage Retention BatchでReceipt画像だけを物理削除する。

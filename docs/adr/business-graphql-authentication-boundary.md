@@ -6,7 +6,7 @@
 - Decision Check: 方針変更あり
 - 承認記録: [Issue #304](https://github.com/takeshi-arihori/kakei_app/issues/304#issuecomment-7006879293)（Owner会話承認「推奨案をすべて採用する」1A〜6A）
 - 関係: Supplements [Googleログイン・Actor・Session](google-login-actor-session.md)（Decision 5）、[認証HTTP・共有Rate limit・使い捨て開発Composition](authentication-http-and-development-boundary.md)。前提 [Browserから見えるOriginを1つにする配置方針](single-browser-origin-deployment.md)（#302）。関連 [GraphQL入口の制限](graphql-entry-hardening.md)（#293）
-- Amended By: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。§1・§2: 招待コードの専用leaseへSession CookieとCSRF Tokenを不透明なhandleのまま渡す入口を、`AuthenticatedOperation`と並べて共通GraphQLに置く。§5: 公開code`RATE_LIMITED`を足し、自分宛てのPending招待がある非在籍の宛先に限って非開示の例外を設ける。§6: 招待6操作にRateを掛ける）
+- Amended By: [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246、2026-11-28。§1・§2: 招待コードの専用leaseへSession CookieとCSRF Tokenを不透明なhandleのまま渡す入口を、`AuthenticatedOperation`と並べて共通GraphQLに置く。§5: 公開code`RATE_LIMITED`を足し、自分宛てのPending招待がある非在籍の宛先に限って非開示の例外を設ける。§6: 招待6操作にRateを掛ける）、[手入力支出の登録と一覧の公開契約](manual-expense-public-contract.md)（#380、2026-12-25。§5: 支出の登録で、`CONFLICT`の条件へ確認時点の参加者の集合との不一致を足す）
 - 実装: [#317](https://github.com/takeshi-arihori/kakei_app/issues/317)（Epic [#303](https://github.com/takeshi-arihori/kakei_app/issues/303)）
 
 ## Context

@@ -6,6 +6,7 @@
 - Decision Check: 方針変更あり（Webの画面実装パターンを新しく定める）
 - 承認記録: [Issue #342の2026-11-29 Comment](https://github.com/takeshi-arihori/kakei_app/issues/342#issuecomment-7264776348)（Owner会話承認「推奨案をすべて採用する」、論点1A〜6A）、[同2026-11-30 Comment](https://github.com/takeshi-arihori/kakei_app/issues/342#issuecomment-7264776642)（Owner会話承認、結果不明の間のCancelの扱い）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは[pass](https://github.com/takeshi-arihori/kakei_app/issues/342#issuecomment-7264776925)
 - 関係: Supplements [Group Commandの本人性・認可・再試行](group-management-command-authorization.md)（#36）、[業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304）§1・§4・§5、[Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305）§1・§5。これらの契約は変えず、Webの画面側でどう守るかを定める。#304 §3のOrigin・Header・CSRFと、[認証HTTP境界](../security/authentication-http-boundary.md)の`/auth/session`の契約も変えない
+- Amended By: [手入力支出の登録と一覧の公開契約](manual-expense-public-contract.md)（#380、2026-12-25。規約4: 支出の登録では、結果不明の間にCancelを出さない）
 - 実装: [#343](https://github.com/takeshi-arihori/kakei_app/issues/343)（[フロントエンドの責務](../engineering/frontend.md)へパターンと共通化の時機を定める。このADRを同梱する）
 - 参照: [Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331、2026-12-13）は§14で、このADRのReview Trigger「2つ目のMutationを実装するとき」を招待取消（#362）について見直し、規約4をそのまま適用して規約を変えないと結論した。規約5（Form Model）の適合は、Ownerのコード入力dialog（#340）の着手時に確かめる
 
