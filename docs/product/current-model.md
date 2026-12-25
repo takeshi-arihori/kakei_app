@@ -222,6 +222,7 @@
 - 初回の1 Bundleと対応Group Expenseは共通commitで登録し、複数Pairは段階登録できる。別Pairの失敗で成功済みPairを取り消さず、失敗Pairを再試行できる。応答喪失時の再送は同一Group Expenseを再利用し重複作成しないという結果要件とし、具体保存・冪等契約は後続Gateへ残す。
 - すべてのReceipt ItemがExpense Bundleへ割り当てられ、対応するGroup Expenseが登録されるまでは月別Category集計へ含めない。
 - Receiptを使わずGroup Expenseを手入力することも許可する。
+- 手入力Group Expenseの金額は1〜2,147,483,647円、発生日はAsia/Tokyoの今日までとする。割合の対象は、登録時点のActive Participant全員とし、0%も明示する。実支払者は、そのうちの誰でもよい。
 - 手入力Group Expenseには、任意の「内容」を1つ付けられる。1〜50文字で、改行・制御文字を含まない。文字の数え方などの条件は[手入力支出の公開契約](../adr/manual-expense-public-contract.md)に従う。
 - Receipt画像は、関連するすべてのGroup Expenseを含むSettlement SnapshotがArchiveされるまで保持する。
 - 関連する一部のGroup Expenseだけが精算済みの場合は画像を削除しない。
@@ -283,7 +284,7 @@
 
 実装Ready前に残る設計Gate:
 
-1. [ADR #24](../adr/shared-expense-domain-boundaries.md)で3 ContextとState modelの基本方針を条件付き採用した。Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可は[ADR #35](../adr/group-management-consistency-boundary.md)と[ADR #36](../adr/group-management-command-authorization.md)、Invitation lifecycleと再参加Participant寿命は[ADR #52](../adr/group-invitation-and-rejoin.md)、Snapshot保護・保持の条件C1は[ADR #55](../adr/snapshot-revision-security-and-retention.md)で採用・充足した。[ADR #152](../adr/expense-settlement-consistency-boundary.md)でERの個別Group Expense、Settlement Caseと不変Revision、予約／精算更新の同期原子的commitを採用した。[ADR #170](../adr/receipt-category-consistency-boundary.md)でERのReceipt Root、個別Category Root、1Bundleと対応Expenseの共通原子的commitを採用した。[ADR #179](../adr/receipt-bundle-edit-and-snapshot-lock.md)でBundleのUploader専用編集、Snapshot初選択後の永久固定、Rejected後のItem訂正維持を採用した。[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)でGoogle Provider・招待相手の事前登録・コード共有方式を採用した。具体Context間Port／lock順／冪等契約、Projection、本人性の実接続・Session・コードLifecycle／保存は後続設計で解消する。
+1. [ADR #24](../adr/shared-expense-domain-boundaries.md)で3 ContextとState modelの基本方針を条件付き採用した。Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可は[ADR #35](../adr/group-management-consistency-boundary.md)と[ADR #36](../adr/group-management-command-authorization.md)、Invitation lifecycleと再参加Participant寿命は[ADR #52](../adr/group-invitation-and-rejoin.md)、Snapshot保護・保持の条件C1は[ADR #55](../adr/snapshot-revision-security-and-retention.md)で採用・充足した。[ADR #152](../adr/expense-settlement-consistency-boundary.md)でERの個別Group Expense、Settlement Caseと不変Revision、予約／精算更新の同期原子的commitを採用した。[ADR #170](../adr/receipt-category-consistency-boundary.md)でERのReceipt Root、個別Category Root、1Bundleと対応Expenseの共通原子的commitを採用した。[ADR #179](../adr/receipt-bundle-edit-and-snapshot-lock.md)でBundleのUploader専用編集、Snapshot初選択後の永久固定、Rejected後のItem訂正維持を採用した。[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)でGoogle Provider・招待相手の事前登録・コード共有方式を採用した。手入力支出の登録と参照の具体Port／lock順／冪等契約は[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)で採用した。精算の予約、Receipt、close fenceの具体Context間Port／lock順／冪等契約、Projection、本人性の実接続・Session・コードLifecycle／保存は後続設計で解消する。
 2. 旧「Transaction限定Event Sourcing／日付境界Archive」のProposalを現行仕様として扱わない。ADR #24とADR #55の承認範囲を優先する。
 3. 未移行または未確認のDecisionに依存するTaskは、GitHub上に根拠が揃うまでBlockedにする。
 
@@ -293,6 +294,6 @@
 
 - 2人限定・個人用家計・単一Payer／Payeeの旧記述は現行Ruleとして使用しない。
 - RepositoryのREADME、AGENTS、engineering docsは2026-08-23の共有割り勘Scopeへ同期済み。旧語はDeprecatedな前提を説明する場合だけ使用する。
-- 旧Issue #9で確認されたDomain Ruleはこの文書へ統合した。3 Contextと保存の基本方針はADR #24、Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可はADR #35／#36、Invitation lifecycleと再参加Participant寿命はADR #52、保存保護・RetentionとSnapshot保護条件C1はADR #55に従う。ERの個別Group ExpenseとSettlement Caseの境界、予約／精算更新の原子性はADR #152に従う。Receipt Root／個別Category RootとBundle登録原子性は[ADR #170](../adr/receipt-category-consistency-boundary.md)に従う。Google Provider・登録済み宛先へのコード共有招待は[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)に従う。具体Port、Persistence実装・保護Record種別、本人性の実接続・Session・コードLifecycle／保存、Context間認可、Projectionは依存実装前に対象Taskで確定する。
+- 旧Issue #9で確認されたDomain Ruleはこの文書へ統合した。3 Contextと保存の基本方針はADR #24、Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可はADR #35／#36、Invitation lifecycleと再参加Participant寿命はADR #52、保存保護・RetentionとSnapshot保護条件C1はADR #55に従う。ERの個別Group ExpenseとSettlement Caseの境界、予約／精算更新の原子性はADR #152に従う。Receipt Root／個別Category RootとBundle登録原子性は[ADR #170](../adr/receipt-category-consistency-boundary.md)に従う。Google Provider・登録済み宛先へのコード共有招待は[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)に従う。手入力支出の登録と参照のPort、保護する項目、Context間認可は[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)に従う。それ以外の具体Port、Persistence実装・保護Record種別、本人性の実接続・Session・コードLifecycle／保存、Context間認可、Projectionは依存実装前に対象Taskで確定する。
 - 作業の管理先はPrivate GitHub Project #9とIssue。管理先の切替は未確定の業務設計Gateを解消しない。
 - Conflictを実装で吸収しない。
