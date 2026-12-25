@@ -260,6 +260,145 @@ test('結果不明の後にやめると、入力を残して可能性を伝え�
   await expect(items(page)).toHaveCount(1);
 });
 
+test('結果不明の間のEscapeは、送信中に何度押した後でも、編集へ戻すだけで入力を失わない', async ({
+  page,
+  control,
+  browser,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const recipient = await signInRecipient(browser, control);
+  const code = await issueCode(recipient);
+  await openOverview(page, groupId);
+  const { entries, loads } = record(page);
+  await openEntry(page);
+  await input(page).fill(code);
+  // Browserは、続けて押されたEscapeの一部で、止められない`cancel`と`close`を1回の操作で両方出す。
+  // どの回でそうなるかは押した回数で変わるので、回数を変えて確かめる。
+  for (const presses of [0, 1, 2, 3]) {
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await interceptOnce(page, operation, async (route) => {
+      await held;
+      await route.abort();
+    });
+    await expect(button(page, '招待する')).toBeEnabled();
+    await button(page, '招待する').click();
+    await expect.poll(() => entries.length).toBe(presses + 1);
+    for (let n = 0; n < presses; n++) {
+      await page.keyboard.press('Escape');
+      await expect(dialog(page)).toBeVisible();
+    }
+    release();
+    await expect(button(page, 'もう一度試す')).toBeFocused();
+    await page.keyboard.press('Escape');
+    // Cancelの後の取り直しまで終わっても、dialogと入力が残っている。
+    await expect.poll(() => loads.length).toBe(1 + (presses + 1) * 2);
+    await expect(alert(page)).toContainText(
+      '招待がすでに作成されている可能性があります。',
+    );
+    await expect(input(page)).toBeEditable();
+    await expect(input(page)).toBeFocused();
+    await expect(input(page)).toHaveValue(code);
+  }
+});
+
+test('結果不明の案内の後に取り消せば取消の結果を示し、次のコード入力で案内を消す', async ({
+  page,
+  control,
+  browser,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const recipient = await signInRecipient(browser, control);
+  const target = await invite(page, recipient, groupId);
+  const code = await issueCode(recipient);
+  await openOverview(page, groupId);
+  await interceptOnce(page, operation, (route) => route.abort());
+  await openEntry(page);
+  await enter(page, code);
+  await button(page, 'やめる').click();
+  await button(page, 'やめる').click();
+  await expect(notice(page)).toContainText(
+    '招待がすでに作成されている可能性があります。',
+  );
+  await item(page, target)
+    .getByRole('button', { name: /招待を取り消す/ })
+    .click();
+  await expect(notice(page)).toHaveText('');
+  await dialog(page)
+    .getByRole('button', { name: '招待を取り消す', exact: true })
+    .click();
+  await expect(notice(page)).toHaveText('招待を取り消しました。');
+  await openEntry(page);
+  await expect(notice(page)).toHaveText('');
+});
+
+test('画面を離れると（pagehide・別画面への移動）入力を消し、後から届いた結果も戻しても再表示しない', async ({
+  page,
+  control,
+  browser,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const recipient = await signInRecipient(browser, control);
+  const code = await issueCode(recipient);
+  await page.goto('/groups');
+  await page.locator(`a[href="/groups/${groupId}"]`).click();
+  await expect(heading(page)).toHaveText('グループの概要');
+  const transit = (type: 'pagehide' | 'pageshow') =>
+    page.evaluate(
+      (name) =>
+        window.dispatchEvent(
+          new PageTransitionEvent(name, { persisted: true }),
+        ),
+      type,
+    );
+  await openEntry(page);
+  await input(page).fill(code);
+  await transit('pagehide');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(notice(page)).toHaveText('');
+  expect(await page.content()).not.toContain(code);
+
+  // 入力したままBrowserの「戻る」「進む」で移動しても、入力は再び出ない。
+  await openEntry(page);
+  await input(page).fill(code);
+  await page.goBack();
+  await expect(heading(page)).toHaveText('自分のグループ');
+  await page.goForward();
+  await expect(heading(page)).toHaveText('グループの概要');
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await page.content()).not.toContain(code);
+
+  // 送信中に離れたら、届いた成功を表示せず、戻ったときに一覧を取り直す。
+  const { entries } = record(page);
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await interceptOnce(page, operation, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openEntry(page);
+  await enter(page, code);
+  await expect.poll(() => entries.length).toBe(1);
+  await transit('pagehide');
+  await expect(dialog(page)).toHaveCount(0);
+  const late = page.waitForResponse(
+    (response) =>
+      (
+        response.request().postDataJSON() as {
+          operationName?: string;
+        } | null
+      )?.operationName === operation,
+  );
+  release();
+  expect(await (await late).json()).not.toHaveProperty('errors');
+  await expect(notice(page)).toContainText(
+    '招待がすでに作成されている可能性があります。',
+  );
+  await expect(items(page)).toHaveCount(0);
+  await transit('pageshow');
+  await expect(items(page)).toHaveCount(1);
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await page.content()).not.toContain(code);
+});
+
 test('競合ではコードを残して最新の版で送り直せ、使用済みのコードでは理由を区別せずに案内する', async ({
   page,
   control,

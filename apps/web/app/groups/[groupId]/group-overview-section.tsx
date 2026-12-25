@@ -66,7 +66,16 @@ export function GroupOverviewSection(
     };
   }, [codeEntry]);
   useEffect(() => {
-    if (outdated.has(props.initial.groupId)) void controller.revalidate();
+    const revalidate = () => {
+      if (outdated.has(props.initial.groupId)) void controller.revalidate();
+    };
+    // 送信中に離れると結果を捨てるので、bfcacheから戻ったときも一覧を取り直す。
+    const show = (event: PageTransitionEvent) => {
+      if (event.persisted) revalidate();
+    };
+    revalidate();
+    window.addEventListener('pageshow', show);
+    return () => window.removeEventListener('pageshow', show);
   }, [controller, props.initial.groupId]);
   const { overview } = state;
   const gone = overview === null;

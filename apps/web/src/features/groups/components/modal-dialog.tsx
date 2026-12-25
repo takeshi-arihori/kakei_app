@@ -31,11 +31,13 @@ export function ModalDialog(
       aria-busy={busy}
       onCancel={(event) => {
         // Escape。閉じるかどうかは状態で決める。送信中は閉じない。
+        // Browserは、続けて押されたEscapeを止めさせずに閉じることがある。その場合は続く`close`だけで1回扱う。
+        if (!event.cancelable) return;
         event.preventDefault();
         onDismiss();
       }}
       onClose={() => {
-        // Browserは、続けて押されたEscapeを止めさせずに閉じることがある。送信中なら開き直す。
+        // 止められないEscapeで閉じられた。送信中なら開き直す。
         if (busy) ref.current?.showModal();
         else onDismiss();
       }}
