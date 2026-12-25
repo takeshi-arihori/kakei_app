@@ -97,6 +97,26 @@ describe('Server ComponentからのServer間Query', () => {
     },
   );
 
+  it('変数があればBodyのvariablesだけに入れ、なければ付けない', async () => {
+    const fetcher = ok();
+    await sendServerGraphQL(
+      session,
+      { ...request, variables: { groupId: 'synthetic' } },
+      read,
+      { mode: 'development', fetcher },
+    );
+    await sendServerGraphQL(session, request, read, {
+      mode: 'development',
+      fetcher,
+    });
+    const bodies = fetcher.mock.calls.map(
+      ([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>,
+    );
+    expect(bodies[0]).toMatchObject({ variables: { groupId: 'synthetic' } });
+    expect(bodies[0].query).toBe(request.document);
+    expect(bodies[1]).not.toHaveProperty('variables');
+  });
+
   it('接続障害を診断なしの取得不能にする', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
