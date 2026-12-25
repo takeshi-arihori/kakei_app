@@ -19,7 +19,7 @@ const render = (items: MyGroupSummary[], hasMore = false) =>
   );
 
 describe('自分のグループ一覧の表示', () => {
-  it('各行に状態・役割・参加人数・作成日時・参加日時をAsia/Tokyoの文字で示し、Linkにしない', () => {
+  it('各行に状態・役割・参加人数・作成日時・参加日時をAsia/Tokyoの文字で示し、見出しを概要へのLinkにする', () => {
     const html = render([
       active,
       {
@@ -50,9 +50,13 @@ describe('自分のグループ一覧の表示', () => {
     expect(html).toContain(
       '<time dateTime="2026-11-21T00:30:00.000Z">2026/11/21 09:30</time>',
     );
-    expect(html).not.toContain('<a');
     expect(html).not.toContain('削除できる日時');
-    expect(html).not.toContain('synthetic-group');
+    expect(html).toContain(
+      '<h3><a href="/groups/synthetic-group-1"><time dateTime="2026-11-20T01:02:03.004Z">2026/11/20 10:02</time>に作成</a></h3>',
+    );
+    expect(html).toContain('<a href="/groups/synthetic-group-2">');
+    // IDはLink先にだけ使い、文字としては見せない。
+    expect(html.replace(/<[^>]*>/g, '')).not.toContain('synthetic-group');
   });
 
   it('Archivedは削除できる日時を示し、終了取消中を区別する', () => {
