@@ -131,14 +131,19 @@ try {
         if (
           !record(body) ||
           typeof body.nonce !== 'string' ||
-          !/^[A-Za-z0-9_-]{43}$/.test(body.nonce)
+          !/^[A-Za-z0-9_-]{43}$/.test(body.nonce) ||
+          (body.user !== undefined && body.user !== 'recipient')
         )
           throw new Error();
         const now = Math.floor(Date.now() / 1000);
         const payload = {
           iss: 'https://accounts.google.com',
           aud: env.GOOGLE_CLIENT_ID,
-          sub: 'synthetic-219-browser-subject',
+          // 既定の利用者とは別の、招待の宛先になる合成利用者を選べる。
+          sub:
+            body.user === 'recipient'
+              ? 'synthetic-362-browser-recipient'
+              : 'synthetic-219-browser-subject',
           nonce: body.mode === 'bad-nonce' ? 'wrong' : body.nonce,
           iat: now - 1,
           exp: now + 3600,
