@@ -43,8 +43,9 @@ export interface ExpenseRegistrationMembershipPort<BorrowedQuery> {
   /**
    * 索引の照会に使うdigestなどを、業務接続を取る前に用意する。鍵の処理を待つ間に接続を占有しない。
    * @param input 対象のGroupと、認証で確立した操作者。
-   * @returns Transactionの中で1回だけ使う在籍確認。
-   * @throws Error 鍵などの障害。
+   * @returns Transactionの中で1回だけ使う在籍確認。Groupが不在でも例外にせず、`confirm`が
+   *   `NotAvailable`を返す。例外にすると、Groupの有無が利用者に分かる。
+   * @throws Error Groupの有無によらない、鍵などの障害。
    */
   prepare(
     input: Readonly<{

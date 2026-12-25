@@ -281,6 +281,7 @@ export class RegisterManualExpenseService<BorrowedQuery> {
   /**
    * 割合の対象が、確認したActive参加者の全員と過不足なく一致するかを調べる。
    * @returns 確認した参加順を付けた割合。一致しなければ`null`。
+   * @throws Error 確認の結果が1〜4人でないか、重複している。利用者の競合ではなくPortの契約違反である。
    */
   private matchParticipants(
     operation: ExpenseRegistrationOperation,
@@ -289,8 +290,12 @@ export class RegisterManualExpenseService<BorrowedQuery> {
     const confirmed = new Map<string, ExpenseRegistrationParticipant>(
       confirmation.participants.map((p) => [p.participantId, p]),
     );
-    if (confirmed.size !== confirmation.participants.length) {
-      throw new Error('Confirmed participants must be unique');
+    if (
+      confirmed.size !== confirmation.participants.length ||
+      confirmed.size < 1 ||
+      confirmed.size > 4
+    ) {
+      throw new Error('Confirmed participants must be 1 to 4 and unique');
     }
     const { allocations } = operation.content;
     if (allocations.length !== confirmed.size) return null;

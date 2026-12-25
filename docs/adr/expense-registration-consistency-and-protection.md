@@ -37,6 +37,7 @@
 | 参照 | `NotAvailable` | 閲覧できない。理由は返さない |
 
 - 障害と版の不一致は結果にせず、例外とする。ERはTransaction全体をrollbackし、`SERVICE_UNAVAILABLE`にする。
+- 不在のGroupは障害にしない。在籍確認の準備も再送の照合も例外にせず、再送は記録なし、在籍確認は`NotAvailable`として進める。鍵がないことなどを障害として返すと、Groupの有無が利用者に分かるためである。支出をまだ登録していないGroupも、再送は記録なしとする。
 - 索引の行があるのに再認可が否なら、GMが`groupId`だけをAlertし、結果は`NotAvailable`にする。
 - GMは再送を知らない。再送の照合はERだけが行う。
 

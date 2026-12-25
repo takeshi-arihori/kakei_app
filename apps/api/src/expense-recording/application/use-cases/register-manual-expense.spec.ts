@@ -239,6 +239,41 @@ describe('RegisterManualExpenseService', () => {
       ).toEqual([0, 1001]);
     });
 
+    it.each([
+      ['1人', [100]],
+      ['4人', [40, 30, 20, 10]],
+    ])('参加者が%sのGroupでも登録できる', async (_name, percentages) => {
+      const ids = percentages.map((_, index) => `participant-${index + 1}`);
+      const { service, saved } = setup({ membership: confirmed(...ids) });
+
+      await service.register(
+        command({
+          amount: 1000,
+          payerParticipantId: 'participant-1',
+          allocations: percentages.map((percentage, index) => ({
+            participantId: ids[index],
+            percentage,
+          })),
+        }),
+      );
+
+      expect(
+        saved[0].expense
+          .snapshot()
+          .allocations.map((a) => [
+            a.participantId,
+            a.joinOrder,
+            a.burden.amount,
+          ]),
+      ).toEqual(
+        percentages.map((percentage, index) => [
+          ids[index],
+          index + 1,
+          percentage * 10,
+        ]),
+      );
+    });
+
     it('入力検査の後、再送・在籍・再送の順に確かめてから時刻とIDを決めて保存する', async () => {
       const { service, calls } = setup();
 
@@ -639,6 +674,11 @@ describe('RegisterManualExpenseService', () => {
       [
         '参加者が重複した在籍確認の結果',
         { membership: confirmed('participant-1', 'participant-1') },
+      ],
+      ['参加者がいない在籍確認の結果', { membership: confirmed() }],
+      [
+        '参加者が5人の在籍確認の結果',
+        { membership: confirmed('p1', 'p2', 'p3', 'p4', 'p5') },
       ],
     ])(
       '%sで失敗したら、再実行せず原因を含まないUNAVAILABLEにする',

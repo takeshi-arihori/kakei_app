@@ -113,6 +113,8 @@ export type ExpenseRegistrationOutcome<Result> =
 export interface ExpenseRegistrationStore<BorrowedQuery> {
   /**
    * 操作のdigestを用意してからTransactionを1つ開き、`decide`の決定どおりに終える。
+   * 不在のGroupや、まだ鍵のないGroupは障害にせず、`findReplay`が`Missing`を返す。例外にすると、
+   * 在籍確認へ進まず、Groupの有無が利用者に分かる。
    * @param operation 再送照合と保存の両方を束縛する操作。
    * @param decide Transactionの中で1回だけ呼ぶ判断。例外を投げたら全体をrollbackし、例外で終える。
    * @returns 決定どおりに終えた結果、またはlocatorの一意制約で負けたこと。
