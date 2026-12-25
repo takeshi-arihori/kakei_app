@@ -62,6 +62,14 @@ A2は[正式Task #213](https://github.com/takeshi-arihori/kakei_app/issues/213)�
 
 [ADR #152](../adr/expense-settlement-consistency-boundary.md)の承認に基づき、[Task #154](https://github.com/takeshi-arihori/kakei_app/issues/154)は手入力支出の登録時固定factsと整数配賦の内部Domainを個別Ready評価した。現在GroupのActive／Actor本人性／Closing fenceは後続Applicationの責務であり、factoryを公開登録Use Caseとして使わない。Case／Port／Persistence／公開APIの後続Taskは具体契約とSecurity・運用Gateを別に満たす。本ADRはReceipt／Categoryや本番認証の採用、本番Protectionの有効化を意味しない。
 
+## 手入力支出の登録と一覧の公開契約（2026-12-25）
+
+[Epic #380](https://github.com/takeshi-arihori/kakei_app/issues/380)の[ADR](../adr/manual-expense-public-contract.md)は2026-12-25のOwner会話承認によりAcceptedである。手入力支出の登録と一覧の公開契約、任意の内容、参加者の表示、閲覧範囲と並び、公開Error、画面の配置を決めた。実装は#381〜#391で行い、公開は開発Compositionに限る。次のGateは残る。
+
+- 精算前の手入力支出の訂正・取消の権限と対象は未決である。精算を公開する前に決める。
+- 参加者の表示名、退出した本人による支出の参照は、このEpicの対象外とする。
+- 支出の登録と一覧のSecurity auditとRate limitは、Production Security GateとProduction Gateで必ず再評価する。
+
 
 ## Receipt／Category境界の部分解決（2026-10-02）
 
