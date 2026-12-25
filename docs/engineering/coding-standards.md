@@ -29,7 +29,7 @@
 - ApplicationはDomainとPortへ依存する。
 - DomainはFrameworkとInfrastructureへ依存しない。
 - Infrastructureは内側が定義したPortを実装する。
-- Context間でEntity、Repository、Prisma Tableを直接参照しない。
+- Context間でEntity、Repository、DBのTableを直接参照しない。
 - WebとAPIの共有は生成GraphQL契約に限定し、Backend Domain Codeを共有しない。
 - DTOはData運搬に限定し、重要な業務Ruleを持たせない。
 

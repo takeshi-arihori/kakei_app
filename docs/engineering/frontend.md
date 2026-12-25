@@ -18,7 +18,7 @@ Frontendが担当しない:
 - Domain Invariant、認可の最終判断、DB Access
 - Split Allocation、Participant Balance、Payment Instruction、月次Category集計の正本計算
 - SessionやTokenの独自保存・発行
-- Prisma Model、Backend Aggregate、Backend Domain Serviceの共有
+- DBの行型、Backend Aggregate、Backend Domain Serviceの共有
 - GraphQL Response型の手書き
 
 Client側で同じRuleを入力支援として計算する場合も、Server側を正本とし、結果不一致を扱えるUIにする。

@@ -4,7 +4,7 @@ Domain Modelなどの正式な図は[図の管理ルール](diagram-governance.m
 
 ## 目的とKnowledge State
 
-DDDは、共有割り勘の業務RuleをDB、Prisma、GraphQL、Honoの都合ではなく、ユビキタス言語とDomain Modelで表現するために使う。EntityやRepositoryを置くこと自体を目的にしない。
+DDDは、共有割り勘の業務RuleをDB、GraphQL、Honoの都合ではなく、ユビキタス言語とDomain Modelで表現するために使う。EntityやRepositoryを置くこと自体を目的にしない。
 
 この文書は実装時の設計ルールであり、業務仕様の正本ではない。業務概念と不変条件は[現行Product Scope・業務モデル](../product/current-model.md)のConfirmed Decisionsを正本とする。
 
@@ -90,7 +90,7 @@ MoneyはJPYの1円単位整数で扱う。割合計算へfloating pointを使わ
 
 - Lifecycleを通じた同一性を追跡する業務概念へ使う。
 - IDだけのData Holderにせず、状態変更を業務語彙の振る舞いとして表す。
-- Prisma ModelやGraphQL TypeをEntityとして再利用しない。
+- DBの行型やGraphQL TypeをEntityとして再利用しない。
 - 現行仕様にConceptがあることだけでEntityまたはAggregateへ確定しない。
 
 ### Aggregate候補
