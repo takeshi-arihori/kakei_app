@@ -186,6 +186,57 @@ test('参加した招待は、別の画面から「戻る」で戻っても再�
   await expect(heading(recipient)).toHaveText('招待');
   await expect(region(recipient)).toContainText('届いている招待はありません。');
   await expect(items(recipient)).toHaveCount(0);
+
+  // bfcacheから戻ったときも取り直す（復元そのものは、Eventを合成して代える）。
+  const { loads } = record(recipient);
+  await recipient.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    ),
+  );
+  await expect.poll(() => loads.length).toBe(1);
+  await recipient.context().close();
+});
+
+test('受諾の送信中に離れて戻っても、参加した招待を一覧に残さない', async ({
+  page: owner,
+  control,
+  browser,
+}) => {
+  const groupId = await ownGroup(owner, control);
+  const recipient = await signInRecipient(browser, control);
+  const target = await invite(owner, recipient, groupId);
+  await recipient.goto('/');
+  await recipient
+    .getByRole('link', { name: '招待コードの発行・届いた招待の確認' })
+    .click();
+  await expect(items(recipient)).toHaveCount(1);
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  // APIでは参加が済み、応答だけがまだ届いていない間に画面を離れる。
+  await interceptOnce(recipient, 'AcceptInvitation', async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await accept(recipient, target);
+  await expect
+    .poll(async () => {
+      const { group } = await send<{
+        group: { activeParticipantCount: number };
+      }>(
+        owner,
+        'query ($groupId: ID!) { group(groupId: $groupId) { activeParticipantCount } }',
+        { groupId },
+      );
+      return group.activeParticipantCount;
+    })
+    .toBe(2);
+  await recipient.goBack();
+  await expect(recipient).toHaveURL('/');
+  await recipient.goForward();
+  await expect(heading(recipient)).toHaveText('招待');
+  await expect(region(recipient)).toContainText('届いている招待はありません。');
+  release();
   await recipient.context().close();
 });
 

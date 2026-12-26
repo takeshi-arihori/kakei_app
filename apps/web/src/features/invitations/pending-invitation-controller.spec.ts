@@ -343,8 +343,8 @@ describe('本人の受諾Controller', () => {
     });
   });
 
-  it('一覧が古くなったことを取り直しの前に伝え、送っていなければ伝えない', async () => {
-    const { controller, dependencies, load } = setup(
+  it('一覧が古くなることを受諾を送る前に伝え、送っていなければ伝えない', async () => {
+    const { controller, dependencies, accept } = setup(
       [unavailable],
       [],
       [{ status: 'unavailable' }],
@@ -353,9 +353,8 @@ describe('本人の受諾Controller', () => {
     await controller.submit();
     expect(dependencies.onOutdated).not.toHaveBeenCalled();
     await controller.submit();
-    expect(dependencies.onOutdated).toHaveBeenCalledTimes(1);
     expect(dependencies.onOutdated.mock.invocationCallOrder[0]).toBeLessThan(
-      load.mock.invocationCallOrder[0],
+      accept.mock.invocationCallOrder[0],
     );
   });
 

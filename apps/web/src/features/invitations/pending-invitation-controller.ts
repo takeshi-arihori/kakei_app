@@ -29,7 +29,7 @@ export interface PendingInvitationDependencies {
   readonly client: PendingInvitationClient;
   /** @returns 暗号学的乱数による小文字UUIDv4（`crypto.randomUUID()`）。 */
   readonly newOperationId: () => string;
-  /** Server Componentから受け取った一覧が古くなったことを伝える。同じ一覧で表示し直すときは`revalidate`を呼ぶ。 */
+  /** Server Componentから受け取った一覧が古くなることを、受諾を送る前と取り直す前に伝える。同じ一覧で表示し直すときは`revalidate`を呼ぶ。 */
   readonly onOutdated: () => void;
   /** ログイン画面へ移す。戻り先URLは渡さない。 */
   readonly onAuthenticationRequired: () => void;
@@ -105,11 +105,14 @@ export class PendingInvitationController {
     this.dispatch({ type: 'submitted' });
     const result = await sendWithSession(
       this.dependencies.inspectSession,
-      (csrfToken) =>
-        this.dependencies.client.accept(
+      (csrfToken) => {
+        // 応答を待つ間に画面を離れて戻っても、参加した招待を残さない。
+        this.dependencies.onOutdated();
+        return this.dependencies.client.accept(
           { ...dialog.target, operationId },
           csrfToken,
-        ),
+        );
+      },
     );
     switch (result.status) {
       case 'authentication-required':
