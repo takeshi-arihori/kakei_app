@@ -78,15 +78,21 @@ describe('招待の画面（Server Component）', () => {
     },
   );
 
-  it('招待コードだけ取得できなければ、コードの操作を出さずに一覧を使えるようにする', async () => {
-    loadMyRecipientCode.mockResolvedValue({ status: 'unavailable' });
+  it.each([
+    ['unavailable', '現在、招待コードの状態を取得できません。'],
+    ['rate-limited', '60秒ほど待ってから、ページを再読み込みしてください。'],
+  ] as const)(
+    '招待コードだけ取得できなければ（%s）、コードの操作を出さずに一覧を使えるようにする',
+    async (status, description) => {
+      loadMyRecipientCode.mockResolvedValue({ status });
 
-    const html = await render();
+      const html = await render();
 
-    expect(text(html)).toContain('現在、招待コードの状態を取得できません。');
-    expect(html).not.toContain('コードを発行</button>');
-    expect(html).toContain('参加する</button>');
-  });
+      expect(text(html)).toContain(description);
+      expect(html).not.toContain('コードを発行</button>');
+      expect(html).toContain('参加する</button>');
+    },
+  );
 
   it('一覧だけ取得できなければ、0件と示さずにコードを使えるようにする', async () => {
     loadMyPendingInvitations.mockResolvedValue({ status: 'unavailable' });
