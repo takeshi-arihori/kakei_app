@@ -9,7 +9,7 @@
 
 ## テーブル図
 
-- [全テーブル](tables/kakei-app-tables.drawio): 「認証系」と「Group Management」の2ページ。Migration 0001〜0014を反映した閲覧用の図で、正本は[認証](../../apps/api/migrations/authentication/)と[Group Management](../../apps/api/migrations/group-management/)のSQL。GitHubでは描画されないので、draw.ioのアプリで開く。
+- [全テーブル](tables/kakei-app-tables.drawio): 「認証系」「Group Management」「Expense Recording」の3ページ。Migration 0001〜0015を反映した閲覧用の図で、正本は[認証](../../apps/api/migrations/authentication/)、[Group Management](../../apps/api/migrations/group-management/)、[Expense Recording](../../apps/api/migrations/expense-recording/)のSQL。GitHubでは描画されないので、draw.ioのアプリで開く。
 
 ## Template
 

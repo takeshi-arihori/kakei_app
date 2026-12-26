@@ -1,0 +1,262 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+import { Client } from 'pg';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
+
+import { EXPENSE_OPERATION_DIGEST_KEY_VERSION } from '../src/expense-recording/infrastructure/expense-operation-digest.js';
+import {
+  MigrationChecksumMismatch,
+  applySqlMigrations,
+  type SqlMigration,
+} from '../src/group-management/infrastructure/postgres/sql-migration.js';
+
+const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ??
+  'postgresql://kakei:kakei_local_password@localhost:5432/kakei_test';
+
+const readMigration = (file: string): Promise<string> =>
+  readFile(
+    resolve(import.meta.dirname, '../migrations/expense-recording', file),
+    'utf8',
+  );
+
+const loadMigration = async (): Promise<SqlMigration> => ({
+  version: 15,
+  name: 'expense-recording-storage',
+  sql: await readMigration('0015_expense_recording_storage.sql'),
+});
+
+const groupA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const groupB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const expense1 = '11111111-1111-4111-8111-111111111111';
+const expense2 = '22222222-2222-4222-8222-222222222222';
+const digest = (value: number, length = 32) => Buffer.alloc(length, value);
+
+describe('Expense Recording schema migration', () => {
+  const client = new Client({ connectionString: TEST_DATABASE_URL });
+  let schemaSequence = 0;
+  let schemaName = '';
+
+  const insert = (table: string, row: Record<string, unknown>) =>
+    client.query(
+      `INSERT INTO ${table} (${Object.keys(row).join(', ')})
+       VALUES (${Object.keys(row)
+         .map((_, index) => `$${index + 1}`)
+         .join(', ')})`,
+      Object.values(row),
+    );
+  const insertExpense = (override: Record<string, unknown> = {}) =>
+    insert('expense_aggregate_record', {
+      expense_id: expense1,
+      group_id: groupA,
+      aggregate_version: 1,
+      envelope_version: 1,
+      algorithm_id: 'AES-256-GCM',
+      schema_version: 1,
+      key_version: 'key.v1',
+      ciphertext: Buffer.from([1]),
+      nonce: Buffer.alloc(12),
+      authentication_tag: Buffer.alloc(16),
+      created_at: '2026-12-26T00:00:00.000Z',
+      ...override,
+    });
+  const insertLocator = (override: Record<string, unknown> = {}) =>
+    insert('expense_operation_locator', {
+      group_id: groupA,
+      locator_digest: digest(1),
+      request_fingerprint: digest(2),
+      digest_key_version: EXPENSE_OPERATION_DIGEST_KEY_VERSION,
+      expense_id: expense1,
+      ...override,
+    });
+  const count = async (table: string): Promise<number> =>
+    (
+      await client.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM ${table}`,
+      )
+    ).rows[0].count;
+  const tableNames = async (): Promise<string[]> =>
+    (
+      await client.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables
+         WHERE table_schema = current_schema() ORDER BY table_name`,
+      )
+    ).rows.map(({ table_name }) => table_name);
+
+  beforeAll(async () => {
+    await client.connect();
+  });
+
+  beforeEach(async () => {
+    schemaName = `test_issue_398_${process.pid}_${schemaSequence++}`;
+    await client.query(`CREATE SCHEMA ${schemaName}`);
+    await client.query(`SET search_path TO ${schemaName}`);
+    await applySqlMigrations(client, [await loadMigration()]);
+  });
+
+  afterEach(async () => {
+    await client.query('SET search_path TO public');
+    await client.query(`DROP SCHEMA IF EXISTS ${schemaName} CASCADE`);
+  });
+
+  afterAll(async () => {
+    await client.end();
+  });
+
+  it('他Contextの表なしで適用でき、再実行をskipし、内容の変更を拒否する', async () => {
+    const migration = await loadMigration();
+
+    expect(await tableNames()).toEqual([
+      'app_schema_migrations',
+      'expense_aggregate_record',
+      'expense_operation_locator',
+    ]);
+    expect(await applySqlMigrations(client, [migration])).toEqual({
+      appliedVersions: [],
+      skippedVersions: [15],
+    });
+    await expect(
+      applySqlMigrations(client, [
+        { ...migration, sql: `${migration.sql}\n-- changed` },
+      ]),
+    ).rejects.toBeInstanceOf(MigrationChecksumMismatch);
+  });
+
+  it('平文の列をADR-1 §3の項目へ限定する', async () => {
+    const columns = await client.query<{ name: string; nullable: string }>(`
+      SELECT table_name || '.' || column_name AS name, is_nullable AS nullable
+      FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name LIKE 'expense_%'
+      ORDER BY table_name, ordinal_position
+    `);
+
+    expect(columns.rows.map(({ name }) => name)).toEqual([
+      'expense_aggregate_record.expense_id',
+      'expense_aggregate_record.group_id',
+      'expense_aggregate_record.aggregate_version',
+      'expense_aggregate_record.envelope_version',
+      'expense_aggregate_record.algorithm_id',
+      'expense_aggregate_record.schema_version',
+      'expense_aggregate_record.key_version',
+      'expense_aggregate_record.ciphertext',
+      'expense_aggregate_record.nonce',
+      'expense_aggregate_record.authentication_tag',
+      'expense_aggregate_record.created_at',
+      'expense_operation_locator.group_id',
+      'expense_operation_locator.locator_digest',
+      'expense_operation_locator.request_fingerprint',
+      'expense_operation_locator.digest_key_version',
+      'expense_operation_locator.expense_id',
+    ]);
+    expect(columns.rows.every(({ nullable }) => nullable === 'NO')).toBe(true);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['版0', { aggregate_version: 0 }],
+    ['Envelope版0', { envelope_version: 0 }],
+    ['別のalgorithm', { algorithm_id: 'AES-128-GCM' }],
+    ['schema版0', { schema_version: 0 }],
+    ['空の鍵版', { key_version: '' }],
+    ['空の暗号文', { ciphertext: Buffer.alloc(0) }],
+    ['11 byteのNonce', { nonce: Buffer.alloc(11) }],
+    ['13 byteのNonce', { nonce: Buffer.alloc(13) }],
+    ['15 byteのTag', { authentication_tag: Buffer.alloc(15) }],
+    ['17 byteのTag', { authentication_tag: Buffer.alloc(17) }],
+  ])('支出の表は%sを拒否する', async (_name, override) => {
+    await expect(insertExpense(override)).rejects.toMatchObject({
+      code: '23514',
+    });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['31 byteのlocator', { locator_digest: digest(1, 31) }],
+    ['33 byteのlocator', { locator_digest: digest(1, 33) }],
+    ['31 byteのfingerprint', { request_fingerprint: digest(2, 31) }],
+    ['33 byteのfingerprint', { request_fingerprint: digest(2, 33) }],
+    ['知らない鍵版', { digest_key_version: 'expense-operation-v2' }],
+  ])('再送照合の表は%sを拒否する', async (_name, override) => {
+    await insertExpense();
+
+    await expect(insertLocator(override)).rejects.toMatchObject({
+      code: '23514',
+    });
+  });
+
+  it('同じGroupの同じlocatorを1行だけに限り、別のGroupとは衝突しない', async () => {
+    await insertExpense();
+    await insertExpense({ expense_id: expense2 });
+    await insertLocator();
+
+    await expect(insertLocator({ expense_id: expense2 })).rejects.toMatchObject(
+      {
+        code: '23505',
+        constraint: 'expense_operation_locator_pkey',
+      },
+    );
+
+    const otherGroupExpense = '33333333-3333-4333-8333-333333333333';
+    await insertExpense({ expense_id: otherGroupExpense, group_id: groupB });
+    await insertLocator({ group_id: groupB, expense_id: otherGroupExpense });
+    expect(await count('expense_operation_locator')).toBe(2);
+  });
+
+  it('1つの支出に2つ目のlocatorを対応させない', async () => {
+    await insertExpense();
+    await insertLocator();
+
+    await expect(
+      insertLocator({ locator_digest: digest(3) }),
+    ).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'expense_operation_locator_expense_id_key',
+    });
+  });
+
+  it('locatorは同じGroupに実在する支出だけを指し、支出と一緒に消える', async () => {
+    await expect(insertLocator()).rejects.toMatchObject({ code: '23503' });
+    await insertExpense();
+    await expect(insertLocator({ group_id: groupB })).rejects.toMatchObject({
+      code: '23503',
+    });
+    await insertLocator();
+
+    await client.query('DELETE FROM expense_aggregate_record');
+    expect(await count('expense_operation_locator')).toBe(0);
+  });
+
+  it('Downは支出が1件でもあれば何も消さず、空のときだけ戻す', async () => {
+    const down = await readMigration('0015_expense_recording_storage.down.sql');
+    const runDown = async () => {
+      await client.query('BEGIN');
+      try {
+        await client.query(down);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    };
+    await insertExpense();
+    await insertLocator();
+
+    await expect(runDown()).rejects.toThrow(
+      'expense storage down migration requires an empty schema',
+    );
+    expect(await count('expense_aggregate_record')).toBe(1);
+    expect(await count('expense_operation_locator')).toBe(1);
+
+    await client.query('DELETE FROM expense_aggregate_record');
+    await runDown();
+    expect(await tableNames()).toEqual(['app_schema_migrations']);
+    expect(await count('app_schema_migrations')).toBe(0);
+  });
+});
