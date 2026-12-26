@@ -73,7 +73,7 @@
 4. 同じ条件で索引を再照合する。消えていれば退出・Archive等との正常な競合として、復号せず、Alertもせずに`NotIndexed`にする。
 5. 既存の[共通Reader](group-read-repository.ts)で復号し、固定した版・Policy版と一致することを確かめ、commitしてからGroupと固定版を返す。operation locatorは読まない。
 
-Transactionの所有（失敗時のrollbackと、rollbackにも失敗した接続の破棄）と保存行の版の読取は、[`context-index-candidate-read.ts`](context-index-candidate-read.ts)の`runIndexReadTransaction`と`storedVersion`を使う。手順1の照会値の準備（digestと鍵版の検証）と手順2・4の照会は、#359で取消と共通の[`group-actor-access-index.ts`](group-actor-access-index.ts)へ切り出した。access索引はGroup単位の用途鍵でGroupIdを入力に含むので、Context単位の射影索引の共通Helper（`readLockedIndexedGroups`）は使わない。対象者の再認可、Clock、要約はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../group-overview-integrity-alert.ts)が固定の種別`GroupOverviewDeniedIndexHit`と`groupId`だけをCompositionの通知先へ渡す（一覧の`MyGroupListDeniedIndexHit`と区別する）。鍵Port・接続・SQL・Lock・復号・版の不一致は`Unavailable`にしてrollbackする。Lock timeout等のTransaction設定は業務Poolを作るCompositionが持つ（開発Compositionへは#361で接続した）。Security auditは書かない（ADR 6A）。
+Transactionの所有（失敗時のrollbackと、rollbackにも失敗した接続の破棄）は、[`context-index-candidate-read.ts`](context-index-candidate-read.ts)の`runIndexReadTransaction`を使う。手順2〜5の読取（commitを除く）は、#383で支出のための在籍確認と共通の[`access-indexed-group-read.ts`](access-indexed-group-read.ts)へ切り出した。手順1の照会値の準備（digestと鍵版の検証）と手順2・4の照会は、#359で取消と共通の[`group-actor-access-index.ts`](group-actor-access-index.ts)へ切り出した。access索引はGroup単位の用途鍵でGroupIdを入力に含むので、Context単位の射影索引の共通Helper（`readLockedIndexedGroups`）は使わない。対象者の再認可、Clock、要約はApplicationが行う。索引行が残るのに否となったGroupは、[通知Adapter](../group-overview-integrity-alert.ts)が固定の種別`GroupOverviewDeniedIndexHit`と`groupId`だけをCompositionの通知先へ渡す（一覧の`MyGroupListDeniedIndexHit`と区別する）。鍵Port・接続・SQL・Lock・復号・版の不一致は`Unavailable`にしてrollbackする。Lock timeout等のTransaction設定は業務Poolを作るCompositionが持つ（開発Compositionへは#361で接続した）。Security auditは書かない（ADR 6A）。
 
 `test/group-overview-reader.integration.spec.ts`は実PostgreSQLで、索引miss（不在、非在籍、自分宛てのPendingだけ、退出済み、ArchivedのownerAtArchiveでない元参加者、別Groupの在籍者）での復号0と区別しない`NOT_FOUND`、missでは他接続のLockを待たないこと、Use Caseを通した7項目・保存済みの版・期限前のPendingだけの一覧（Closing・Archived・非Ownerは一覧なし）、2接続でのLock後の競合（退出・削除で復号0、Lock待ち後のcommit後の版と一覧、読取が先に固定したときの旧版と書込の待機）、索引の不整合時の通知、読取の前後で保存行と索引が変わらないこと、各障害の全体失敗と、読取とは別のSessionから見たLock解放を検証する。`group-overview-reader.spec.ts`は鍵の失敗・不正なdigestで接続を取らないこと、照会の順序、rollback失敗時の接続破棄を検証する。
 
@@ -122,6 +122,27 @@ proof世代/値とcodeId/宛先bindingは保護operation内だけに置き、平
 Unitは旧byte互換、新形式/未知field/版/用途/結果binding、Audit独立参照vectorと非同期Copy、偽Scope/能力非公開を確認する。実PGは実GM/既存AEAD/実registryを使い、保存/故障全rollback、非在籍decrypt0、現在Owner喪失・code行なし・旧proof再送、共通namespace/Unique/CAS、2接続のkey-state/Group Lock、結果不明後の明示照会、参照検査/削除を検証する。
 
 実PGでの認証ownerとコード消費Writerは合成であり、実Session本人性・実コード消費・両Context Auditの業務atomicityを保証しない。この#242 Suiteの境界と別に、[#243の内部Composition](../../../recipient-invitation-runtime.ts)と実Session/コード消費の統合Suiteを追加した。清掃/Restoreは#244/#245、公開契約は#246以降。具体鍵Provider、90日清掃、Backup/Restore、Ledger/Witness、退会、Ingress/監視と既存Production Gateは別途必要であり、通常mainへwireしない。開発（Dev）は#338で使い捨て開発Compositionだけへ接続した（清掃・Restoreは接続しない。[招待の開発Composition ADR](../../../../../../docs/adr/development-composition-recipient-invitation.md)）。
+
+
+## #383 支出のための在籍確認
+
+[`expense-membership-confirmation.ts`](expense-membership-confirmation.ts)が[支出登録の整合性と保護保存のADR](../../../../../../docs/adr/expense-registration-consistency-and-protection.md)§1のGroup Management側を実装する。登録用の`PostgresExpenseRegistrationMembership`と参照用の`PostgresExpenseViewingMembership`は、結果だけが違う。Expense Recordingの型はImportせず、登録用はExpense Recordingの`ExpenseRegistrationMembershipPort`と同じ形を持つ。両者をつなぐのはCompositionだけとする。
+
+1. `prepare`: 接続を取る前に、Group概要と同じGroup単位の用途鍵で操作者のdigestを求める。queryは受け取らない。鍵の失敗、空digest、不正な鍵版は例外にし、missと扱わない。
+2. `confirm`: 呼出し側が開いたTransactionの`GroupSqlQuery`だけを借り、[`access-indexed-group-read.ts`](access-indexed-group-read.ts)で索引照会 → Group行の`FOR SHARE` → 索引の再照合 → 復号と版の照合を行う。索引のmissとLock後の消滅は、復号せず`NotAvailable`にする。
+3. 固定した版のGroupで、Applicationの`judgeExpenseRegistration`／`judgeExpenseViewing`が判断する。
+
+呼出し側が守る条件:
+
+- 分離levelはREAD COMMITTEDとする。Lock待ちの間に確定した変更を、索引の再照合で読むためである。
+- `confirm`は1つのTransactionで1回だけ呼ぶ。GMの表への`SELECT`だけを行い、`BEGIN`・`COMMIT`・`ROLLBACK`・接続の解放をしない。Group行の共有Lockは、呼出し側のTransactionが終わるまで残る。
+- 例外（`ExpenseMembershipUnavailable`）ならTransaction全体をrollbackする。例外は入力・識別子・元の例外を持たない。Lock timeout等の設定は、Poolを作るCompositionが持つ。
+
+用途鍵のProviderは、不在のGroupにも同じようにdigestを返すこと。失敗させると`prepare`が障害になり、Groupの有無が利用者に分かる。
+
+索引行が残るのに操作者が閲覧の対象者でなければ、固定の種別`ExpenseMembershipDeniedIndexHit`と`groupId`だけを通知し、`NotAvailable`を返す。Closing中のActive参加者は索引に載るのが正しいので、登録を断っても通知しない。通知はTransactionとLockの中で待つので、通知先は短時間で終えること。通知先の失敗は障害にする。通知先の接続は#389のCompositionが行う。
+
+`test/expense-membership-confirmation.integration.spec.ts`は実PostgreSQLで、状態ごとの登録・参照の結果と復号の有無、missがLockを待たないこと、2接続での競合（先に確定した退出・削除・Closing開始・参加者の増加の反映、確認の後の退出とClosing開始が呼出し側のcommitまで待つこと、確認どうしが並行すること）、SELECTだけを発行しTransactionとLockを呼出し側に残すこと、索引の不整合の通知、各障害を検証する。支出の保存と合わせた原子性は#385で検証する。`expense-membership-confirmation.spec.ts`は準備の失敗、照会の順序、段階ごとの障害と例外の内容を検証する。
 
 
 ## 新規計画受付の契約Trace（#242）

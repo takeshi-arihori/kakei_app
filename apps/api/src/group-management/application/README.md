@@ -144,3 +144,13 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 ## #360 Group概要と招待取消の入力組立
 
 `use-case-inputs.ts`の`getGroupOverviewQueryFrom`と`cancelOwnerInvitationCommandFrom`は、認証leaseが与えたActorとClientの入力から、概要（#358）のQueryと取消（#359）のCommandをDomain Value Objectで組み立てる。IDのUUIDv4形式と期待版の範囲の公開検査は、[GraphQL Presentation](../presentation/graphql/README.md)が先に行う。`cancelOwnerInvitationCommandFrom`のCommandは公開経路専用の`OwnerInvitationCancellationService`へ渡し、内部Commandの`GroupCommandService.cancelInvitation`には使わない。
+
+## #383 支出のための在籍の判断
+
+[支出登録の整合性と保護保存のADR](../../../../../docs/adr/expense-registration-consistency-and-protection.md)§1のうち、Group Managementの判断を`expense-membership.ts`が行う。どちらも、Lockで固定した版のGroupと、認証で確立した操作者だけから決める純粋な関数である。
+
+- `judgeExpenseRegistration`: ActiveなGroupのActive参加者なら、Active参加者の全員の`participantId`と`joinOrder`を参加順に返す。
+- `judgeExpenseViewing`: Group概要と同じ対象者（`viewerParticipantOf`）なら、閲覧できる事実だけを返す。Closing中の参加者とArchivedの`ownerAtArchive`を含む。
+- それ以外は、理由を区別しない`NotAvailable`にする。
+
+結果の型は、Expense Recordingと共有せずここで宣言する。Lock、索引の照合、復号、不整合の通知は[保存Adapter](../infrastructure/postgres/README.md#383-支出のための在籍確認)が行う。
