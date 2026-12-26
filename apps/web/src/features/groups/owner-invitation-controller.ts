@@ -13,7 +13,7 @@ import {
   type OwnerInvitationEvent,
   type OwnerInvitationViewState,
 } from './owner-invitation-state';
-import { sendWithSession } from './session-mutation';
+import { sendWithSession } from '../authentication/session-mutation';
 
 /** Group概要画面が使う能力。画面組立だけが実体を渡し、Testは差し替える。 */
 export interface OwnerInvitationDependencies {

@@ -4,14 +4,15 @@ import type {
   GroupOverview,
   GroupPendingInvitation,
 } from '../graphql/group-overview-response';
-import { invitationReferenceNumber } from '../invitation-reference-number';
+import { invitationReferenceNumber } from '../../../shared/lib/invitation-reference-number';
 import type { OwnerInvitationViewState } from '../owner-invitation-state';
 import { CancelInvitationDialog } from './cancel-invitation-dialog';
 import {
   CodeEntryDialog,
   type CodeEntryDialogProps,
 } from './code-entry-dialog';
-import { GroupSummaryItems, Time } from './group-summary-items';
+import { Time } from '../../../shared/ui/primitives/time';
+import { GroupSummaryItems } from './group-summary-items';
 
 const messages: Readonly<Record<OwnerInvitationViewState['notice'], string>> = {
   none: '',
