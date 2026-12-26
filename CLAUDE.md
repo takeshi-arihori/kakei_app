@@ -37,7 +37,7 @@ pnpmモノレポ（`apps/web`=Next.js 16／React 19、`apps/api`=Hono＋GraphQL 
 APIは3つのBounded Context（`group-management`、`expense-recording`、`settlement`）と`shared`、Transport共通の`presentation/`で構成する。
 
 - 4層必須: `Presentation -> Application -> Domain <- Infrastructure`。DomainはHono／GraphQL／pg／Cloud SDKをImportしない。未利用Layerの空Directoryは作らない。
-- 現状: Group Managementはdomain／application／infrastructure(postgres)／presentation(graphql)。Expense RecordingはDomainと、手入力支出の登録のApplication（#384）、保存Schemaと再送照合用Digest（#398）、支出の暗号化と復号（#399。保存・読取のAdapterは未実装）、Settlementは**Domainのみ**。Context固有のGraphQL PresentationはGroup Managementの`createGroup`・`myGroups`（#312）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）だけ。Use Caseは`createApp`の`groupManagement`へ注入する。作成・一覧（#314）と招待の組・招待コード3操作（#338）、概要・取消の組（#361）を注入するのは開発Composition（`dev/`）だけで、通常mainは未注入（層ごとの状況表は`docs/engineering/backend.md`）。
+- 現状: Group Managementはdomain／application／infrastructure(postgres)／presentation(graphql)。Expense RecordingはDomainと、手入力支出の登録のApplication（#384）、保存Schemaと再送照合用Digest（#398）、支出の暗号化と復号（#399）、一覧のApplicationと読取Adapter（#386。保存のAdapterは未実装）、Settlementは**Domainのみ**。Context固有のGraphQL PresentationはGroup Managementの`createGroup`・`myGroups`（#312）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）だけ。Use Caseは`createApp`の`groupManagement`へ注入する。作成・一覧（#314）と招待の組・招待コード3操作（#338）、概要・取消の組（#361）を注入するのは開発Composition（`dev/`）だけで、通常mainは未注入（層ごとの状況表は`docs/engineering/backend.md`）。
 - `src/shared/*`は技術契約・Port・暗号／認証Adapter。`pg`本体を参照できるのは`shared/infrastructure/authentication/postgres/`だけ。Context横断Importや、複数Contextで使うだけを理由にした独立Package化は不可。
 - 依存方向は`apps/api/src/architecture-dependencies.spec.ts`が機械検査する。Import追加後はこのTestを確認する。
 - GraphQL業務契約の正本は`apps/api/schema.graphql`、HTTP transportは`docs/api/openapi.yaml`。
