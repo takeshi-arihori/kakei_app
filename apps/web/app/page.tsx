@@ -52,7 +52,7 @@ export default function Home() {
         自分のグループを見る
       </Link>
       <Link className="home-link" href="/invitations">
-        招待コードを発行する
+        招待コードの発行・届いた招待の確認
       </Link>
     </>
   );
