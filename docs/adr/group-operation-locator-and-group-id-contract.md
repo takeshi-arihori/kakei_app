@@ -5,6 +5,7 @@
 - Decision Owner: Project Owner
 - Decision record: [GitHub ADR Issue #85](https://github.com/takeshi-arihori/kakei_app/issues/85)
 - Amends: [Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md#6-operation-locator)（operation locatorの鍵境界とrotation）、[Group Commandの本人性・認可・競合と再試行](group-management-command-authorization.md)（Actor内operation IDの保存表現）
+- Related: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（#380、2026-12-25。Expense RecordingはGroup単位の別のlocatorを持つ。このADRの契約は変えない）
 - Related implementation: [GitHub Task #86](https://github.com/takeshi-arihori/kakei_app/issues/86)、[GitHub Task #42](https://github.com/takeshi-arihori/kakei_app/issues/42)
 
 ## Context

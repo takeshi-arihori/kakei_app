@@ -6,7 +6,7 @@ GitHubへの管理先変更は、業務設計の承認や旧情報の全件移�
 
 [ADR #24](../adr/shared-expense-domain-boundaries.md)は2026-09-06に案Aを条件付きAcceptedとした。3 Context（Group Management、Expense Recording、Settlement）、MVP Modular Monolith、State model＋必要な不変業務履歴、Command／Query責務分離を採用する。全面Event Sourcingと別Store／非同期Projectionは初期採用しない。
 
-- Group Managementの最初のData Owner、Aggregate、Repository Port、内部Command認可は後続ADR #35／#36で条件付きAcceptedとなった。Group終了のContext間Portは[ADR #73](../adr/group-close-consistency-and-retention-boundary.md)でAcceptedとなった。[ADR #152](../adr/expense-settlement-consistency-boundary.md)でER個別Group Expense Root、Settlement Case Rootと不変Revision、予約／精算更新の同期原子的commitを2026-10-01に採用した。[ADR #170](../adr/receipt-category-consistency-boundary.md)で2026-10-02にER Receipt Root／個別Category Rootと1Bundle・対応Expense登録の原子性を採用した。具体Port／lock順／冪等キー・結果、保護Record kind／Schema、終了以外のContext間認可は未決または未実装。
+- Group Managementの最初のData Owner、Aggregate、Repository Port、内部Command認可は後続ADR #35／#36で条件付きAcceptedとなった。Group終了のContext間Portは[ADR #73](../adr/group-close-consistency-and-retention-boundary.md)でAcceptedとなった。[ADR #152](../adr/expense-settlement-consistency-boundary.md)でER個別Group Expense Root、Settlement Case Rootと不変Revision、予約／精算更新の同期原子的commitを2026-10-01に採用した。[ADR #170](../adr/receipt-category-consistency-boundary.md)で2026-10-02にER Receipt Root／個別Category Rootと1Bundle・対応Expense登録の原子性を採用した。手入力支出の登録と参照の具体Port／lock順／冪等キー・結果、保護する項目、Context間認可は、[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)で2026-12-25に採用した。精算の予約、Receipt、close fenceの具体Port／lock順／冪等キー・結果、保護Record kind／Schema、Context間認可は未決または未実装。
 - Invitation lifecycleと再参加Participant寿命はADR #52でAcceptedとなった。Invitation／冪等記録の保存保護、Retention、BackupのDecisionはADR #55でAccepted済みであり、S1〜S3と#42／#94〜#97で段階的に実装・検証する。[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)でGoogle Provider・招待相手の事前登録・コード共有方式を採用した。Persistence、本人性の実接続・Session・コードLifecycle／保存、Context間認可、Projectionの未決部分は必要な後続Decisionを経て確定する。
 - 条件C1は2026-09-20に充足した。[保護・保持Decision](../adr/snapshot-revision-security-and-retention.md)のOwner Accepted、[正式Security Review pass](https://github.com/takeshi-arihori/kakei_app/issues/55#issuecomment-5748185586)、[PR #70](https://github.com/takeshi-arihori/kakei_app/pull/70)のdevelop統合（merge commit `d0546e46c614d4c081bb2adfd59da27cce9f70af`）を証拠とする。
 - C1充足だけではPersistence TaskをReadyにしない。S0〜S3、[ADR #85](../adr/group-operation-locator-and-group-id-contract.md)と[ADR #102](../adr/close-intent-id-retention-boundary.md)のRepository同期、#86のApplication／Domain契約整合、#42のv2 Migration／PostgreSQL CIはDoneである。CloseIntent registryのDB強制一意性はGroup存続中と削除後1年のcleanup commitまでとし、期限後はCSPRNG UUIDv4の実用上一意性へ移る。読取・再送 #94は#42完了後の個別Ready評価を通過した。状態writer #95、公開commit #96、固定版認可lock #97は各依存完了後に個別Ready評価する。最新StatusはGitHub Projectを正本とする。実Context fence／Receipt配送、Key Provider、Audit Store、Retention／Backup Gateが揃うまで本番へwireしない。
@@ -64,9 +64,11 @@ A2は[正式Task #213](https://github.com/takeshi-arihori/kakei_app/issues/213)�
 
 ## 手入力支出の登録と一覧の公開契約（2026-12-25）
 
-[Epic #380](https://github.com/takeshi-arihori/kakei_app/issues/380)の[ADR](../adr/manual-expense-public-contract.md)は2026-12-25のOwner会話承認によりAcceptedである。手入力支出の登録と一覧の公開契約、任意の内容、参加者の表示、閲覧範囲と並び、公開Error、画面の配置を決めた。実装は#381〜#391で行い、公開は開発Compositionに限る。次のGateは残る。
+[Epic #380](https://github.com/takeshi-arihori/kakei_app/issues/380)の[ADR](../adr/manual-expense-public-contract.md)は2026-12-25のOwner会話承認によりAcceptedである。手入力支出の登録と一覧の公開契約、任意の内容、参加者の表示、閲覧範囲と並び、公開Error、画面の配置を決めた。実装は#381〜#391で行い、公開は開発Compositionに限る。保存、Context間の在籍確認、再送の照合の方式は、[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)で決めた。次のGateは残る。
 
 - 精算前の手入力支出の訂正・取消の権限と対象は未決である。精算を公開する前に決める。
+- 精算の予約、Receipt由来の支出の保存、Expense Recordingのclose fenceとDeletion Portは未決である。close fenceは、Group終了を公開する前に決める。
+- 再送照合用の鍵は1世代だけを扱い、版の切替えはfail-closedとする。RotationはProduction Gateで決める。
 - 参加者の表示名、退出した本人による支出の参照は、このEpicの対象外とする。
 - 支出の登録と一覧のSecurity auditとRate limitは、Production Security GateとProduction Gateで必ず再評価する。
 

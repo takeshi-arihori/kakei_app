@@ -10,7 +10,7 @@
   - [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §5の`CONFLICT`の条件）
   - [Webの画面実装パターンと共通化の時機](web-screen-implementation-patterns.md)（#342の規約4のうち、結果不明の間のCancel）
 - Supplements: [GraphQL入口の制限](graphql-entry-hardening.md)（#293。Review TriggerのCost分析の判定）
-- Related: [支出・精算の集約と予約の原子的確定境界](expense-settlement-consistency-boundary.md)（#152）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55）、[Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305）
+- Related: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（保存、在籍確認、再送の照合の方式）、[支出・精算の集約と予約の原子的確定境界](expense-settlement-consistency-boundary.md)（#152）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55）、[Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305）
 - 実装: [#381](https://github.com/takeshi-arihori/kakei_app/issues/381)（このADRを同梱。内容の値）、後続は[Implementation](#implementation)。Epic [#380](https://github.com/takeshi-arihori/kakei_app/issues/380)
 
 ## Context
@@ -21,7 +21,7 @@
 - 支出の閲覧範囲と並びが決まっていない。ADR #55 §4のSnapshot参照Policyは、支出一覧の認可に流用できない。
 - #342は、金額を記録するMutationで「結果不明の間のCancel」による重複のRiskを受け入れるかを、改めて判断するとしていた。
 
-保存、Context間の在籍確認、再送の照合の方式は、支出登録の整合性と保護保存のADR（#382〜#384のうち先にMergeするPRに同梱）が定める。このADRは、利用者とClientから見える契約だけを定める。
+保存、Context間の在籍確認、再送の照合の方式は、[支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)が定める。このADRは、利用者とClientから見える契約だけを定める。
 
 ## Decision
 
