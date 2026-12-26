@@ -18,7 +18,7 @@ Expense Recordingの保存構造の正本。番号は、[Group Management](../gr
 - `created_at`は、並びと`after`の基準にだけ使う。公開する登録時刻は、暗号化した値から読む。
 - `(group_id, locator_digest)`の主キーが、同じ操作の同時実行を1件に確定させる。
 - `digest_key_version`は`expense-operation-v1`だけを受け付ける。Codeの`EXPENSE_OPERATION_DIGEST_KEY_VERSION`と同じ値である。別の版で保存すると旧版の記録を見落として重複登録になるため、鍵のRotationの契約が決まるまで広げない。
-- 鍵を失ったGroupと、鍵を一度も発行していないGroupは、この表だけでは区別を保証できない。鍵のPortの契約と、保存のAdapter（#385）が区別する。
+- 鍵を失ったGroupと、鍵を一度も発行していないGroupは、この表だけでは区別を保証できない。鍵のPortは、喪失を障害として返す契約で区別する。保存のAdapter（[`postgres-expense-registration-store.ts`](../../src/expense-recording/infrastructure/postgres/postgres-expense-registration-store.ts)）は、成功記録があるのに鍵が未発行と答えられた場合も障害にする。
 
 開発CompositionのMigration一覧には、まだ入れていない（#389）。
 
