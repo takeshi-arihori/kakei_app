@@ -196,6 +196,10 @@ export class PostgresGroupExpenseListReader implements GroupExpenseListReadPort<
     work: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     const client = await this.options.pool.connect();
+    // 貸出し中の接続が切れるとerror Eventが届く。監視がなければProcessが落ちる。
+    // 失敗は次のqueryの例外で分かるので、ここでは何もしない。
+    const ignoreConnectionError = () => undefined;
+    client.on('error', ignoreConnectionError);
     let discard = false;
     try {
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
@@ -209,6 +213,8 @@ export class PostgresGroupExpenseListReader implements GroupExpenseListReadPort<
       throw error;
     } finally {
       client.release(discard);
+      // 破棄する接続では、閉じ終わるまで監視を残す。
+      if (!discard) client.off('error', ignoreConnectionError);
     }
   }
 

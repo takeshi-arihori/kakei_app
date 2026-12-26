@@ -170,6 +170,8 @@ describe('Groupの支出一覧の読取（#386）', () => {
   let notificationFails = false;
   /** SQLを実行する前に失敗させる。 */
   let failBefore: (sql: string) => boolean = () => false;
+  /** 最後に貸し出した実際の接続。 */
+  let checkedOut: PoolClient | undefined;
 
   const accessDigests: GroupPolicyDigestPort = {
     digest: (input) => {
@@ -231,6 +233,7 @@ describe('Groupの支出一覧の読取（#386）', () => {
     connect: async (): Promise<PoolClient> => {
       events.push('connect');
       const client = await readerPool.connect();
+      checkedOut = client;
       return {
         query: (sql: string, values?: unknown[]) => {
           events.push(describeSql(sql));
@@ -238,6 +241,8 @@ describe('Groupの支出一覧の読取（#386）', () => {
             ? Promise.reject(new Error(`sql failure ${me.value}`))
             : client.query(sql, values);
         },
+        on: client.on.bind(client),
+        off: client.off.bind(client),
         release: (destroy?: boolean) => {
           events.push(destroy ? 'destroy' : 'release');
           client.release(destroy);
@@ -666,6 +671,106 @@ describe('Groupの支出一覧の読取（#386）', () => {
         ),
       ).rejects.toThrow('Group expense list is unavailable');
       expect(signals).toEqual([{ kind: 'ExpenseListReadUnavailable' }]);
+    });
+  });
+
+  describe('貸出し中の接続の切断', () => {
+    const request = { groupId: groupId.value, after: null, limit: 20 };
+    const uncaught: unknown[] = [];
+    let crash: (error: unknown) => void = () => undefined;
+    const record = (error: unknown) => {
+      uncaught.push(error);
+      crash(error);
+    };
+
+    beforeEach(() => {
+      events = [];
+      uncaught.length = 0;
+      process.on('uncaughtException', record);
+    });
+    afterEach(() => {
+      process.off('uncaughtException', record);
+      // 監視がない実装では読取が終わらず接続が戻らない。後片付けが止まらないよう、ここで返す。
+      const returned = events.some((e) => e === 'release' || e === 'destroy');
+      if (uncaught.length > 0 && !returned) checkedOut?.release(true);
+    });
+
+    const pidOf = async (query: ExpenseSqlQuery) => {
+      const { rows } = await query.query<{ pid: number }>(
+        'SELECT pg_backend_pid() AS pid',
+      );
+      return rows[0].pid;
+    };
+    const terminate = async (pid: number) => {
+      const killed = await admin.query('SELECT pg_terminate_backend($1)', [
+        pid,
+      ]);
+      expect(killed.rowCount).toBe(1);
+    };
+    /** 切断をこのProcessが受け取るまで待つ。`error` Eventは`end`より前に届く。 */
+    const disconnected = () =>
+      new Promise<void>((done) => checkedOut?.once('end', () => done()));
+
+    it.each<[string, (query: ExpenseSqlQuery) => Promise<void>]>([
+      [
+        'queryを実行していない間',
+        async (query) => {
+          const pid = await pidOf(query);
+          const ended = disconnected();
+          await terminate(pid);
+          await ended;
+        },
+      ],
+      [
+        'queryの実行中',
+        async (query) => {
+          const pid = await pidOf(query);
+          const running = query.query('SELECT pg_sleep(30)');
+          running.catch(() => undefined);
+          await terminate(pid);
+          await running;
+        },
+      ],
+    ])(
+      '%sに切れても、Processを落とさず障害にして接続を破棄する',
+      async (_, cut) => {
+        let ended: Promise<void> | undefined;
+        const crashed = new Promise<never>((_resolve, reject) => {
+          crash = reject;
+        });
+
+        await expect(
+          Promise.race([
+            crashed,
+            reader.read(request, async (query) => {
+              ended = disconnected();
+              await cut(query);
+              return { kind: 'Confirmed' };
+            }),
+          ]),
+        ).rejects.toThrow('Group expense list is unavailable');
+        await ended;
+
+        expect(uncaught).toEqual([]);
+        expect(events.at(-1)).toBe('destroy');
+        expect(signals).toEqual([{ kind: 'ExpenseListReadUnavailable' }]);
+        await expect(
+          reader.read(request, () => Promise.resolve({ kind: 'Confirmed' })),
+        ).resolves.toMatchObject({ kind: 'Read' });
+      },
+    );
+
+    it('Poolへ戻した接続に、監視を残さない', async () => {
+      const read = () =>
+        reader.read(request, () => Promise.resolve({ kind: 'Confirmed' }));
+
+      await read();
+      const first = checkedOut;
+      const listeners = first?.listenerCount('error');
+      await read();
+
+      expect(checkedOut).toBe(first);
+      expect(checkedOut?.listenerCount('error')).toBe(listeners);
     });
   });
 
