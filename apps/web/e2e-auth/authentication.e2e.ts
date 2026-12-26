@@ -1,3 +1,4 @@
+import type { BrowserContext, Page } from '@playwright/test';
 import {
   expect,
   gisScript,
@@ -156,6 +157,22 @@ test('Session無操作24hの401を表示復帰で反映する', async ({ page, c
     /ログイン状態が変わりました/,
   );
 });
+/** 認証済みの元Tabに加えて、同じSessionの別Tabをログイン画面で開く。 */
+const openOther = async (context: BrowserContext) => {
+  const other = await context.newPage();
+  await other.goto('/login');
+  await expect(other.getByRole('status')).toHaveText('ログイン中です。');
+  return other;
+};
+/** 元のTabへ戻り、その復帰で送ったSession確認のStatusを返す。 */
+const comeBack = async (page: Page) => {
+  await page.bringToFront();
+  const inspected = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === '/auth/session',
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  return (await inspected).status();
+};
 test('別Tabのlogoutを同じBrowserの復帰で反映する', async ({
   page,
   control,
@@ -163,12 +180,39 @@ test('別Tabのlogoutを同じBrowserの復帰で反映する', async ({
 }) => {
   await prepare(page, control);
   await login(page);
-  const other = await context.newPage();
-  await other.goto('/login');
-  await expect(other.getByRole('status')).toHaveText('ログイン中です。');
+  const other = await openOther(context);
   await other.getByRole('button', { name: 'ログアウト', exact: true }).click();
-  await page.bringToFront();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  // Buttonは応答前の処理中表示で消えるので、失効の確定は完了の案内で待つ。
+  await expect(other.getByRole('status')).toHaveText('ログアウトしました。');
+  expect(await comeBack(page)).toBe(401);
+  await expect(
+    page.getByRole('button', { name: 'ログインをやり直す', exact: true }),
+  ).toBeVisible();
+  await other.close();
+});
+test('別Tabのlogout処理中に復帰しても、完了後の復帰で反映する', async ({
+  page,
+  control,
+  context,
+}) => {
+  await prepare(page, control);
+  await login(page);
+  const other = await openOther(context);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await other.route('**/auth/logout', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await other.getByRole('button', { name: 'ログアウト', exact: true }).click();
+  // 失効が確定するまでSessionは有効なので、Serverの200を正本として表示を保つ。
+  expect(await comeBack(page)).toBe(200);
+  await expect(page.getByRole('status')).toHaveText('ログイン中です。');
+  release();
+  await expect(other.getByRole('status')).toHaveText('ログアウトしました。');
+  expect(await comeBack(page)).toBe(401);
   await expect(
     page.getByRole('button', { name: 'ログインをやり直す', exact: true }),
   ).toBeVisible();

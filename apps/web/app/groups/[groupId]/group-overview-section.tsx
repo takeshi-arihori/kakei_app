@@ -8,6 +8,7 @@ import { createInvitationClient } from '../../../src/features/groups/graphql/cre
 import { createGroupOverviewClient } from '../../../src/features/groups/graphql/group-overview-client';
 import type { GroupOverview } from '../../../src/features/groups/graphql/group-overview-response';
 import { OwnerInvitationController } from '../../../src/features/groups/owner-invitation-controller';
+import { openLoginDocument } from '../../../src/shared/lib/login-navigation';
 import { GroupNotVisible } from './group-not-visible';
 
 /**
@@ -34,7 +35,7 @@ export function GroupOverviewSection(
       client: createGroupOverviewClient(),
       newOperationId,
       onOutdated: () => outdated.add(props.initial.groupId),
-      onAuthenticationRequired: () => window.location.assign('/login'),
+      onAuthenticationRequired: openLoginDocument,
     });
     return {
       controller,

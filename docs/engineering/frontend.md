@@ -60,7 +60,7 @@ Routeは`apps/web/app/`に置く（[MVP Webの入口と共通App shell](../produ
 - Client Component化をData Fetchの既定手段にしない。
 - Server専用ModuleをClient Bundleへ到達させない。
 - 業務GraphQLは、Server ComponentからはQueryだけをAPIへServer間で送る（受信RequestのSession Cookie 1つだけを転送し、`X-Kakei-Request: 1`を付け、Originを付けない、no-store）。MutationはBrowserから同一Originの`/graphql`転送経由で送り、`X-CSRF-Token`を付ける。Server Actionsを業務Mutationに使わない（[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)）。
-- Next.jsのAPIやConventionは`node_modules/next/dist/docs/`の該当Versionを確認する。
+- Next.jsのAPIやConventionは`node_modules/next/dist/docs/`の該当Versionを確認する。`next dev`が`AGENTS.md`へ管理Blockを書く機能（`agentRules`、`experimental.agentUpgrade`）は`next.config.ts`で無効にする。開発ルールの正本を外部Toolに書き換えさせないためで、更新の通知は[依存更新のBot PR](delivery-workflow.md#依存更新のbot-pr)で受け取る。
 
 ## 状態設計
 
@@ -101,7 +101,6 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 - 新しいControllerは、状態遷移を純関数`transition(state, event) → state`と、状態を保持して購読者へ通知する薄いStoreに分ける。Reactなしで状態遷移をTestでき、依存を差し替えられるようにするためである。
 - 薄いStoreには`shared/lib/external-store.ts`の`ExternalStore`を使い、Controllerのprivate Fieldに置く。`ExternalStore`は`useSyncExternalStore`へ渡す`subscribe`・`getSnapshot`・`getServerSnapshot`と状態の置換・通知だけを受け持ち、状態遷移は持たない。既存の認証ControllerとGroup作成Controllerも、購読部分はこれを使う。
 - この形は新しいFeatureと新しいControllerに適用する。既存の認証Controller（`apps/web/src/features/authentication/authentication-controller.ts`）とGroup作成Controller（`apps/web/src/features/groups/group-creation-controller.ts`）の状態遷移は書き直さない。
-- 既存の認証Panel（`apps/web/src/features/authentication/authentication-panel.tsx`）はFeatureの中で組み立てている。次に変更する機会に組立を`app/`へ移し、そのとき[Googleログイン画面の契約](../security/google-authentication-ui.md)を同期する。
 
 ### 冪等Mutation
 
@@ -113,7 +112,7 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 - 結果不明の間に利用者がCancelを選んだら、意図の放棄として操作IDを捨て、入力は残したまま編集できるようにする。そのとき「すでに作成されている可能性がある」と表示し、一覧での確認を促す。このCancelで受け入れる重複作成のRiskは、Group作成を前提に、[Group作成と自分のGroup一覧の公開契約](../adr/group-create-and-my-group-list-contract.md)が再読込で許容したものと同じとしている。金額を記録するMutationでは、実装するときにこのRiskを受け入れるかを改めて判断する（[ADR](../adr/web-screen-implementation-patterns.md#review-trigger)のReview Trigger）。
 - 結果が確定した後に入力が変われば、新しい操作IDにする。
 - 送信中と移動中は送らない。
-- 未認証ならログイン画面へ移し、戻り先は付けない。未認証は、業務GraphQLではHTTP 200＋`AUTHENTICATION_REQUIRED`、`/auth/session`ではHTTP 401＋`AUTHENTICATION_REQUIRED`で判定する。
+- 未認証なら`shared/lib/login-navigation.ts`の`openLoginDocument`でログイン画面へ全画面遷移し、戻り先は付けない。未認証は、業務GraphQLではHTTP 200＋`AUTHENTICATION_REQUIRED`、`/auth/session`ではHTTP 401＋`AUTHENTICATION_REQUIRED`で判定する。
 
 ### Form Model
 

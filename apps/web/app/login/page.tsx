@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { AuthenticationPanel } from '../../src/features/authentication/authentication-panel';
+import { AuthenticationSection } from './authentication-section';
 /**
  * 本人性の正本をAPIに保ち、公開設定だけを認証画面へ渡す。
  * @returns 日本語のログイン/状態/ログアウト画面。本番認証は有効化しない。
@@ -16,7 +16,7 @@ export default function LoginPage() {
       <p className="auth-intro">
         Googleアカウントでログインし、現在のログイン状態を確認できます。
       </p>
-      <AuthenticationPanel clientId={clientId} />
+      <AuthenticationSection clientId={clientId} />
       <Link className="home-link" href="/">
         ホームへ戻る
       </Link>
