@@ -97,6 +97,31 @@ describe('Canonical protected record AAD', () => {
     );
   });
 
+  it('支出はExpense Recordingの可変RecordとしてAADへencodeする', () => {
+    const expense: ProtectedRecordHeader = {
+      ...goldenHeader,
+      contextName: 'expense-recording',
+      recordKind: 'expense',
+    };
+
+    expect(decodeCanonicalAad(encodeCanonicalAad(expense))).toEqual(expense);
+  });
+
+  it.each([
+    ['他Contextのrecord kind', { recordKind: 'group' }],
+    ['aggregateVersionなし', { aggregateVersion: null }],
+    ['revisionOrdinalあり', { revisionOrdinal: 1n }],
+  ])('支出の不正なheaderをencodeしない: %s', (_name, override) => {
+    expect(() =>
+      encodeCanonicalAad({
+        ...goldenHeader,
+        contextName: 'expense-recording',
+        recordKind: 'expense',
+        ...override,
+      } as unknown as ProtectedRecordHeader),
+    ).toThrow(CanonicalAadViolation);
+  });
+
   it.each([
     ['leading zero', { ...goldenHeader, aggregateVersion: '01' }],
     ['negative', { ...goldenHeader, aggregateVersion: '-1' }],
