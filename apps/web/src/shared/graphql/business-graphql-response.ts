@@ -20,6 +20,16 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
+ * @param value 未検証の値。大小変換はしない。
+ * @returns APIが返すIDの正規形（小文字のUUIDv4）ならtrue。
+ */
+export const isUuidV4 = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+    value,
+  );
+
+/**
  * APIはRFC 3339 UTC（ミリ秒）で時刻を返す（#305 §2、#246 §2）。存在しない日付はDateの往復で除く。
  * @param value 未検証の値。
  * @returns `YYYY-MM-DDTHH:mm:ss.sssZ`の実在する時刻ならtrue。

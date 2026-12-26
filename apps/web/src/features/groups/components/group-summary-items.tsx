@@ -2,6 +2,7 @@ import type {
   GroupLifecycle,
   GroupRole,
 } from '../../../shared/graphql/generated';
+import { Time } from '../../../shared/ui/primitives/time';
 import type { MyGroupSummary } from '../graphql/group-graphql-response';
 
 const lifecycleLabels: Readonly<Record<GroupLifecycle, string>> = {
@@ -14,29 +15,6 @@ const roleLabels: Readonly<Record<GroupRole, string>> = {
   OWNER: 'オーナー',
   PARTICIPANT: '参加者',
 };
-// 内部TimestampはUTC、表示はAsia/Tokyoへ明示変換する（coding-standards）。
-const dateTime = new Intl.DateTimeFormat('ja-JP', {
-  timeZone: 'Asia/Tokyo',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-/**
- * Group画面の時刻をAsia/Tokyoで表示する。
- * @param props 表示する時刻。
- * @returns 元のUTCを`dateTime`に持つ`<time>`。
- */
-export function Time(
-  props: Readonly<{ /** 検査済みのRFC 3339 UTC。 */ value: string }>,
-) {
-  return (
-    <time dateTime={props.value}>{dateTime.format(new Date(props.value))}</time>
-  );
-}
 
 /**
  * 一覧の行とGroup概要に共通の、状態・役割・人数・参加日時・削除できる日時を`<dl>`の項目で示す。

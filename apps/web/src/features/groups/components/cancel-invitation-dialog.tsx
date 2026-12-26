@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { invitationReferenceNumber } from '../invitation-reference-number';
+import { invitationReferenceNumber } from '../../../shared/lib/invitation-reference-number';
 import type { CancelDialogState } from '../owner-invitation-state';
-import { Time } from './group-summary-items';
-import { ModalDialog } from './modal-dialog';
+import { Time } from '../../../shared/ui/primitives/time';
+import { ModalDialog } from '../../../shared/ui/primitives/modal-dialog';
 
 /**
  * 送信が確定しなかった理由の案内を作る。一度でも送っていれば「取り消していない」とは言わない。

@@ -152,10 +152,10 @@ main:focus-visible {
 .auth-intro { color: var(--muted); max-width: 40rem; }
 .auth-card, .group-create, .recipient-code { max-width: 38rem; padding: clamp(1rem, 4vw, 2rem); margin-top: 2rem; border: 1px solid var(--line); border-radius: 1.2rem; background: white; }
 .auth-card h2, .group-create h2, .recipient-code h2 { margin-top: 0; font-size: 1.4rem; }
-.auth-card button, .group-create button, .recipient-code button, .group-overview button { min-height: 44px; padding: .7rem 1rem; margin: .5rem .5rem .5rem 0; border: 2px solid var(--accent); border-radius: .6rem; background: var(--accent); color: white; font: inherit; font-weight: 700; cursor: pointer; }
-.auth-card button.secondary, .group-overview button.secondary { color: var(--accent); background: white; }
-.auth-card button:disabled, .group-create button:disabled, .recipient-code button:disabled, .group-overview button:disabled { opacity: .6; cursor: wait; }
-.auth-card button:focus-visible, .group-create button:focus-visible, .recipient-code button:focus-visible, .group-overview button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+.auth-card button, .group-create button, .recipient-code button, .group-overview button, .pending-invitations button { min-height: 44px; padding: .7rem 1rem; margin: .5rem .5rem .5rem 0; border: 2px solid var(--accent); border-radius: .6rem; background: var(--accent); color: white; font: inherit; font-weight: 700; cursor: pointer; }
+.auth-card button.secondary, .group-overview button.secondary, .pending-invitations button.secondary { color: var(--accent); background: white; }
+.auth-card button:disabled, .group-create button:disabled, .recipient-code button:disabled, .group-overview button:disabled, .pending-invitations button:disabled { opacity: .6; cursor: wait; }
+.auth-card button:focus-visible, .group-create button:focus-visible, .recipient-code button:focus-visible, .group-overview button:focus-visible, .pending-invitations button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .auth-note { margin-top: 1.5rem; font-size: .9rem; color: var(--muted); }
 .google-button { min-height: 44px; max-width: 100%; overflow-x: auto; margin: 1rem 0; zoom: 1.1; }
 .auth-actions { display: flex; flex-wrap: wrap; }
@@ -180,7 +180,7 @@ main:focus-visible {
 
 .group-overview { margin-top: 1.5rem; }
 .group-overview > p { margin: 1rem 0 0; }
-.group-overview h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+.group-overview h2:focus-visible, .pending-invitations h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 
 .confirm-dialog { width: min(100% - 2rem, 34rem); max-height: calc(100dvh - 2rem); margin: auto; padding: clamp(1rem, 4vw, 2rem); overflow-y: auto; border: 1px solid var(--line); border-radius: 1.2rem; background: white; color: var(--ink); }
 .confirm-dialog::backdrop { background: rgb(23 61 52 / 45%); }
@@ -196,4 +196,5 @@ main:focus-visible {
 .confirm-dialog input:read-only { background: var(--paper); }
 .confirm-dialog .field-error { margin: .4rem 0 0; color: var(--error); font-weight: 700; }
 .confirm-dialog h2:focus { outline: none; }
-.invitation-reference { font-size: 2rem; font-weight: 700; letter-spacing: .05em; }
+/* 相手と見比べる番号なので、320px幅でも途中で折り返さない。 */
+.invitation-reference { white-space: nowrap; font-size: 2rem; font-weight: 700; letter-spacing: .05em; }

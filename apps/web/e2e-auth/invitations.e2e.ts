@@ -56,7 +56,10 @@ const isOperation = (response: Response, operationName: string) =>
 const openInvitations = async (page: Page) => {
   await page.goto('/');
   await page
-    .getByRole('link', { name: '招待コードを発行する', exact: true })
+    .getByRole('link', {
+      name: '招待コードの発行・届いた招待の確認',
+      exact: true,
+    })
     .click();
   await expect(page).toHaveURL('/invitations');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('招待');

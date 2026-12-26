@@ -1,26 +1,9 @@
+import { formatDateTime, Time } from '../../../shared/ui/primitives/time';
 import type {
   RecipientCodeDisplay,
   RecipientCodeNotice,
   RecipientCodeViewState,
 } from '../recipient-code-state';
-
-// 内部TimestampはUTC、表示はAsia/Tokyoへ明示変換する（coding-standards）。
-const dateTime = new Intl.DateTimeFormat('ja-JP', {
-  timeZone: 'Asia/Tokyo',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-const formatTime = (value: string) => dateTime.format(new Date(value));
-
-function Time(
-  props: Readonly<{ /** 検査済みのRFC 3339 UTC。 */ value: string }>,
-) {
-  return <time dateTime={props.value}>{formatTime(props.value)}</time>;
-}
 
 // 実行されなかった操作・結果不明・コピー失敗は、利用者の次の行動が要るのでalertにする。
 const alerts: ReadonlySet<RecipientCodeNotice> = new Set([
@@ -79,7 +62,7 @@ const noticeText = (
   if (notice !== 'revoke-unknown') return messages[notice];
   const expiry =
     display.kind === 'issued' || display.kind === 'shown'
-      ? `このコードは${formatTime(display.expiresAt)}を過ぎると使えなくなります。`
+      ? `このコードは${formatDateTime(display.expiresAt)}を過ぎると使えなくなります。`
       : '';
   return `取り消せたか確認できませんでした。もう一度「コードを取り消す」を押してください。続く場合は、時間をおいてお試しください。${expiry}`;
 };

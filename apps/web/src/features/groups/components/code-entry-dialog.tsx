@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { CodeEntryDialogState, CodeEntryForm } from '../code-entry-state';
-import { invitationReferenceNumber } from '../invitation-reference-number';
+import { invitationReferenceNumber } from '../../../shared/lib/invitation-reference-number';
 import type { OwnerInvitationViewState } from '../owner-invitation-state';
-import { ModalDialog } from './modal-dialog';
+import { ModalDialog } from '../../../shared/ui/primitives/modal-dialog';
 
 /** コード入力dialogの表示状態と操作。 */
 export type CodeEntryDialogProps = Readonly<{

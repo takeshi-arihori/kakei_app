@@ -2,7 +2,7 @@ import {
   validateRecipientCodeInput,
   type RecipientCodeInputResult,
 } from './schemas/recipient-code-input';
-import type { NotSentReason } from './session-mutation';
+import type { NotSentReason } from '../authentication/session-mutation';
 
 /** 送る内容。操作の最初の送信で固定し、結果不明の再試行でも変えない（#331 §9の1）。 */
 export interface CodeEntryTarget {

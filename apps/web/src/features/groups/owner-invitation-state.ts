@@ -1,5 +1,5 @@
 import type { GroupOverview } from './graphql/group-overview-response';
-import type { NotSentReason } from './session-mutation';
+import type { NotSentReason } from '../authentication/session-mutation';
 
 /** 取消の対象。確認を開いた時点の値に固定し、概要を取り直しても変えない（#331 §9の1）。 */
 export interface CancelTarget {
