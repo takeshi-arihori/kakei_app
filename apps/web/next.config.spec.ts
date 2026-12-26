@@ -22,3 +22,10 @@ describe('Google popupの開発限定Header', () => {
     expect(await config.headers?.()).toEqual([]);
   });
 });
+describe('開発ルールの正本の保護', () => {
+  it('next devにAGENTS.mdの管理Blockを書かせない', () => {
+    expect(config.agentRules).toBe(false);
+    expect(config.experimental?.agentUpgrade).toBe(false);
+    expect(config.experimental?.agentFeedback).not.toBe(true);
+  });
+});
