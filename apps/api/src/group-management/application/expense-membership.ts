@@ -1,8 +1,14 @@
 import type { ActorSubject, Group } from '../domain/group.js';
 import { viewerParticipantOf } from './use-cases/group-viewer-summary.js';
 
-/** 登録を断る結果。不在・非在籍・退出済み・Active以外のどれかを、理由として持たない。 */
-type NotAvailable = Readonly<{ kind: 'NotAvailable' }>;
+/**
+ * 登録と参照に共通の、在籍の判断が否の結果。登録ではActiveなGroupのActive参加者でないこと、参照では
+ * 閲覧の対象者でないことを表す。不在・非在籍・退出済み等の理由は持たない。
+ */
+type NotAvailable = Readonly<{
+  /** 理由を区別しない否の結果。 */
+  kind: 'NotAvailable';
+}>;
 
 /**
  * 支出の登録のための在籍の判断（ADR `expense-registration-consistency-and-protection` §1）。
@@ -24,7 +30,11 @@ export type ExpenseRegistrationMembershipResult =
 
 /** 支出の参照のための在籍の判断。閲覧できるという事実だけで、参加者の情報を持たない。 */
 export type ExpenseViewingMembershipResult =
-  Readonly<{ kind: 'Confirmed' }> | NotAvailable;
+  | Readonly<{
+      /** 閲覧者はGroupの支出を見てよい対象者である。 */
+      kind: 'Confirmed';
+    }>
+  | NotAvailable;
 
 /** 用途と理由によらず同じ、断る結果。 */
 export const EXPENSE_MEMBERSHIP_NOT_AVAILABLE: NotAvailable = Object.freeze({
