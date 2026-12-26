@@ -6,7 +6,7 @@ Knowledge State: Confirmed（Issue #219のRequirementと2026-10-25 Owner承認�
 
 Homeから`/login`へ進み、現在Sessionをinspectする。未認証なら「Googleログインを準備」でServer Attemptを作り、公式日本語Google buttonを表示する。Googleのpopup確認後、同AttemptのCredential/CSRFをA5 loginへ送り、inspectの成功で「ログイン中」を確定する。現在Sessionのlogout成功または確認済401だけでログアウトを確定する。名前/email/avatar/Actor/Roleは表示・要求しない。
 
-Server ComponentはRoute/公開設定、`src/features/authentication`はHTTP client・局所Controller・GIS Adapter・最小Client Viewを所有する。本人性、期待nonce、原子的消費、Session/CSRF/権限/保持/暗号の正本は既存Server。新しい業務InvariantやAPI/Schemaは追加しない。
+Server ComponentはRoute/公開設定、`app/login/authentication-section.tsx`はBrowserの能力の組立、`src/features/authentication`はHTTP client・局所Controller・GIS Adapter・表示だけのViewを所有する。本人性、期待nonce、原子的消費、Session/CSRF/権限/保持/暗号の正本は既存Server。新しい業務InvariantやAPI/Schemaは追加しない。
 
 ## 操作契約と失敗
 
@@ -23,7 +23,7 @@ Server ComponentはRoute/公開設定、`src/features/authentication`はHTTP cli
 
 Credentialは一回のHTTP送信だけ、nonce/CSRFはメモリ内だけで扱う。アプリのURL、Local/Session Storage、DOM診断、Log、計測へ保存しない。HttpOnly CookieをJSで読まない。Google SDK自身の内部通信をこの保証の実装済み範囲へ含めない。
 
-generationと別inspect識別子で、unmount/取消/古い応答が新しいlogin/logoutを上書きしない。popup復帰のfocusで得た401だけでは現在の試行を捨てず、callbackとの競合を扱う。focus/visibility/pageshowで別TabのSession変更を再確認する。BrowserイベントをServer失効の正本にしない。
+generationと別inspect識別子で、unmount/取消/古い応答が新しいlogin/logoutを上書きしない。popup復帰のfocusで得た401だけでは現在の試行を捨てず、callbackとの競合を扱う。focus/visibility/pageshowで別TabのSession変更を再確認する。別Tabのlogoutが確定する前に復帰した場合は、まだ有効なSessionとして表示し、確定後の次の復帰で反映する。BrowserイベントをServer失効の正本にしない。
 
 日本語Label、status/live regionとError通知、二重操作抑止、可視Focus、44px操作領域、狭幅/200%/Reduced Motionを検証する。GIS幅は表示先に収める。公式large buttonの40px高を縦横比を保つ1.1倍の拡大で44pxとし、320px/1280pxで公式buttonの操作領域と横方向のはみ出しがないことを別途確認する。合成Fixtureも拡大前の40px高を再現する。
 
@@ -45,7 +45,7 @@ SDK等の非認証Cookieの値は[Cookie共存ADR](../adr/authentication-cookie-
 | 二重/取消/期限/旧inspect/結果不明/再試行 | authentication-controller.spec、認証Browser E2E |
 | 実SDK署名/nonce/Cookie/保存 | 専用認証E2Eの実Runtime/SDK/PGとbad-signature/bad-nonceの拒否 |
 | 初回/再読込/logout/別Tab/期限/503/Rate | localhost:3000の認証E2E、HttpOnly/URL/Storageの秘密非保存検査 |
-| 日本語/設定未完/Production未接続 | Panel Unit、Production Shell E2E |
+| 日本語/設定未完/Production未接続 | authentication-section.spec（設定未完・初期表示）、authentication-panel.spec（状態ごとの操作）、Production Shell E2E |
 | Keyboard/Focus/狭幅/拡大/Reduced Motion | Chromium E2Eと合成画面Screenshot。公式GISは匿名BrowserのTab/Enter、可視Focus、44pxと横幅を別確認 |
 | 実スクリーンリーダー操作 | 2026-10-26 Owner指示でスキップ。Label/通知の自動検査から実読み上げ成功を推定しない |
 | 実Google | Owner操作のClient/Origin/login→再読込→logout/取消の手動記録。合成結果で代替しない |
