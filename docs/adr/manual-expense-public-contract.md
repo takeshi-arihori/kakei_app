@@ -162,7 +162,7 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 Taskと依存関係の一覧は、Epic [#380](https://github.com/takeshi-arihori/kakei_app/issues/380)を正本とする。このADRの内容と主なTaskの対応は次のとおり。
 
 - §2: #387（公開）、#390・#391（表示）
-- §3: #381（値と検査）、#382（保護）、#391（送信前の処理）
+- §3: #381（値と検査）、#398・#399（保護）、#391（送信前の処理）
 - §4・§5: #384・#385（登録）、#386（一覧）、#388（GraphQL）
 - §6・§7: #390（一覧の画面）、#391（登録の画面と`frontend.md`の同期）
 - 開発Compositionへの接続は、#389に同梱するADRで定める。

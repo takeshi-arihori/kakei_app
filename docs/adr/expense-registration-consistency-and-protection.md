@@ -1,6 +1,6 @@
 # 支出登録の整合性と保護保存
 
-- Status: Accepted（登録の方式と保護境界。実装は#382〜#386。通常main・Production有効化は別Gate）
+- Status: Accepted（登録の方式と保護境界。実装は#383〜#386・#398・#399。通常main・Production有効化は別Gate）
 - Owner: Project Owner（takeshi-arihori）
 - 承認日: 2026-12-25
 - Decision Check: 方針変更あり（Context間の連携、保護保存する項目と鍵の用途を決め、既存のAccepted Decisionを一部変更・追補する）
@@ -131,8 +131,8 @@ Taskと依存関係の一覧は、Epic [#380](https://github.com/takeshi-arihori
 
 - §1: #384（登録用のPort）、#383（GM側）、#386（参照用）
 - §2: #384（判定順）、#385（Transaction、一意制約、競合）
-- §3・§4: #382（Schema、暗号境界）、#385（保存）、#386（読取）
-- §5: #382（用途別Digest）、#384（内容の同一性）、#385（照合）
+- §3・§4: #398（Schema）、#399（暗号境界）、#385（保存）、#386（読取）
+- §5: #398（用途別Digest）、#384（内容の同一性）、#385（照合）
 
 Lock、一意制約、commitの原子性は、FakeのPortを使うTestでは確かめられない。#383・#385・#386が実PostgreSQLで検証する。
 
