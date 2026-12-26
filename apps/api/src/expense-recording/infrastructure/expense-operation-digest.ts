@@ -54,6 +54,7 @@ export type ExpenseOperationKeyedDigests = Readonly<{
 export interface ExpenseOperationDigestKeyPort {
   /**
    * 発行済みの鍵でDigestを作る。鍵を発行しない。
+   * @param request `expenseOperationDigestRequest`が作った入力。変更せずに使う。
    * @returns Digest。鍵を一度も発行していないGroup（不在のGroupを含む）は`null`。
    * @throws Error 発行済みの鍵の喪失、版の不一致、Provider障害。`null`にすると再送を
    *   見落として重複登録になるので、区別する。
@@ -65,6 +66,8 @@ export interface ExpenseOperationDigestKeyPort {
   /**
    * 登録のために、鍵が未発行なら発行してDigestを作る。同時に呼んでも、同じGroupの鍵は
    * 1つに確定する。在籍を確認した後にだけ呼ぶ。
+   * @param request `expenseOperationDigestRequest`が作った入力。変更せずに使う。
+   * @returns 検査前のDigestと鍵版。`null`を返さない。
    * @throws Error 発行済みの鍵の喪失、版の不一致、Provider障害。失った鍵を発行し直さない。
    */
   findOrIssue(
@@ -177,6 +180,8 @@ const verifyDigests = (
 
 /**
  * 再送照合用のDigestを、鍵を発行せずに求める。
+ * @param keys Group単位の再送照合用鍵のPort。
+ * @param operation Use Caseが検査した登録操作。
  * @returns 検査済みのDigest。鍵を一度も発行していないGroupは`null`で、成功記録もない。
  * @throws TypeError 操作の値が不正な場合。
  * @throws Error 鍵の障害、知らない鍵版、長さの不正なDigest。
@@ -191,6 +196,8 @@ export const findExpenseOperationDigests = async (
 
 /**
  * 登録の成功記録に保存するDigestを求める。鍵が未発行なら発行する。
+ * @param keys Group単位の再送照合用鍵のPort。
+ * @param operation Use Caseが検査した登録操作。
  * @returns 検査済みのDigest。
  * @throws TypeError 操作の値が不正な場合。
  * @throws Error 鍵の障害、知らない鍵版、長さの不正なDigest。
