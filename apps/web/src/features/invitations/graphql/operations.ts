@@ -28,3 +28,29 @@ export const REVOKE_RECIPIENT_CODE_DOCUMENT = /* GraphQL */ `
     }
   }
 `;
+
+/** 自分宛ての返事待ちの招待（#246 §2・§5）。初回はServer間、受諾後の取り直しはBrowserから送るQuery。 */
+export const MY_PENDING_INVITATIONS_DOCUMENT = /* GraphQL */ `
+  query MyPendingInvitations {
+    myPendingInvitations {
+      items {
+        invitationId
+        groupId
+        groupVersion
+        invitedAt
+        expiresAt
+        activeParticipantCount
+      }
+      hasMore
+    }
+  }
+`;
+
+/** 宛先本人の受諾（#246 §2・§3）。Browserから同一Originの`/graphql`へだけ送るMutation。 */
+export const ACCEPT_INVITATION_DOCUMENT = /* GraphQL */ `
+  mutation AcceptInvitation($input: AcceptInvitationInput!) {
+    acceptInvitation(input: $input) {
+      groupId
+    }
+  }
+`;
