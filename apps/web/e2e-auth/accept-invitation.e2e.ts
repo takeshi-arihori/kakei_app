@@ -405,6 +405,12 @@ test('Keyboardだけで参加でき、Focusを閉じ込めて戻し、axe違反�
     expect(
       (await dialogButton(page, name).boundingBox())?.height,
     ).toBeGreaterThanOrEqual(44);
+  // 見比べる照合番号は、狭い幅でも1行で示す。
+  expect(
+    await dialog(page)
+      .locator('.invitation-reference')
+      .evaluate((element) => element.getClientRects().length),
+  ).toBe(1);
   await page.screenshot({
     path: test.info().outputPath('accept-dialog-320.png'),
   });
