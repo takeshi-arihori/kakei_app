@@ -1,47 +1,24 @@
-import type { Browser, Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import { expect, login, prepare, test } from './support/browser-fixture';
-
-const uuidV4 =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const axePath = createRequire(resolve(process.cwd(), 'package.json')).resolve(
-  'axe-core/axe.min.js',
-);
-const reference = (invitationId: string) =>
-  `${invitationId.slice(0, 4)}-${invitationId.slice(4, 8)}`.toUpperCase();
-
-/** 画面がまだない操作（コード入力・受諾は#340・#341）を、画面と同じ同一Origin`/graphql`へ直接送って準備する。 */
-const send = async <T>(
-  page: Page,
-  query: string,
-  variables: unknown = {},
-): Promise<T> => {
-  const body = await page.evaluate(
-    async ([text, values]) => {
-      const session = (await (
-        await fetch('/auth/session', {
-          headers: { 'X-Kakei-Request': '1' },
-          cache: 'no-store',
-        })
-      ).json()) as { csrfToken: string };
-      const response = await fetch('/graphql', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Kakei-Request': '1',
-          'X-CSRF-Token': session.csrfToken,
-        },
-        body: JSON.stringify({ query: text, variables: values }),
-      });
-      return (await response.json()) as { data: unknown; errors?: unknown };
-    },
-    [query, variables] as const,
-  );
-  expect(body.errors).toBeUndefined();
-  return body.data as T;
-};
+import { expect, test } from './support/browser-fixture';
+import {
+  axeViolations,
+  fitsWidth,
+  heading,
+  interceptOnce,
+  invite,
+  item,
+  items,
+  notice,
+  openOverview,
+  ownGroup,
+  publicError,
+  reference,
+  send,
+  signInRecipient,
+  uuidV4,
+  versionOf,
+} from './support/group-overview-page';
 
 type Cancel = Readonly<{
   input: Record<string, unknown>;
@@ -66,40 +43,6 @@ const record = (page: Page) => {
   });
   return { cancels, loads };
 };
-const publicError = (code: string) => ({
-  status: 200,
-  json: {
-    errors: [
-      {
-        message: '現在処理できません。',
-        extensions: { code, requestId: '00000000-0000-4000-8000-000000000001' },
-      },
-    ],
-    data: null,
-  },
-});
-/** 画面が次に送る、指定したOperationの1回だけの応答を差し替える。 */
-const interceptOnce = async (
-  page: Page,
-  operationName: 'CancelInvitation' | 'GroupOverview',
-  handle: (route: Route) => Promise<void>,
-) => {
-  let handled = false;
-  await page.route('**/graphql', async (route) => {
-    const body = route.request().postDataJSON() as { operationName?: string };
-    if (handled || body.operationName !== operationName) {
-      await route.fallback();
-      return;
-    }
-    handled = true;
-    await handle(route);
-  });
-};
-
-const items = (page: Page) =>
-  page.getByRole('region', { name: '返事待ちの招待' }).getByRole('listitem');
-const item = (page: Page, invitationId: string) =>
-  items(page).filter({ hasText: reference(invitationId) });
 const opener = (page: Page, invitationId: string) =>
   item(page, invitationId).getByRole('button', {
     name: '招待を取り消す',
@@ -111,91 +54,6 @@ const dialogButton = (
   page: Page,
   name: '招待を取り消す' | 'もう一度試す' | 'やめる',
 ) => dialog(page).getByRole('button', { name, exact: true });
-const notice = (page: Page) => page.locator('.group-overview > [aria-live]');
-const heading = (page: Page) => page.getByRole('heading', { level: 1 });
-
-const signInRecipient = async (browser: Browser, control: string) => {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await prepare(page, control, 'valid', 'recipient');
-  await login(page);
-  return page;
-};
-const versionOf = async (page: Page, groupId: string) =>
-  (
-    await send<{ group: { version: number } }>(
-      page,
-      'query ($groupId: ID!) { group(groupId: $groupId) { version } }',
-      { groupId },
-    )
-  ).group.version;
-const invite = async (owner: Page, recipient: Page, groupId: string) => {
-  const { issueRecipientCode } = await send<{
-    issueRecipientCode: { code: string };
-  }>(recipient, 'mutation { issueRecipientCode { code } }');
-  const { createInvitationFromRecipientCode } = await send<{
-    createInvitationFromRecipientCode: { invitationId: string };
-  }>(
-    owner,
-    'mutation ($input: CreateInvitationFromRecipientCodeInput!) { createInvitationFromRecipientCode(input: $input) { invitationId } }',
-    {
-      input: {
-        code: issueRecipientCode.code,
-        groupId,
-        expectedVersion: await versionOf(owner, groupId),
-        operationId: randomUUID(),
-      },
-    },
-  );
-  return createInvitationFromRecipientCode.invitationId;
-};
-/** Ownerがログインし、Groupを1つ作った状態にする。 */
-const ownGroup = async (page: Page, control: string) => {
-  await prepare(page, control);
-  await login(page);
-  return (
-    await send<{ createGroup: { groupId: string } }>(
-      page,
-      'mutation ($input: CreateGroupInput!) { createGroup(input: $input) { groupId } }',
-      { input: { operationId: randomUUID() } },
-    )
-  ).createGroup.groupId;
-};
-const openOverview = async (page: Page, groupId: string) => {
-  await page.goto(`/groups/${groupId}`);
-  await expect(heading(page)).toHaveText('グループの概要');
-};
-const axeViolations = async (page: Page) => {
-  await page.addScriptTag({ path: axePath });
-  return page.evaluate(async () => {
-    const axe = (
-      window as unknown as {
-        axe: {
-          run: (
-            context: Document,
-            options: unknown,
-          ) => Promise<{ violations: { id: string }[] }>;
-        };
-      }
-    ).axe;
-    const result = await axe.run(document, {
-      runOnly: {
-        type: 'tag',
-        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
-      },
-    });
-    return result.violations.map((violation) => violation.id);
-  });
-};
-const fitsWidth = (page: Page) =>
-  page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <=
-        document.documentElement.clientWidth &&
-      [...document.querySelectorAll('dialog')].every(
-        (element) => element.scrollWidth <= element.clientWidth,
-      ),
-  );
 
 test('未ログインの/groups/[groupId]は戻り先URLなしでログイン画面へ移る', async ({
   page,

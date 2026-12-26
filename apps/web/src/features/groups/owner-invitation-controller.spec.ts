@@ -348,6 +348,22 @@ describe('Ownerの招待取消Controller', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it('コード入力から使われても、取消の案内だけを消し、ログイン画面への移動中は取り直さない', async () => {
+    const { controller, dependencies, load } = setup([canceled]);
+    controller.open(invitationId);
+    await controller.submit();
+    expect(controller.getSnapshot().notice).toBe('canceled');
+    controller.clearNotice();
+    expect(controller.getSnapshot()).toMatchObject({
+      notice: 'none',
+      overview: { version: 4 },
+    });
+    controller.requireAuthentication();
+    expect(dependencies.onAuthenticationRequired).toHaveBeenCalledTimes(1);
+    await controller.refresh();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('操作IDとCSRF Tokenを表示状態へ入れない', async () => {
     const { controller } = setup([unavailable]);
     controller.open(invitationId);

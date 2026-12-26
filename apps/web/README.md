@@ -55,4 +55,4 @@ GraphQL Operation／Result型を手書きせず、Repository rootで`pnpm codege
 pnpm --filter @kakei/web test:auth:e2e
 ```
 
-専用PG17末尾_testを`TEST_DATABASE_URL`で指定し、localhost:3000/127.0.0.1:3001を空けて実行します。Test所有の一時DBだけを作成・cleanupし、Google外部応答は合成、実SDK/実API/PG/Cookieを使います。グループ（`e2e-auth/groups.e2e.ts`）、グループの概要と招待の取消（`e2e-auth/group-overview.e2e.ts`、#362）、招待コード（`e2e-auth/invitations.e2e.ts`、#339）の画面も、同じ開発Compositionの実APIを相手に確かめます。Production入口の既存`test:e2e`と分離し、実Googleの成功とは別に記録します。契約と設定は[認証UI](../../docs/security/google-authentication-ui.md)、[開発Runbook](../../docs/operations/authentication-local-development.md)を参照してください。
+専用PG17末尾_testを`TEST_DATABASE_URL`で指定し、localhost:3000/127.0.0.1:3001を空けて実行します。Test所有の一時DBだけを作成・cleanupし、Google外部応答は合成、実SDK/実API/PG/Cookieを使います。グループ（`e2e-auth/groups.e2e.ts`）、グループの概要と招待の取消（`e2e-auth/group-overview.e2e.ts`、#362）、Ownerのコード入力（`e2e-auth/code-entry.e2e.ts`、#340）、招待コード（`e2e-auth/invitations.e2e.ts`、#339）の画面も、同じ開発Compositionの実APIを相手に確かめます。Production入口の既存`test:e2e`と分離し、実Googleの成功とは別に記録します。契約と設定は[認証UI](../../docs/security/google-authentication-ui.md)、[開発Runbook](../../docs/operations/authentication-local-development.md)を参照してください。

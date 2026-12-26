@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { CodeEntryViewState } from '../code-entry-state';
 import type {
   GroupOverview,
   GroupPendingInvitation,
@@ -6,6 +7,10 @@ import type {
 import { invitationReferenceNumber } from '../invitation-reference-number';
 import type { OwnerInvitationViewState } from '../owner-invitation-state';
 import { CancelInvitationDialog } from './cancel-invitation-dialog';
+import {
+  CodeEntryDialog,
+  type CodeEntryDialogProps,
+} from './code-entry-dialog';
 import { GroupSummaryItems, Time } from './group-summary-items';
 
 const messages: Readonly<Record<OwnerInvitationViewState['notice'], string>> = {
@@ -20,6 +25,13 @@ const messages: Readonly<Record<OwnerInvitationViewState['notice'], string>> = {
   'maybe-canceled':
     'この招待は、すでに取り消されている可能性があります。一覧で確かめてください。',
 };
+const entryMessages: Readonly<Record<CodeEntryViewState['notice'], string>> = {
+  none: '',
+  'maybe-invited':
+    '招待がすでに作成されている可能性があります。返事待ちの招待の一覧で確かめてください。',
+  'not-invitable': 'このグループでは、いま招待できません。',
+};
+const entryOpenerId = 'open-code-entry';
 const openerId = (invitationId: string) => `cancel-${invitationId}`;
 
 function InvitationItem(
@@ -68,7 +80,7 @@ function InvitationItem(
  * Group概要と、Owner向けの返事待ちの招待を表示する（#331 §1・§2・§7）。通信と操作IDの管理は呼出し元のControllerが行う。
  * 一覧を出すかどうかはAPIが返した`pendingInvitations`だけで決め、役割から推測しない。
  * @param props 概要を取得できている表示状態と、操作の処理。
- * @returns 要約、取消の結果の通知領域、招待の一覧、開いていれば確認dialog。
+ * @returns 要約、操作の結果の通知領域、コード入力の入口、招待の一覧、開いていればdialog。
  */
 export function GroupOverviewView(
   props: Readonly<{
@@ -79,8 +91,17 @@ export function GroupOverviewView(
     ) => void;
     /** 確定、または同じ操作の再試行を1回要求する。 */ onSubmit: () => void;
     /** 確認を終える（Cancel）。 */ onDismiss: () => void;
+    /** コード入力の状態と操作。 */
+    codeEntry: Readonly<{
+      /** 表示状態。入力中だけコードを含む。 */ state: CodeEntryViewState;
+      /** dialogを開く。 */ onOpen: () => void;
+    }> &
+      Omit<CodeEntryDialogProps, 'dialog' | 'refresh'>;
   }>,
 ) {
+  const { codeEntry } = props;
+  const entryOpen = codeEntry.state.dialog !== null;
+  const entryNotice = codeEntry.state.notice;
   const { overview, dialog, refresh, redirecting, notice } = props.state;
   const invitations = overview.pendingInvitations;
   const busy = refresh === 'running' || redirecting;
@@ -99,6 +120,20 @@ export function GroupOverviewView(
     else heading.current?.focus();
     opened.current = undefined;
   }, [target, notice]);
+  const entryOpened = useRef(false);
+  useEffect(() => {
+    if (entryOpen) {
+      entryOpened.current = true;
+      return;
+    }
+    if (!entryOpened.current) return;
+    entryOpened.current = false;
+    // 確かめる一覧があるときは節の見出しへ、招待できなくなって節ごと消えたときは本文へ移す。
+    const opener = document.getElementById(entryOpenerId);
+    if (opener === null) document.getElementById('main')?.focus();
+    else if (entryNotice === 'none') opener.focus();
+    else heading.current?.focus();
+  }, [entryOpen, entryNotice]);
   return (
     <div className="group-overview" aria-busy={busy}>
       <dl className="group-item">
@@ -111,11 +146,15 @@ export function GroupOverviewView(
         <GroupSummaryItems group={overview} />
       </dl>
       <p
-        role={notice === 'none' || notice === 'canceled' ? 'status' : 'alert'}
+        role={
+          entryNotice === 'none' && (notice === 'none' || notice === 'canceled')
+            ? 'status'
+            : 'alert'
+        }
         aria-live="polite"
         aria-atomic="true"
       >
-        {messages[notice]}
+        {entryNotice === 'none' ? messages[notice] : entryMessages[entryNotice]}
       </p>
       {refresh === 'failed' && (
         <p role="alert">
@@ -130,6 +169,9 @@ export function GroupOverviewView(
           <h2 id="pending-invitations-heading" ref={heading} tabIndex={-1}>
             返事待ちの招待
           </h2>
+          <button type="button" id={entryOpenerId} onClick={codeEntry.onOpen}>
+            招待コードを入力
+          </button>
           {invitations.items.length === 0 ? (
             <p>返事待ちの招待はありません。</p>
           ) : (
@@ -156,6 +198,16 @@ export function GroupOverviewView(
           dialog={dialog}
           onSubmit={props.onSubmit}
           onDismiss={props.onDismiss}
+        />
+      )}
+      {codeEntry.state.dialog !== null && (
+        <CodeEntryDialog
+          dialog={codeEntry.state.dialog}
+          refresh={refresh}
+          onChange={codeEntry.onChange}
+          onSubmit={codeEntry.onSubmit}
+          onDismiss={codeEntry.onDismiss}
+          onReload={codeEntry.onReload}
         />
       )}
     </div>

@@ -50,7 +50,10 @@ const uuidV4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && uuidV4.test(value);
-const codes: Readonly<Record<string, GroupOverviewFailure>> = {
+/** 概要・取消・コード入力に共通の、公開Error codeの対応表。 */
+export const groupOverviewCodes: Readonly<
+  Record<string, GroupOverviewFailure>
+> = {
   AUTHENTICATION_REQUIRED: 'authentication-required',
   REQUEST_REJECTED: 'rejected',
   INVALID_REQUEST: 'rejected',
@@ -119,19 +122,29 @@ export const parseGroupOverview = (
 };
 
 /**
+ * 取消とコード入力の結果に共通の、Groupと招待のIDを検査する。
+ * @param value 未検証の値。
+ * @returns 2つのIDだけの値。契約外ならundefined。
+ */
+export const parseInvitationReference = (
+  value: unknown,
+): CanceledInvitation | undefined => {
+  if (!isRecord(value)) return undefined;
+  const { groupId, invitationId } = value;
+  return isUuid(groupId) && isUuid(invitationId)
+    ? { groupId, invitationId }
+    : undefined;
+};
+
+/**
  * `cancelInvitation`の`data`を検査する。
  * @param data GraphQL応答の`data`。未検証。
  * @returns 取り消したGroupと招待のID。契約外ならundefined。
  */
 export const parseCancelInvitation = (
   data: unknown,
-): CanceledInvitation | undefined => {
-  if (!isRecord(data) || !isRecord(data.cancelInvitation)) return undefined;
-  const { groupId, invitationId } = data.cancelInvitation;
-  return isUuid(groupId) && isUuid(invitationId)
-    ? { groupId, invitationId }
-    : undefined;
-};
+): CanceledInvitation | undefined =>
+  isRecord(data) ? parseInvitationReference(data.cancelInvitation) : undefined;
 
 /**
  * Group概要・取消の応答を、共通の読取り（#304 §5）と#331 §10のcode表で分類する。
@@ -143,4 +156,4 @@ export const readGroupOverviewResponse = <T>(
   response: Response,
   parse: (data: unknown) => T | undefined,
 ): Promise<GroupOverviewResult<T>> =>
-  readBusinessGraphQLResponse(response, parse, codes);
+  readBusinessGraphQLResponse(response, parse, groupOverviewCodes);

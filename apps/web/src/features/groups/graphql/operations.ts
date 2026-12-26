@@ -58,3 +58,15 @@ export const CANCEL_INVITATION_DOCUMENT = /* GraphQL */ `
     }
   }
 `;
+
+/** Ownerのコード入力（#246 §2）。Browserから同一Originの`/graphql`へだけ送るMutation。 */
+export const CREATE_INVITATION_DOCUMENT = /* GraphQL */ `
+  mutation CreateInvitationFromRecipientCode(
+    $input: CreateInvitationFromRecipientCodeInput!
+  ) {
+    createInvitationFromRecipientCode(input: $input) {
+      groupId
+      invitationId
+    }
+  }
+`;

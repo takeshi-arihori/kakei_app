@@ -1,4 +1,5 @@
 import type { GroupOverview } from './graphql/group-overview-response';
+import type { NotSentReason } from './session-mutation';
 
 /** 取消の対象。確認を開いた時点の値に固定し、概要を取り直しても変えない（#331 §9の1）。 */
 export interface CancelTarget {
@@ -11,9 +12,6 @@ export interface CancelTarget {
   /** 確認を開いた時点の概要の`version`。 */
   readonly expectedVersion: number;
 }
-
-/** 送る前に止まった理由。Mutationは送っていない。 */
-export type NotSentReason = 'session-unavailable' | 'rate-limited';
 
 /** 確認dialogの状態。 */
 export interface CancelDialogState {
@@ -63,6 +61,9 @@ export type OwnerInvitationEvent =
       /** 確定した結果。 */ outcome: CancelOutcome;
     }>
   | Readonly<{ /** 確認を閉じる操作（Cancel）。 */ type: 'dismissed' }>
+  | Readonly<{
+      /** 別の操作を始めたので、前の案内を消す。 */ type: 'notice-cleared';
+    }>
   | Readonly<{ /** 概要の取り直しの開始。 */ type: 'refresh-started' }>
   | Readonly<{
       /** 取り直しの成功。 */ type: 'refreshed';
@@ -178,6 +179,8 @@ export const transition = (
             dialog: null,
             notice: dialog.uncertain ? 'maybe-canceled' : 'none',
           };
+    case 'notice-cleared':
+      return state.notice === 'none' ? state : { ...state, notice: 'none' };
     case 'refresh-started':
       return { ...state, refresh: 'running' };
     case 'refreshed':

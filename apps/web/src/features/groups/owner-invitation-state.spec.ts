@@ -55,6 +55,12 @@ describe('Ownerの招待取消の状態遷移', () => {
     });
   });
 
+  it('別の操作を始めたら案内だけを消し、案内がなければ同じ参照を返す', () => {
+    const noticed = { ...initial, notice: 'canceled' } as const;
+    expect(run([{ type: 'notice-cleared' }], noticed)).toEqual(initial);
+    expect(run([{ type: 'notice-cleared' }])).toBe(initial);
+  });
+
   it('開いた時点の版と期限を対象に固定し、前の案内を消す', () => {
     const state = run([open], { ...initial, notice: 'canceled' });
     expect(state.dialog).toEqual({

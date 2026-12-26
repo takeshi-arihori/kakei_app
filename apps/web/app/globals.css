@@ -8,6 +8,7 @@
   --paper: #f7f8f3;
   --accent: #225b49;
   --focus: #935219;
+  --error: #a12622;
 }
 
 body {
@@ -187,3 +188,12 @@ main:focus-visible {
 .confirm-dialog h2 { margin: 0 0 1rem; font-size: 1.4rem; }
 .confirm-dialog p { margin: 1rem 0; }
 .confirm-dialog p:empty { margin: 0; }
+.confirm-dialog label { display: block; font-weight: 700; }
+/* 16px未満だとiOSが入力時に拡大するので、本文と同じ大きさを保つ。 */
+.confirm-dialog input { display: block; width: 100%; min-height: 44px; margin-top: .4rem; padding: .5rem .75rem; border: 1px solid var(--muted); border-radius: .6rem; background: white; color: var(--ink); font-family: ui-monospace, monospace; font-size: 1rem; }
+.confirm-dialog input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.confirm-dialog input[aria-invalid='true'] { border: 2px solid var(--error); }
+.confirm-dialog input:read-only { background: var(--paper); }
+.confirm-dialog .field-error { margin: .4rem 0 0; color: var(--error); font-weight: 700; }
+.confirm-dialog h2:focus { outline: none; }
+.invitation-reference { font-size: 2rem; font-weight: 700; letter-spacing: .05em; }
