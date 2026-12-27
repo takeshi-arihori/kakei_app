@@ -1,6 +1,10 @@
-import type { QueryResult } from 'pg';
+import type { Pool, QueryResult } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 
+import {
+  openSeveringPool,
+  type SeveringPoint,
+} from '../../../../../test/support/severing-postgres-server.js';
 import { createAuthenticationTransactionScopes } from './authentication-transaction-scopes.js';
 import { createAuthenticationTransactions } from './authentication-transactions.js';
 
@@ -33,6 +37,43 @@ const fixture = () => {
     runner: createAuthenticationTransactions(pool, scopes),
   };
 };
+
+describe('認証Transactionが借りた接続の切断', () => {
+  const runOn = (pool: Pool) =>
+    createAuthenticationTransactions(
+      pool,
+      createAuthenticationTransactionScopes(),
+    ).run((connection) => connection.query('SELECT 1'));
+
+  it.each<SeveringPoint>(['queryの実行中', 'queryを実行していない間'])(
+    '%sに切れても、Processを落とさず障害にし、次は新しい接続で成功する',
+    async (point) => {
+      const severing = await openSeveringPool(point);
+      try {
+        expect(await runOn(severing.pool)).toEqual({ status: 'unavailable' });
+
+        expect(severing.uncaught).toEqual([]);
+        expect(severing.statements).toHaveLength(1);
+        expect((await runOn(severing.pool)).status).toBe('committed');
+        expect(severing.statements).toHaveLength(2);
+      } finally {
+        await severing.close();
+      }
+    },
+  );
+
+  it('返した接続を繰り返し借りても、監視が増えない', async () => {
+    const severing = await openSeveringPool('切らない');
+    try {
+      for (let count = 0; count < 3; count += 1) await runOn(severing.pool);
+
+      expect(severing.listenersOnAcquire).toEqual([1, 1, 1]);
+      expect(severing.statements).toHaveLength(1);
+    } finally {
+      await severing.close();
+    }
+  });
+});
 
 describe('認証Transaction Outcome', () => {
   it('queryがない間のDriver errorも原因を漏らさず中断/破棄する', async () => {

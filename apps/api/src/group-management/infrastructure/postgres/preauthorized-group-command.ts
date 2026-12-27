@@ -17,6 +17,7 @@ import {
   type OperationId,
 } from '../../application/group-repository.js';
 import type { ActorSubject, GroupId } from '../../domain/group.js';
+import { borrowConnection, returnConnection } from './borrowed-connection.js';
 import { PostgresGroupCommitKernel } from './group-commit-kernel.js';
 import {
   GroupReadUnavailable,
@@ -237,7 +238,7 @@ export class PostgresPreauthorizedGroupCommand {
     let transactionOpen = false;
     let discardConnection = false;
     try {
-      client = await this.options.pool.connect();
+      client = await borrowConnection(this.options.pool);
       await client.query('BEGIN');
       transactionOpen = true;
       const committed = await this.runWithin(client, input, indexed);
@@ -258,7 +259,7 @@ export class PostgresPreauthorizedGroupCommand {
       }
       return this.unavailable();
     } finally {
-      client?.release(discardConnection);
+      if (client !== undefined) returnConnection(client, discardConnection);
     }
   }
 

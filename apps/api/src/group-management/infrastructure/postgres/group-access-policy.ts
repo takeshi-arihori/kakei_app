@@ -19,6 +19,7 @@ import {
 } from '../../application/group-access-policy.js';
 import type { ActorSubject, GroupId } from '../../domain/group.js';
 import type { CommitGroupRequest } from '../../application/group-repository.js';
+import { borrowConnection, returnConnection } from './borrowed-connection.js';
 import { PostgresGroupReadRepository } from './group-read-repository.js';
 import { PostgresGroupStateWriter } from './group-state-writer.js';
 
@@ -89,7 +90,7 @@ export class PostgresGroupAccessPolicy implements GroupAccessPolicyPort {
     let client: PoolClient | undefined;
     let transactionOpen = false;
     try {
-      client = await this.options.pool.connect();
+      client = await borrowConnection(this.options.pool);
       await client.query('BEGIN');
       transactionOpen = true;
 
@@ -176,7 +177,7 @@ export class PostgresGroupAccessPolicy implements GroupAccessPolicyPort {
       this.reportUnavailable();
       return { kind: 'Unavailable' };
     } finally {
-      client?.release();
+      if (client !== undefined) returnConnection(client);
     }
   }
 
@@ -197,7 +198,7 @@ export class PostgresGroupAccessPolicy implements GroupAccessPolicyPort {
     let client: PoolClient | undefined;
     let transactionOpen = false;
     try {
-      client = await this.options.pool.connect();
+      client = await borrowConnection(this.options.pool);
       await client.query('BEGIN');
       transactionOpen = true;
 
@@ -315,7 +316,7 @@ export class PostgresGroupAccessPolicy implements GroupAccessPolicyPort {
       this.reportUnavailable();
       return { kind: 'Unavailable' };
     } finally {
-      client?.release();
+      if (client !== undefined) returnConnection(client);
     }
   }
 

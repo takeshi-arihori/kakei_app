@@ -13,6 +13,7 @@ import type {
   PurgeRetiredCloseIntentsResult,
 } from '../../application/group-management-retention-port.js';
 import { OperationId } from '../../application/group-repository.js';
+import { borrowConnection, returnConnection } from './borrowed-connection.js';
 
 type FailurePoint =
   | 'afterRegistryRetired'
@@ -75,7 +76,7 @@ export class PostgresGroupManagementRetentionAdapter implements GroupManagementR
     let client: PoolClient | undefined;
     let transactionOpen = false;
     try {
-      client = await this.options.pool.connect();
+      client = await borrowConnection(this.options.pool);
       await client.query('BEGIN');
       transactionOpen = true;
 
@@ -195,7 +196,7 @@ export class PostgresGroupManagementRetentionAdapter implements GroupManagementR
       }
       return { kind: 'Unavailable' };
     } finally {
-      client?.release();
+      if (client !== undefined) returnConnection(client);
     }
   }
 
@@ -242,7 +243,7 @@ export class PostgresGroupManagementRetentionAdapter implements GroupManagementR
     let client: PoolClient | undefined;
     let transactionOpen = false;
     try {
-      client = await this.options.pool.connect();
+      client = await borrowConnection(this.options.pool);
       await client.query('BEGIN');
       transactionOpen = true;
       const txNow = this.txNow();
@@ -267,7 +268,7 @@ export class PostgresGroupManagementRetentionAdapter implements GroupManagementR
       }
       return { kind: 'Unavailable' };
     } finally {
-      client?.release();
+      if (client !== undefined) returnConnection(client);
     }
   }
 

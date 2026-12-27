@@ -15,6 +15,7 @@ import type {
   GroupRepository,
   LoadedGroup,
 } from '../../application/group-repository.js';
+import { borrowConnection, returnConnection } from './borrowed-connection.js';
 import {
   GroupReadUnavailable,
   PostgresGroupReadRepository,
@@ -84,7 +85,7 @@ export class PostgresGroupRepository implements GroupRepository {
     let transactionOpen = false;
     let commitSent = false;
     try {
-      client = await this.options.pool.connect();
+      client = await borrowConnection(this.options.pool);
       await client.query('BEGIN');
       transactionOpen = true;
       const {
@@ -128,7 +129,8 @@ export class PostgresGroupRepository implements GroupRepository {
       return { kind: 'Unavailable' };
     } finally {
       // COMMIT送信後の障害は結果不明。rollbackで確定失敗と扱わず接続を破棄する。
-      client?.release(commitSent && transactionOpen);
+      if (client !== undefined)
+        returnConnection(client, commitSent && transactionOpen);
     }
   }
 
