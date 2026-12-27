@@ -15,6 +15,7 @@ import {
   createAuthenticationHttp,
   type AuthenticationHttpHandler,
 } from '../src/presentation/http/authentication/authentication-http.js';
+import type { ExpenseRecordingGraphQLUseCases } from '../src/expense-recording/presentation/graphql/expense-recording-resolvers.js';
 import type { GroupManagementGraphQLUseCases } from '../src/group-management/presentation/graphql/group-management-resolvers.js';
 import type { GraphQLAuthenticationService } from '../src/presentation/graphql/authenticated-operation.js';
 import type { GraphQLAuthenticationCapability } from '../src/presentation/graphql/graphql-request-identity.js';
@@ -22,6 +23,8 @@ import type { RecipientCodeGraphQLPorts } from '../src/presentation/graphql/reci
 import { readAuthenticationDevelopmentConfig } from './authentication-development-config.js';
 import { createAuthenticationDevelopmentKeys } from './authentication-development-keys.js';
 import { createDevelopmentBusinessPool } from './development-business-pool.js';
+import { createExpenseRecordingDevelopmentUseCases } from './expense-recording-development-composition.js';
+import { createExpenseRecordingDevelopmentKeys } from './expense-recording-development-keys.js';
 import { createGroupManagementDevelopmentUseCases } from './group-management-development-composition.js';
 import { createGroupManagementDevelopmentKeys } from './group-management-development-keys.js';
 import {
@@ -54,6 +57,15 @@ export const groupManagementDevelopmentTables = Object.freeze([
   'group_invitation_recipient_index',
 ] as const);
 
+/**
+ * 起動時に空であることを確かめるExpense Recordingの業務表（Migration 0015）。Migrationへ業務表を
+ * 加えたら、ここへも加える（Integration Testが一致を検査する）。
+ */
+export const expenseRecordingDevelopmentTables = Object.freeze([
+  'expense_aggregate_record',
+  'expense_operation_locator',
+] as const);
+
 /** 定期清掃の障害・24時間以上の遅延を、表ごとの固定Codeだけで通知する。 */
 type RateCleanupCode =
   'AUTH_HTTP_RATE_CLEANUP_UNAVAILABLE' | 'INVITATION_RATE_CLEANUP_UNAVAILABLE';
@@ -66,6 +78,8 @@ export interface AuthenticationDevelopmentRuntime {
   readonly graphql: GraphQLAuthenticationCapability;
   /** 業務Poolと使い捨てGroup鍵へ接続したGroup ManagementのUse Case。招待の3操作（#338）とGroup概要・招待取消（#361）を含む。 */
   readonly groupManagement: GroupManagementGraphQLUseCases;
+  /** 業務Poolと使い捨ての支出の鍵へ接続した、支出の登録と一覧のUse Case（#389）。 */
+  readonly expenseRecording: ExpenseRecordingGraphQLUseCases;
   /** 招待コードの発行・取消・状態確認（#338）。lease喪失後は専用leaseを開かず`SERVICE_UNAVAILABLE`にする。 */
   readonly recipientCodes: RecipientCodeGraphQLPorts;
   /** HTTP停止後に呼び、鍵・Timer・lease・3つのPoolを解放する。 */
@@ -104,6 +118,7 @@ export const openAuthenticationDevelopmentRuntime = async (
   );
   const keys = createAuthenticationDevelopmentKeys();
   const groupKeys = createGroupManagementDevelopmentKeys();
+  const expenseKeys = createExpenseRecordingDevelopmentKeys();
   let active = false,
     closed = false,
     lost = false;
@@ -120,6 +135,7 @@ export const openAuthenticationDevelopmentRuntime = async (
     active = false;
     keys.dispose();
     groupKeys.dispose();
+    expenseKeys.dispose();
     stopTimers();
     try {
       onLeaseLost();
@@ -134,6 +150,7 @@ export const openAuthenticationDevelopmentRuntime = async (
     active = false;
     keys.dispose();
     groupKeys.dispose();
+    expenseKeys.dispose();
     stopTimers();
     guard?.release(true);
     guard = undefined;
@@ -269,7 +286,10 @@ export const openAuthenticationDevelopmentRuntime = async (
       proofState[0].current_key_version !== null
     )
       throw new Error();
-    for (const table of groupManagementDevelopmentTables) {
+    for (const table of [
+      ...groupManagementDevelopmentTables,
+      ...expenseRecordingDevelopmentTables,
+    ]) {
       if ((await guard.query(`SELECT 1 FROM ${table} LIMIT 1`)).rows.length)
         throw new Error();
     }
@@ -428,6 +448,16 @@ export const openAuthenticationDevelopmentRuntime = async (
         },
       },
     });
+    const expenseRecording = createExpenseRecordingDevelopmentUseCases({
+      pool: business.pool,
+      keys: expenseKeys,
+      groupKeys,
+      onSignal: (signal) => {
+        // 固定Codeと、在籍の不整合の対象を特定するRandom UUIDだけを出す。
+        if ('groupId' in signal) console.error(signal.code, signal.groupId);
+        else console.error(signal.code);
+      },
+    });
     return {
       authentication: async (request, peer) => {
         if (!active) return unavailable();
@@ -443,6 +473,7 @@ export const openAuthenticationDevelopmentRuntime = async (
         rate: invitationRate,
       },
       groupManagement,
+      expenseRecording,
       recipientCodes: invitations.recipientCodes,
       close,
     };
