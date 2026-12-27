@@ -581,6 +581,8 @@ describe('PostgresGroupRepository', () => {
             discarded = error === true;
             connection.release(error);
           },
+          on: connection.on.bind(connection),
+          off: connection.off.bind(connection),
         } as unknown as PoolClient;
       },
     } as unknown as Pick<Pool, 'connect' | 'query'>;

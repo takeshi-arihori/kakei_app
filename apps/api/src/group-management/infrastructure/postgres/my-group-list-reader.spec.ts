@@ -19,6 +19,8 @@ const setup = (respond: (sql: string) => Promise<unknown>) => {
       return respond(sql);
     },
     release,
+    on: vi.fn(),
+    off: vi.fn(),
   } as unknown as PoolClient;
   const onUnavailable = vi.fn();
   const reader = new PostgresMyGroupListReader({
