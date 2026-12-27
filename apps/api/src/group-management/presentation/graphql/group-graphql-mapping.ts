@@ -66,8 +66,8 @@ export const isAcceptableExpectedVersion = (value: number): boolean =>
 const intMax = 2 ** 31 - 1;
 /**
  * Use Caseの整数をGraphQLの`Int`として返せる範囲に限る。範囲外は一覧・概要全体の失敗にする（一部だけ返さない）。
- * @param value 版・人数等の非負整数。
- * @param minimum 許す最小値（版は1、人数は0）。
+ * @param value 版・参加者番号・人数等の非負整数。
+ * @param minimum 許す最小値（版と参加者番号は1、人数は0）。
  * @returns 同じ値。
  * @throws 範囲外・整数でない値（呼出し側でSERVICE_UNAVAILABLEへmaskする）。
  */
