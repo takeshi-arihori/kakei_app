@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Hono } from 'hono';
 
+import type { ExpenseRecordingGraphQLUseCases } from './expense-recording/presentation/graphql/expense-recording-resolvers.js';
 import type { GroupManagementGraphQLUseCases } from './group-management/presentation/graphql/group-management-resolvers.js';
 import {
   PUBLIC_ROOT_FIELDS,
@@ -43,6 +44,11 @@ export interface CreateAppOptions {
    */
   readonly groupManagement?: GroupManagementGraphQLUseCases;
   /**
+   * GraphQLで公開する支出の登録と一覧のUse Case（#388）。未指定なら`registerExpense`と`groupExpenses`を、
+   * 認証leaseを開かずに`SERVICE_UNAVAILABLE`で封鎖する。まだどのCompositionも注入しない。
+   */
+  readonly expenseRecording?: ExpenseRecordingGraphQLUseCases;
+  /**
    * GraphQLで公開する共有認証の招待コード3操作（#335）。未指定なら`myRecipientCode`・
    * `issueRecipientCode`・`revokeRecipientCode`を専用leaseを呼ばずに`SERVICE_UNAVAILABLE`で封鎖する。
    */
@@ -61,6 +67,7 @@ export const createApp = (options: CreateAppOptions = {}) => {
   const graphql = createGraphQLEntry({
     schema: createGraphQLSchema({
       groupManagement: options.groupManagement,
+      expenseRecording: options.expenseRecording,
       recipientCodes: options.recipientCodes,
     }),
     publicRootFields: PUBLIC_ROOT_FIELDS,
