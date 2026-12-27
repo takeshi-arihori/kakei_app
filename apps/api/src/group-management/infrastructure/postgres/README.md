@@ -126,7 +126,7 @@ Unitは旧byte互換、新形式/未知field/版/用途/結果binding、Audit独
 
 ## #383 支出のための在籍確認
 
-[`expense-membership-confirmation.ts`](expense-membership-confirmation.ts)が[支出登録の整合性と保護保存のADR](../../../../../../docs/adr/expense-registration-consistency-and-protection.md)§1のGroup Management側を実装する。登録用の`PostgresExpenseRegistrationMembership`と参照用の`PostgresExpenseViewingMembership`は、結果だけが違う。Expense Recordingの型はImportせず、登録用はExpense Recordingの`ExpenseRegistrationMembershipPort`と同じ形を持つ。両者をつなぐのはCompositionだけとする。
+[`expense-membership-confirmation.ts`](expense-membership-confirmation.ts)が[支出登録の整合性と保護保存のADR](../../../../../../docs/adr/expense-registration-consistency-and-protection.md)§1のGroup Management側を実装する。登録用の`PostgresExpenseRegistrationMembership`と参照用の`PostgresExpenseViewingMembership`は、結果だけが違う。Expense Recordingの型はImportせず、登録用は`ExpenseRegistrationMembershipPort`、参照用は`ExpenseViewingMembershipPort`と同じ形を持つ。両者をつなぐのはCompositionだけとする。
 
 1. `prepare`: 接続を取る前に、Group概要と同じGroup単位の用途鍵で操作者のdigestを求める。queryは受け取らない。鍵の失敗、空digest、不正な鍵版は例外にし、missと扱わない。
 2. `confirm`: 呼出し側が開いたTransactionの`GroupSqlQuery`だけを借り、[`access-indexed-group-read.ts`](access-indexed-group-read.ts)で索引照会 → Group行の`FOR SHARE` → 索引の再照合 → 復号と版の照合を行う。索引のmissとLock後の消滅は、復号せず`NotAvailable`にする。
