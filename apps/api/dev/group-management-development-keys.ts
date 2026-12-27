@@ -13,10 +13,14 @@ import {
   type DigestPurpose,
   type PurposeSeparatedDigestPort,
 } from '../src/shared/application/purpose-separated-digest.js';
+import type { ProtectedRecordKeyPort } from '../src/shared/infrastructure/protected-record/protected-record-codec.js';
 import {
-  importProtectedRecordKey,
-  type ProtectedRecordKeyPort,
-} from '../src/shared/infrastructure/protected-record/protected-record-codec.js';
+  createDevelopmentRecordKeys,
+  developmentKeyUnavailable as unavailable,
+  isDevelopmentKeyGroupId,
+  requireDevelopmentKeyGroupId,
+  requireDevelopmentKeyInput as requireCanonicalInput,
+} from './development-record-keys.js';
 
 /** 再起動後に復元できないlocalhost専用のGroup鍵。永続Providerとして利用しない。 */
 export interface GroupManagementDevelopmentKeys {
@@ -51,34 +55,6 @@ const locatorPurpose = 'group-operation-locator/v2';
 const membershipIndexPurpose = 'group-actor-membership-index/v1';
 /** #338で開発Compositionへ配る、宛先索引のContext単位用途。 */
 const recipientIndexPurpose = 'group-invitation-recipient-index/v1';
-const canonicalUuid =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-/** Codecが`seal-threshold`でRotationを要求する値。到達後は封印しない。 */
-const sealCountLimit = 1n << 31n;
-
-const unavailable = (): never => {
-  // 入力値・鍵Materialを例外へ含めない。
-  throw new Error('開発用Group鍵を利用できません');
-};
-
-const requireGroupScope = (input: {
-  contextName: string;
-  groupId: string;
-}): string => {
-  if (
-    input.contextName !== 'group-management' ||
-    typeof input.groupId !== 'string' ||
-    !canonicalUuid.test(input.groupId)
-  )
-    return unavailable();
-  return input.groupId;
-};
-
-const requireCanonicalInput = (value: Uint8Array): Uint8Array => {
-  if (!(value instanceof Uint8Array) || value.length === 0)
-    return unavailable();
-  return value;
-};
 
 /**
  * 空の専用DBで単一process leaseを得た開発Compositionだけが生成する。
@@ -95,10 +71,6 @@ export const createGroupManagementDevelopmentKeys =
       material.push(bytes);
       return bytes;
     };
-    const records = new Map<
-      string,
-      { key: Buffer; count: bigint; disabled: boolean }
-    >();
     const digestKeys = new Map<DigestPurpose, Buffer>(
       allowedDigestPurposes.map((purpose) => [purpose, generate()]),
     );
@@ -108,66 +80,15 @@ export const createGroupManagementDevelopmentKeys =
     const requestProofKey = generate();
     const auditKeys = new Map<string, Buffer>();
 
-    const recordKeys: ProtectedRecordKeyPort = {
-      async allocateForSeal(input) {
-        const groupId = requireGroupScope(input);
-        if (!active) return { status: 'key-lost', keyVersion };
-        let state = records.get(groupId);
-        if (state === undefined) {
-          state = { key: generate(), count: 0n, disabled: false };
-          records.set(groupId, state);
-        }
-        if (state.disabled || state.count >= sealCountLimit)
-          return { status: 'key-lost', keyVersion };
-        // await前に割当をburnする。同processの外側Transactionがrollbackしても戻さない。
-        const count = ++state.count;
-        const nonce = Buffer.alloc(12);
-        nonce.writeBigUInt64BE(count, 4);
-        // dispose前のMaterialをawait前にCopyし、await中のdisposeを再確認する。
-        const key = importProtectedRecordKey(state.key);
-        await Promise.resolve();
-        if (!active) {
-          key.fill(0);
-          return { status: 'key-lost', keyVersion };
-        }
-        return {
-          status: 'allocated',
-          key,
-          keyVersion,
-          nonce,
-          sealCount: count,
-        };
-      },
-      async readKey(input) {
-        const groupId = requireGroupScope(input);
-        await Promise.resolve();
-        const state = records.get(groupId);
-        if (!active || input.keyVersion !== keyVersion || state === undefined)
-          return { status: 'key-lost' };
-        return {
-          status: 'available',
-          key: importProtectedRecordKey(state.key),
-          lifecycle: state.disabled ? 'retired' : 'current',
-        };
-      },
-      async requestRotation(input) {
-        const groupId = requireGroupScope(input);
-        const state = records.get(groupId);
-        if (state !== undefined && input.keyVersion === keyVersion)
-          state.disabled = true;
-        await Promise.resolve();
-        // 使い捨てProviderは新しい鍵へ移らない。明示reset後の新processが必要。
-        throw new Error('開発用Group鍵の再起動には専用DBの明示resetが必要です');
-      },
-    };
+    const recordKeys = createDevelopmentRecordKeys({
+      contextName: 'group-management',
+      keyVersion,
+    });
 
     const policyDigests: PurposeSeparatedDigestPort = {
       async digest(input) {
         const key = digestKeys.get(input.purpose);
-        const groupId = requireGroupScope({
-          contextName: 'group-management',
-          groupId: input.groupId,
-        });
+        const groupId = requireDevelopmentKeyGroupId(input.groupId);
         const canonicalInput = requireCanonicalInput(input.canonicalInput);
         if (key === undefined || !active) return unavailable();
         const groupBytes = Buffer.from(groupId, 'utf8');
@@ -258,11 +179,7 @@ export const createGroupManagementDevelopmentKeys =
     const invitationAuditKeys: GroupInvitationAuditKeyPort = {
       async readCurrent({ scopeId }) {
         await Promise.resolve();
-        if (
-          !active ||
-          typeof scopeId !== 'string' ||
-          !canonicalUuid.test(scopeId)
-        )
+        if (!active || !isDevelopmentKeyGroupId(scopeId))
           return { status: 'unavailable' };
         let key = auditKeys.get(scopeId);
         if (key === undefined) {
@@ -280,7 +197,7 @@ export const createGroupManagementDevelopmentKeys =
 
     return {
       keyVersion,
-      recordKeys,
+      recordKeys: recordKeys.port,
       policyDigests,
       locatorKeys,
       membershipIndexKeys,
@@ -290,7 +207,7 @@ export const createGroupManagementDevelopmentKeys =
       dispose() {
         active = false;
         for (const bytes of material) bytes.fill(0);
-        records.clear();
+        recordKeys.dispose();
         digestKeys.clear();
         auditKeys.clear();
       },
