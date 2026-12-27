@@ -191,6 +191,15 @@ const pendingIdsOf = (
     ({ invitationId }) => invitationId.value,
   );
 
+/** 一覧を比較できる値へ写す。項目が増えたら検出できるよう、Keyは絞らない。 */
+const participantsOf = (
+  overview: Awaited<ReturnType<ReturnType<typeof setup>['get']>>,
+) =>
+  overview.activeParticipants.map(({ participantId, ...rest }) => ({
+    participantId: participantId.value,
+    ...rest,
+  }));
+
 describe('GroupOverviewQueryService.getGroupOverview', () => {
   it('asks the read port once for the requested Group and the actor', async () => {
     const { get, readForViewer } = setup(read(activeGroup()));
@@ -223,6 +232,7 @@ describe('GroupOverviewQueryService.getGroupOverview', () => {
       expect(Object.keys(overview).sort()).toEqual(
         [
           'activeParticipantCount',
+          'activeParticipants',
           'createdAt',
           'deleteEligibleAt',
           'groupId',
@@ -312,6 +322,106 @@ describe('GroupOverviewQueryService.getGroupOverview', () => {
 
       expect(overview.myRole).toBe('Participant');
       expect(overview.joinedAt.value).toBe('2026-11-04T00:00:00.000Z');
+    });
+  });
+
+  describe('active participants (ADR manual-expense-public-contract §2)', () => {
+    const p1 = { participantId: 'p-1', joinOrder: 1 };
+    const p2 = { participantId: 'p-2', joinOrder: 2 };
+
+    it.each([
+      ['the Owner', me, true],
+      ['a non-owner Participant', other, false],
+    ] as const)(
+      'returns only the four items, marking the viewer and the Owner, to %s',
+      async (_label, viewer, viewerIsOwner) => {
+        const { get } = setup(read(activeGroup()));
+
+        expect(participantsOf(await get(viewer))).toEqual([
+          { ...p1, isMe: viewerIsOwner, isOwner: true },
+          { ...p2, isMe: !viewerIsOwner, isOwner: false },
+        ]);
+      },
+    );
+
+    it('orders by join order regardless of the stored order, the viewer and the Owner', async () => {
+      const { get } = setup(
+        read(
+          activeGroup({
+            ownerParticipantId: ParticipantId.from('p-2'),
+            participants: [
+              participant('p-10', me, 10, '2026-11-10T00:00:00.000Z'),
+              participant('p-2', third, 2, '2026-11-02T00:00:00.000Z'),
+              participant('p-1', other, 1, '2026-11-01T00:00:00.000Z'),
+            ],
+          }),
+        ),
+      );
+
+      expect(participantsOf(await get())).toEqual([
+        { ...p1, isMe: false, isOwner: false },
+        { ...p2, isMe: false, isOwner: true },
+        { participantId: 'p-10', joinOrder: 10, isMe: true, isOwner: false },
+      ]);
+    });
+
+    it('omits Participants who left and lists a rejoined actor once as the new Participant', async () => {
+      const left = '2026-11-03T00:00:00.000Z';
+      const { get } = setup(
+        read(
+          activeGroup({
+            participants: [
+              participant('p-1', other, 1, '2026-11-01T00:00:00.000Z'),
+              participant('p-2', me, 2, '2026-11-02T00:00:00.000Z', left),
+              participant('p-3', third, 3, '2026-11-02T00:00:00.000Z', left),
+              participant('p-4', me, 4, '2026-11-04T00:00:00.000Z'),
+            ],
+          }),
+        ),
+      );
+
+      const overview = await get();
+
+      expect(participantsOf(overview)).toEqual([
+        { ...p1, isMe: false, isOwner: true },
+        { participantId: 'p-4', joinOrder: 4, isMe: true, isOwner: false },
+      ]);
+      expect(overview.activeParticipantCount).toBe(2);
+    });
+
+    it.each(['Fencing', 'Canceling'] as const)(
+      'returns the same list to a non-owner Participant while closing (%s)',
+      async (phase) => {
+        const { get } = setup(read(closingGroup(phase)));
+
+        expect(participantsOf(await get(other))).toEqual([
+          { ...p1, isMe: false, isOwner: true },
+          { ...p2, isMe: true, isOwner: false },
+        ]);
+      },
+    );
+
+    it('returns the Participants active at archive and marks the owner at archive as the Owner', async () => {
+      const { get } = setup(read(archivedGroup(me)));
+
+      const overview = await get();
+
+      expect(participantsOf(overview)).toEqual([
+        { ...p1, isMe: true, isOwner: true },
+        { ...p2, isMe: false, isOwner: false },
+      ]);
+      expect(overview.activeParticipantCount).toBe(2);
+    });
+
+    it('returns a frozen list of frozen items', async () => {
+      const { get } = setup(read(activeGroup()));
+
+      const { activeParticipants } = await get();
+
+      expect(Object.isFrozen(activeParticipants)).toBe(true);
+      expect(activeParticipants.every((item) => Object.isFrozen(item))).toBe(
+        true,
+      );
     });
   });
 

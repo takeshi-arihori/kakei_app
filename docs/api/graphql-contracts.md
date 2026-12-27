@@ -178,17 +178,17 @@ Knowledge Stateは次の3値だけを使う。
 ## Query.group
 
 - Knowledge State: Confirmed
-- Context: Group Management（[Group概要と招待取消のADR](../adr/group-overview-and-owner-invitation-cancel-contract.md) §1〜§3・§8、#358・#360）
-- Use Case: ログインした本人が、参照できる1つのGroupの概要を確認する。現在Ownerは、Pending招待の一覧も確認する（`GroupOverviewQueryService.getGroupOverview`）
+- Context: Group Management（[Group概要と招待取消のADR](../adr/group-overview-and-owner-invitation-cancel-contract.md) §1〜§3・§8、#358・#360。`activeParticipants`は[手入力支出の公開契約ADR](../adr/manual-expense-public-contract.md) §2、#387）
+- Use Case: ログインした本人が、参照できる1つのGroupの概要とActive参加者を確認する。現在Ownerは、Pending招待の一覧も確認する（`GroupOverviewQueryService.getGroupOverview`）
 - Actor: 認証lease（`activity`）の`actorSubject`だけ
 - Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。対象者は`myGroups`と同じ（Archived以外は自分がActive Participant、ArchivedはownerAtArchiveだけ）。access索引での事前認可とLock後の再認可は読取PortとApplicationが行う
 - Input: 引数`groupId`だけ。小文字canonicalのUUIDv4以外は、本人性を確かめた後にUse Caseを呼ばず`INVALID_INPUT`
-- Result: `GroupOverview`。`myGroups`の1行と同じ7項目と`version`（Lockで固定した版。取消とコード入力の期待版に使う）、`pendingInvitations`を返す。`pendingInvitations`は、GroupがActiveで閲覧者が現在Ownerのときだけ値を持ち、それ以外は`null`（Errorにしない）。各要素は`invitationId`・`invitedAt`・`expiresAt`だけで、期限前のPendingを`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。対象がなければ`items: []`・`hasMore: false`。時刻はRFC 3339 UTC（ミリ秒）。宛先・発行者・参加者の識別子は返さない
-- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、自分宛てのPendingがあるだけの非在籍者、他GroupのID。区別しない）、`SERVICE_UNAVAILABLE`（読取・Clock・Alertの障害、写像できない値（`Int`の範囲外の版を含む）、想定外例外、能力未注入。一部だけは返さない）。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
+- Result: `GroupOverview`。`myGroups`の1行と同じ7項目と`version`（Lockで固定した版。取消とコード入力の期待版に使う）、`activeParticipants`、`pendingInvitations`を返す。`activeParticipants`は、Active参加者の`participantId`・`joinOrder`・`isMe`・`isOwner`だけを`joinOrder`の昇順で、対象者全員に返す。Archivedでは終了した時点のActive参加者を返し、`isOwner`は`ownerAtArchive`の1件になる。`pendingInvitations`は、GroupがActiveで閲覧者が現在Ownerのときだけ値を持ち、それ以外は`null`（Errorにしない）。各要素は`invitationId`・`invitedAt`・`expiresAt`だけで、期限前のPendingを`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。対象がなければ`items: []`・`hasMore: false`。時刻はRFC 3339 UTC（ミリ秒）。招待の宛先・発行者とActorの識別子は返さない
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、自分宛てのPendingがあるだけの非在籍者、他GroupのID。区別しない）、`SERVICE_UNAVAILABLE`（読取・Clock・Alertの障害、写像できない値（`Int`の範囲外の版・参加者番号を含む）、想定外例外、能力未注入。一部だけは返さない）。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
 - Rate: 掛けない（ADR 5A）。Production Gateで業務GraphQLのRateを決めるときに対象へ含める
 - Idempotency: 状態を変更しないQuery。認証leaseのidle延長だけが起こる
-- Concurrency / Retry: 同じQueryを再実行できる。`version`と一覧は同じ固定版から作る
-- Compatibility: 参加者一覧・履歴・表示属性は未提供で、後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする。ネストListは1つのAggregateから作る最大20件で追加のI/Oがないので、Cost分析は不要とした（ADR §2）
+- Concurrency / Retry: 同じQueryを再実行できる。`version`と2つの一覧は同じ固定版から作る
+- Compatibility: 退出した参加者・履歴・表示属性は未提供で、後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする。ネストListは1つのAggregateから作る最大4件の参加者と最大20件の招待で追加のI/Oがないので、Cost分析は不要とした（Group概要のADR §2と同じ理由）
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`get-group-overview.ts`](../../apps/api/src/group-management/application/use-cases/get-group-overview.ts)。能力は`createApp`の`groupManagement.ownerInvitations`へ取消と1組で注入する。#361で使い捨て開発Compositionだけが注入する。通常mainは未注入で封鎖する
 - Test: [`owner-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/owner-invitation-graphql.spec.ts)（Fakeの認証能力とUse Case）、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと実PGの読取は#358の[`group-overview-reader.integration.spec.ts`](../../apps/api/test/group-overview-reader.integration.spec.ts)、HTTP経由の実PGは#361の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)

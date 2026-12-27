@@ -81,6 +81,14 @@ export type ExpenseParticipant = {
   participantId: Scalars['ID']['output'];
 };
 
+export type GroupActiveParticipant = {
+  __typename?: 'GroupActiveParticipant';
+  isMe: Scalars['Boolean']['output'];
+  isOwner: Scalars['Boolean']['output'];
+  joinOrder: Scalars['Int']['output'];
+  participantId: Scalars['ID']['output'];
+};
+
 export type GroupExpenseItem = {
   __typename?: 'GroupExpenseItem';
   allocations: Array<ExpenseAllocation>;
@@ -108,6 +116,7 @@ export enum GroupLifecycle {
 export type GroupOverview = {
   __typename?: 'GroupOverview';
   activeParticipantCount: Scalars['Int']['output'];
+  activeParticipants: Array<GroupActiveParticipant>;
   createdAt: Scalars['String']['output'];
   deleteEligibleAt?: Maybe<Scalars['String']['output']>;
   groupId: Scalars['ID']['output'];
@@ -369,6 +378,7 @@ export type ResolversTypes = {
   ExpenseAllocation: ResolverTypeWrapper<ExpenseAllocation>;
   ExpenseAllocationInput: ExpenseAllocationInput;
   ExpenseParticipant: ResolverTypeWrapper<ExpenseParticipant>;
+  GroupActiveParticipant: ResolverTypeWrapper<GroupActiveParticipant>;
   GroupExpenseItem: ResolverTypeWrapper<GroupExpenseItem>;
   GroupExpenseList: ResolverTypeWrapper<GroupExpenseList>;
   GroupLifecycle: GroupLifecycle;
@@ -410,6 +420,7 @@ export type ResolversParentTypes = {
   ExpenseAllocation: ExpenseAllocation;
   ExpenseAllocationInput: ExpenseAllocationInput;
   ExpenseParticipant: ExpenseParticipant;
+  GroupActiveParticipant: GroupActiveParticipant;
   GroupExpenseItem: GroupExpenseItem;
   GroupExpenseList: GroupExpenseList;
   GroupOverview: GroupOverview;
@@ -465,6 +476,13 @@ export type ExpenseParticipantResolvers<ContextType = any, ParentType extends Re
   participantId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
+export type GroupActiveParticipantResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupActiveParticipant'] = ResolversParentTypes['GroupActiveParticipant']> = {
+  isMe?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  isOwner?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  joinOrder?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  participantId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
 export type GroupExpenseItemResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupExpenseItem'] = ResolversParentTypes['GroupExpenseItem']> = {
   allocations?: Resolver<Array<ResolversTypes['ExpenseAllocation']>, ParentType, ContextType>;
   amount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
@@ -482,6 +500,7 @@ export type GroupExpenseListResolvers<ContextType = any, ParentType extends Reso
 
 export type GroupOverviewResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupOverview'] = ResolversParentTypes['GroupOverview']> = {
   activeParticipantCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  activeParticipants?: Resolver<Array<ResolversTypes['GroupActiveParticipant']>, ParentType, ContextType>;
   createdAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   deleteEligibleAt?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
@@ -580,6 +599,7 @@ export type Resolvers<ContextType = any> = {
   CreateInvitationFromRecipientCodeResult?: CreateInvitationFromRecipientCodeResultResolvers<ContextType>;
   ExpenseAllocation?: ExpenseAllocationResolvers<ContextType>;
   ExpenseParticipant?: ExpenseParticipantResolvers<ContextType>;
+  GroupActiveParticipant?: GroupActiveParticipantResolvers<ContextType>;
   GroupExpenseItem?: GroupExpenseItemResolvers<ContextType>;
   GroupExpenseList?: GroupExpenseListResolvers<ContextType>;
   GroupOverview?: GroupOverviewResolvers<ContextType>;

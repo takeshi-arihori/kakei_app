@@ -138,7 +138,15 @@ type GroupOverview {
   createdAt: String!
   joinedAt: String!
   deleteEligibleAt: String
+  activeParticipants: [GroupActiveParticipant!]!
   pendingInvitations: GroupPendingInvitationList
+}
+
+type GroupActiveParticipant {
+  participantId: ID!
+  joinOrder: Int!
+  isMe: Boolean!
+  isOwner: Boolean!
 }
 
 type GroupPendingInvitationList {

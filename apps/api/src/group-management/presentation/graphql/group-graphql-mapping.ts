@@ -5,6 +5,7 @@ import {
   type CancelInvitationResult,
   type CreateGroupResult,
   type CreateInvitationFromRecipientCodeResult,
+  type GroupActiveParticipant as GroupActiveParticipantOutput,
   type GroupOverview as GroupOverviewOutput,
   type GroupPendingInvitation as GroupPendingInvitationOutput,
   type MyGroupList as MyGroupListOutput,
@@ -19,6 +20,7 @@ import type {
 import type { OwnerInvitationCancelled } from '../../application/use-cases/cancel-owner-invitation.js';
 import type {
   GroupOverview,
+  GroupOverviewParticipant,
   GroupOverviewPendingInvitation,
 } from '../../application/use-cases/get-group-overview.js';
 import type {
@@ -186,18 +188,29 @@ const toGroupPendingInvitation = (
   expiresAt: invitation.expiresAt.value,
 });
 
+const toGroupActiveParticipant = (
+  participant: GroupOverviewParticipant,
+): GroupActiveParticipantOutput => ({
+  participantId: participant.participantId.value,
+  joinOrder: publicInt(participant.joinOrder, 1),
+  isMe: participant.isMe,
+  isOwner: participant.isOwner,
+});
+
 /**
- * Group概要をSDLの形へ写像する（ADR group-overview-and-owner-invitation-cancel-contract §1・§2）。
+ * Group概要をSDLの形へ写像する（ADR group-overview-and-owner-invitation-cancel-contract §1・§2、
+ * manual-expense-public-contract §2）。
  * 7項目と`version`は`myGroups`の1行と同じ写像を使う。一覧の`null`（対象外）と空の一覧を区別し、
  * 並び・件数・`hasMore`はUse Caseの結果を保つ。
  * @param overview Use Caseの結果。
- * @returns 宛先・発行者・参加者の識別子を含まない公開形。
- * @throws 写像表にない値、`Int`の範囲外の版（一部だけ返さないため呼出し側でmaskする）。
+ * @returns 宛先・発行者・Actorの識別子を含まない公開形。
+ * @throws 写像表にない値、`Int`の範囲外の版・参加者番号（一部だけ返さないため呼出し側でmaskする）。
  */
 export const toGroupOverviewOutput = (
   overview: GroupOverview,
 ): GroupOverviewOutput => ({
   ...toSummary(overview),
+  activeParticipants: overview.activeParticipants.map(toGroupActiveParticipant),
   pendingInvitations:
     overview.pendingInvitations === null
       ? null
