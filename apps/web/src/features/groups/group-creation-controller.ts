@@ -1,4 +1,5 @@
 import { ExternalStore } from '../../shared/lib/external-store';
+import { OperationId } from '../../shared/lib/operation-id';
 import type {
   AuthenticationResult,
   AuthenticationSession,
@@ -43,10 +44,12 @@ const initial: GroupCreationViewState = { phase: 'idle', message: '' };
 export class GroupCreationController {
   /** 表示状態だけを持つ。操作IDとCSRF Tokenはここへ入れない。 */
   private readonly store = new ExternalStore<GroupCreationViewState>(initial);
-  private pendingOperationId: string | undefined;
+  private readonly operationId: OperationId;
 
   /** @param dependencies Session確認・送信・遷移の能力。 */
-  constructor(private readonly dependencies: GroupCreationDependencies) {}
+  constructor(private readonly dependencies: GroupCreationDependencies) {
+    this.operationId = new OperationId(dependencies.newOperationId);
+  }
 
   /** @returns 秘密値を含まない現在の表示状態。 */
   readonly getSnapshot: () => GroupCreationViewState = this.store.getSnapshot;
@@ -66,7 +69,7 @@ export class GroupCreationController {
   }
 
   private settle(state: GroupCreationViewState) {
-    this.pendingOperationId = undefined;
+    this.operationId.discard();
     this.set(state);
   }
 
@@ -82,8 +85,7 @@ export class GroupCreationController {
   async submit(): Promise<void> {
     if (this.state.phase === 'submitting' || this.state.phase === 'redirecting')
       return;
-    const operationId = (this.pendingOperationId ??=
-      this.dependencies.newOperationId());
+    const operationId = this.operationId.acquire();
     this.set({ phase: 'submitting', message: 'グループを作成しています。' });
     const session = await this.dependencies.inspectSession();
     if (session.status === 'required') {

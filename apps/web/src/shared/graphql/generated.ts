@@ -2,7 +2,28 @@
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
+export type AcceptInvitationInput = {
+  expectedVersion: number;
+  groupId: string | number;
+  invitationId: string | number;
+  operationId: string | number;
+};
+
+export type CancelInvitationInput = {
+  expectedVersion: number;
+  groupId: string | number;
+  invitationId: string | number;
+  operationId: string | number;
+};
+
 export type CreateGroupInput = {
+  operationId: string | number;
+};
+
+export type CreateInvitationFromRecipientCodeInput = {
+  code: string;
+  expectedVersion: number;
+  groupId: string | number;
   operationId: string | number;
 };
 
@@ -43,6 +64,27 @@ export type CreateGroupMutationVariables = Exact<{
 
 export type CreateGroupMutation = { createGroup: { groupId: string } };
 
+export type GroupOverviewQueryVariables = Exact<{
+  groupId: string | number;
+}>;
+
+
+export type GroupOverviewQuery = { group: { groupId: string, version: number, lifecycle: GroupLifecycle, myRole: GroupRole, activeParticipantCount: number, createdAt: string, joinedAt: string, deleteEligibleAt: string | null, pendingInvitations: { hasMore: boolean, items: Array<{ invitationId: string, invitedAt: string, expiresAt: string }> } | null } };
+
+export type CancelInvitationMutationVariables = Exact<{
+  input: CancelInvitationInput;
+}>;
+
+
+export type CancelInvitationMutation = { cancelInvitation: { groupId: string, invitationId: string } };
+
+export type CreateInvitationFromRecipientCodeMutationVariables = Exact<{
+  input: CreateInvitationFromRecipientCodeInput;
+}>;
+
+
+export type CreateInvitationFromRecipientCodeMutation = { createInvitationFromRecipientCode: { groupId: string, invitationId: string } };
+
 export type MyRecipientCodeQueryVariables = Exact<{ [key: string]: never; }>;
 
 
@@ -59,6 +101,18 @@ export type RevokeRecipientCodeMutationVariables = Exact<{
 
 
 export type RevokeRecipientCodeMutation = { revokeRecipientCode: { status: RecipientCodeRevokeStatus } };
+
+export type MyPendingInvitationsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type MyPendingInvitationsQuery = { myPendingInvitations: { hasMore: boolean, items: Array<{ invitationId: string, groupId: string, groupVersion: number, invitedAt: string, expiresAt: string, activeParticipantCount: number }> } };
+
+export type AcceptInvitationMutationVariables = Exact<{
+  input: AcceptInvitationInput;
+}>;
+
+
+export type AcceptInvitationMutation = { acceptInvitation: { groupId: string } };
 
 export type ApiStatusQueryVariables = Exact<{ [key: string]: never; }>;
 

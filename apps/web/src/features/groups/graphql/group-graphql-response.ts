@@ -63,7 +63,14 @@ const codes: Readonly<Record<string, GroupGraphQLFailure>> = {
   OPERATION_MISMATCH: 'operation-mismatch',
 };
 
-const summary = (value: unknown): MyGroupSummary | undefined => {
+/**
+ * 一覧の1行とGroup概要に共通の7項目（#305 §2、#331 §1）を検査する。
+ * @param value 未検証の値。
+ * @returns 7項目だけの値。形・enum・件数・時刻のどれかが契約外ならundefined。
+ */
+export const parseGroupSummary = (
+  value: unknown,
+): MyGroupSummary | undefined => {
   if (!isRecord(value)) return undefined;
   const {
     groupId,
@@ -113,7 +120,7 @@ export const parseMyGroups = (data: unknown): MyGroupList | undefined => {
     typeof hasMore !== 'boolean'
   )
     return undefined;
-  const parsed = items.map(summary);
+  const parsed = items.map(parseGroupSummary);
   return parsed.every((item): item is MyGroupSummary => item !== undefined)
     ? { items: parsed, hasMore }
     : undefined;

@@ -5,6 +5,7 @@ import { RecipientCodePanel } from '../../src/features/invitations/components/re
 import { createRecipientCodeClient } from '../../src/features/invitations/graphql/recipient-code-client';
 import type { RecipientCodeStatus } from '../../src/features/invitations/graphql/recipient-code-response';
 import { RecipientCodeController } from '../../src/features/invitations/recipient-code-controller';
+import { openLoginDocument } from '../../src/shared/lib/login-navigation';
 
 /**
  * 招待コードの操作を、Browserの能力（`/auth/session`のCSRF、同一Origin`/graphql`、Clipboard、Timer、画面の出来事）へ接続する。
@@ -28,7 +29,7 @@ export function RecipientCodeSection(
         const id = window.setTimeout(callback, delay);
         return () => window.clearTimeout(id);
       },
-      onAuthenticationRequired: () => window.location.assign('/login'),
+      onAuthenticationRequired: openLoginDocument,
     });
   });
   const state = useSyncExternalStore(

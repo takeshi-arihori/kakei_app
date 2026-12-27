@@ -28,6 +28,8 @@ const setup = (
       return respond(sql, values);
     },
     release,
+    on: vi.fn(),
+    off: vi.fn(),
   } as unknown as PoolClient;
   const open = vi.fn(() => Promise.reject(new Error('not used')));
   const onUnavailable = vi.fn();

@@ -19,7 +19,7 @@ test('入口で目的と利用開始前の状態を確認できる', async ({ pa
     page.getByRole('link', { name: '自分のグループを見る' }),
   ).toHaveAttribute('href', '/groups');
   await expect(
-    page.getByRole('link', { name: '招待コードを発行する' }),
+    page.getByRole('link', { name: '招待コードの発行・届いた招待の確認' }),
   ).toHaveAttribute('href', '/invitations');
   await expect(page.getByRole('button')).toHaveCount(0);
 });

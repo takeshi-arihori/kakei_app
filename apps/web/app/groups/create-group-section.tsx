@@ -5,6 +5,7 @@ import { createAuthenticationClient } from '../../src/features/authentication/au
 import { CreateGroupPanel } from '../../src/features/groups/components/create-group-panel';
 import { createGroupClient } from '../../src/features/groups/graphql/create-group-client';
 import { GroupCreationController } from '../../src/features/groups/group-creation-controller';
+import { openLoginDocument } from '../../src/shared/lib/login-navigation';
 
 /**
  * 作成操作をBrowserの能力（`/auth/session`のCSRF、同一Origin`/graphql`、乱数、Router）へ接続する。
@@ -20,7 +21,7 @@ export function CreateGroupSection() {
       client: createGroupClient(),
       newOperationId: () => crypto.randomUUID(),
       onCreated: () => router.refresh(),
-      onAuthenticationRequired: () => window.location.assign('/login'),
+      onAuthenticationRequired: openLoginDocument,
     });
   });
   const state = useSyncExternalStore(

@@ -6,6 +6,7 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 
 import type { LoadedGroup } from '../../application/group-repository.js';
 import { GroupId } from '../../domain/group.js';
+import { borrowConnection, returnConnection } from './borrowed-connection.js';
 import { PostgresGroupReadRepository } from './group-read-repository.js';
 
 /**
@@ -206,7 +207,7 @@ export const runIndexReadTransaction = async <T>(
   let transactionOpen = false;
   let discardConnection = false;
   try {
-    client = await pool.connect();
+    client = await borrowConnection(pool);
     await client.query('BEGIN');
     transactionOpen = true;
     const value = await work(client);
@@ -219,7 +220,7 @@ export const runIndexReadTransaction = async <T>(
     }
     return { ok: false };
   } finally {
-    client?.release(discardConnection);
+    if (client !== undefined) returnConnection(client, discardConnection);
   }
 };
 
