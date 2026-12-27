@@ -20,7 +20,7 @@ Expense Recordingの保存構造の正本。番号は、[Group Management](../gr
 - `digest_key_version`は`expense-operation-v1`だけを受け付ける。Codeの`EXPENSE_OPERATION_DIGEST_KEY_VERSION`と同じ値である。別の版で保存すると旧版の記録を見落として重複登録になるため、鍵のRotationの契約が決まるまで広げない。
 - 鍵を失ったGroupと、鍵を一度も発行していないGroupは、この表だけでは区別を保証できない。鍵のPortは、喪失を障害として返す契約で区別する。保存のAdapter（[`postgres-expense-registration-store.ts`](../../src/expense-recording/infrastructure/postgres/postgres-expense-registration-store.ts)）は、成功記録があるのに鍵が未発行と答えられた場合も障害にする。
 
-開発CompositionのMigration一覧には、まだ入れていない（#389）。
+使い捨て開発DBには、`db:auth-dev:migrate`が適用する（#389）。
 
 ## Rollback
 
