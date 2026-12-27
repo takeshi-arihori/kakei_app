@@ -132,12 +132,26 @@ describe('checkGraphQLDocument', () => {
   });
 
   describe('token数', () => {
-    /** `{`と`}`を含めてcount個のtokenになる文書。 */
-    const tokens = (count: number) => `{ ${'__typename '.repeat(count - 2)}}`;
+    const typenames = (count: number) => '__typename '.repeat(count);
+    /**
+     * count個のtokenになる文書。1 Operationの固定分は4 token（`query`・名前・`{`・`}`）。
+     * 同じresponse keyを1か所に並べすぎると標準検証の上限に先に当たるので、2つに分ける。
+     */
+    const tokens = (count: number) => {
+      const fields = count - 8;
+      const first = Math.floor(fields / 2);
+      return `query A { ${typenames(first)}} query B { ${typenames(fields - first)}}`;
+    };
 
     it('1,000 tokenちょうどは受理し、1,001は拒否する', () => {
-      expect(check(tokens(1000))).toEqual({ operation: 'query' });
-      expectRejected(tokens(1001));
+      const selected = { operationName: 'A' };
+      expect(check(tokens(1000), selected)).toEqual({ operation: 'query' });
+      expectRejected(tokens(1001), selected);
+    });
+
+    it('token上限内でも、標準検証の手間の上限を超える文書は同じ400で拒否する', () => {
+      // 同じresponse keyを1か所に998個並べた、1,000 tokenの文書。
+      expectRejected(`{ ${typenames(998)}}`);
     });
   });
 
