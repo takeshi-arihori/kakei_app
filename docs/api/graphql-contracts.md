@@ -208,6 +208,42 @@ Knowledge Stateは次の3値だけを使う。
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`cancel-owner-invitation.ts`](../../apps/api/src/group-management/application/use-cases/cancel-owner-invitation.ts)。注入は`Query.group`と同じ
 - Test: [`owner-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/owner-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと実PGの取消は#359の[`owner-invitation-cancellation.integration.spec.ts`](../../apps/api/test/owner-invitation-cancellation.integration.spec.ts)、HTTP経由の実PGは#361の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 
+## Mutation.registerExpense
+
+- Knowledge State: Confirmed
+- Context: Expense Recording（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §4・§5、#384・#385・#388）
+- Use Case: GroupのActive参加者が、手入力の支出を登録する（`RegisterManualExpenseService.register`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ。Inputに登録者を持たせない
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、一致Origin必須、canonical形式の`X-CSRF-Token`、lease内のSession束縛CSRF照合）を通った本人。ActiveなGroupのActive参加者であることは、Use Caseが保存と同じTransactionで確かめる
+- Input: `RegisterExpenseInput`。`groupId`・`operationId`は小文字canonicalのUUIDv4、`occurredOn`は実在するYYYY-MM-DDでAsia/Tokyoの今日まで、`amount`は1〜2,147,483,647円、`description`は任意（省略と`null`は内容なし、空文字は拒否）でcode point 1〜50、`allocations`は0%を含むActive参加者全員で合計100%。検査は本人性とCSRFを確かめた後にUse Caseが行い、違反は項目を区別せず`INVALID_INPUT`。`participantId`は形式を検査せず、確認した参加者と照合する。`Int`の範囲外は入口の`INVALID_REQUEST`
+- Result: `RegisterExpenseResult`（`expenseId`）だけ
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、Active以外のGroup。区別しない）、`CONFLICT`（割合の対象が、確認時点のActive参加者の全員と違う）、`OPERATION_MISMATCH`、`SERVICE_UNAVAILABLE`（障害、業務commit後の認証commit失敗を含む結果不明、想定外例外、能力未注入）。写像は[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)
+- Rate: 掛けない（ADR §5）。Production Gateで決める
+- Idempotency: 同じGroup・同じ本人・同じ`operationId`・同じ内容の再送は、現在の在籍を問わず最初と同じ`expenseId`を返す。内容が違えば`OPERATION_MISMATCH`。割合の並び順は内容の違いとみなさない
+- Concurrency / Retry: Clientは登録の意図ごとに`crypto.randomUUID()`で`operationId`を作る。結果不明の再試行は、入力を変えず同じ`operationId`で送る（ADR §6）
+- Compatibility: 訂正・取消は未提供。Field名・型の変更はSDL変更としてReviewする
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`register-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.ts)。能力は`createApp`の`expenseRecording`へ一覧と1組で注入する。まだどのCompositionも注入せず、開発Compositionへの接続は#389
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`register-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.spec.ts)。HTTP経由の実PGは#389
+
+## Query.groupExpenses
+
+- Knowledge State: Confirmed
+- Context: Expense Recording（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §4・§5・§8、#386・#388）
+- Use Case: ログインした本人が、参照できるGroupの支出を登録の新しい順に確認する（`ListGroupExpensesService.list`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。対象者は`Query.group`と同じ（Active参加者は参加前の分も含む全支出、ArchivedはownerAtArchiveだけ）。閲覧の可否は、支出と`after`を調べる前に確かめる
+- Input: 引数`groupId`と任意の`after`（前のページの最後の`expenseId`）。小文字canonicalのUUIDv4以外は、本人性を確かめた後に`INVALID_INPUT`
+- Result: `GroupExpenseList`。登録の新しい順（同時刻は`expenseId`昇順）に最大20件と`hasMore`。`payer`と`allocations`（参加順）の参加者は、支出に保存した登録時の値から作る。`registeredAt`はRFC 3339 UTC（ミリ秒）。登録者は返さない
+- Error: `INVALID_INPUT`（形式の違反、`after`がそのGroupの支出でない。別のGroupの支出と不在を区別しない）、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（閲覧できないGroup。理由も`after`の正否も区別しない）、`SERVICE_UNAVAILABLE`（障害、1件でも読めない支出、`Int`の範囲外の値、想定外例外、能力未注入。一部だけは返さない）。写像は登録と同じ
+- Rate: 掛けない（ADR §5）。扱いは`Mutation.registerExpense`と同じ
+- Idempotency: 状態を変更しないQuery。認証leaseのidle延長だけが起こる
+- Concurrency / Retry: 同じQueryを再実行できる。続きを読む間に登録された支出は、続きに出ないことがある（ADRの残Risk）
+- Compatibility: 件数の指定、絞込みは未提供。Field名・型の変更はSDL変更としてReviewする。件数が20件に固定で、`allocations`は最大4件、追加のI/Oがないので、Cost分析は不要とした（ADR §8）
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`list-group-expenses.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.ts)。注入は`Mutation.registerExpense`と同じ
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`list-group-expenses.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.spec.ts)。HTTP経由の実PGは#389
+
 ## 入口制限
 
 - Knowledge State: Confirmed（[Accepted ADR](../adr/graphql-entry-hardening.md)、#293・#316）
@@ -221,9 +257,9 @@ Knowledge Stateは次の3値だけを使う。
 
 ## Open Questions / Gate
 
-- Group Managementのその他のOperation（Membership等）、Expense Recording、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
-- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
-- Pagination、N+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335、一覧・受諾への適用は#337）
+- Group Managementのその他のOperation（Membership等）、Expense Recordingのその他のOperation（Receipt、訂正等）、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
+- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）、支出の登録・一覧（#388）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
+- Paginationは支出一覧の`after`（#388）だけを決めた。その他のOperationのPaginationとN+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335、一覧・受諾への適用は#337）
 - 未決事項をこのcatalogだけでAcceptedにせず、必要なDecisionと実装Evidenceが揃うまで`Confirmed`にしない
 
 関連Task: [#142](https://github.com/takeshi-arihori/kakei_app/issues/142)

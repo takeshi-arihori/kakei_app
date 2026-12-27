@@ -4,6 +4,7 @@ type Query {
   myRecipientCode: RecipientCodeStatus
   myPendingInvitations: MyPendingInvitationList!
   group(groupId: ID!): GroupOverview!
+  groupExpenses(groupId: ID!, after: ID): GroupExpenseList!
 }
 
 type Mutation {
@@ -15,6 +16,7 @@ type Mutation {
   ): CreateInvitationFromRecipientCodeResult!
   acceptInvitation(input: AcceptInvitationInput!): AcceptInvitationResult!
   cancelInvitation(input: CancelInvitationInput!): CancelInvitationResult!
+  registerExpense(input: RegisterExpenseInput!): RegisterExpenseResult!
 }
 
 type ApiStatus {
@@ -160,4 +162,49 @@ input CancelInvitationInput {
 type CancelInvitationResult {
   groupId: ID!
   invitationId: ID!
+}
+
+input RegisterExpenseInput {
+  groupId: ID!
+  operationId: ID!
+  occurredOn: String! # YYYY-MM-DD
+  amount: Int! # 円
+  description: String
+  payerParticipantId: ID!
+  allocations: [ExpenseAllocationInput!]!
+}
+
+input ExpenseAllocationInput {
+  participantId: ID!
+  percentage: Int!
+}
+
+type RegisterExpenseResult {
+  expenseId: ID!
+}
+
+type GroupExpenseList {
+  items: [GroupExpenseItem!]!
+  hasMore: Boolean!
+}
+
+type GroupExpenseItem {
+  expenseId: ID!
+  occurredOn: String!
+  registeredAt: String!
+  amount: Int!
+  description: String
+  payer: ExpenseParticipant!
+  allocations: [ExpenseAllocation!]!
+}
+
+type ExpenseParticipant {
+  participantId: ID!
+  joinOrder: Int!
+}
+
+type ExpenseAllocation {
+  participant: ExpenseParticipant!
+  percentage: Int!
+  burden: Int!
 }

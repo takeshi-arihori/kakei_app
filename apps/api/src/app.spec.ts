@@ -41,6 +41,7 @@ describe('Hono API', () => {
     };
     const withLease = (
       groupManagement?: CreateAppOptions['groupManagement'],
+      expenseRecording?: CreateAppOptions['expenseRecording'],
     ) => {
       const calls: string[] = [];
       const configured = createApp({
@@ -59,6 +60,7 @@ describe('Hono API', () => {
           },
         },
         groupManagement,
+        expenseRecording,
       });
       return { configured, calls };
     };
@@ -205,6 +207,31 @@ describe('Hono API', () => {
         await codeOf(await configured.request('/graphql', pendingInvitations)),
       ).toBe('SERVICE_UNAVAILABLE');
       expect(calls).toEqual([]);
+    });
+
+    it('Expense Recordingは通常mainと未注入の構成で封鎖し、注入すると認証leaseの後ろに接続する（#388）', async () => {
+      const expenses = {
+        ...myGroups,
+        body: JSON.stringify({
+          query:
+            '{ groupExpenses(groupId: "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d") { hasMore } }',
+        }),
+      };
+      const closed = withLease();
+      for (const target of [app, closed.configured])
+        expect(await codeOf(await target.request('/graphql', expenses))).toBe(
+          'SERVICE_UNAVAILABLE',
+        );
+      expect(closed.calls).toEqual([]);
+
+      const opened = withLease(undefined, {
+        registrations: { register: unused },
+        lists: { list: unused },
+      });
+      expect(
+        await codeOf(await opened.configured.request('/graphql', expenses)),
+      ).toBe('AUTHENTICATION_REQUIRED');
+      expect(opened.calls).toEqual(['activity']);
     });
   });
 
