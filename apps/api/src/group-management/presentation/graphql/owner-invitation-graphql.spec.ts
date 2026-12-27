@@ -14,6 +14,7 @@ import {
   ActorSubject,
   GroupId,
   InvitationId,
+  ParticipantId,
   UtcInstant,
 } from '../../domain/group.js';
 import {
@@ -43,6 +44,8 @@ const uuidV4 =
 const groupId = '3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 const invitationId = '9c8b7a6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d';
 const olderInvitationId = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e';
+const ownerParticipantId = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
+const memberParticipantId = '2f3e4d5c-6b7a-4879-9a0b-1c2d3e4f5a6b';
 const operationId = '7d3f6c2a-1b4e-4f8a-9c0d-2e5f6a7b8c9d';
 const int32Max = 2 ** 31 - 1;
 
@@ -168,6 +171,12 @@ const overviewQuery = /* GraphQL */ `
       createdAt
       joinedAt
       deleteEligibleAt
+      activeParticipants {
+        participantId
+        joinOrder
+        isMe
+        isOwner
+      }
       pendingInvitations {
         items {
           invitationId
@@ -244,6 +253,20 @@ const overview = (overrides: Partial<GroupOverview> = {}): GroupOverview =>
     joinedAt: at('2026-12-02T03:04:05.678Z'),
     deleteEligibleAt: null,
     version: 7,
+    activeParticipants: [
+      {
+        participantId: ParticipantId.from(ownerParticipantId),
+        joinOrder: 1,
+        isMe: false,
+        isOwner: true,
+      },
+      {
+        participantId: ParticipantId.from(memberParticipantId),
+        joinOrder: 3,
+        isMe: true,
+        isOwner: false,
+      },
+    ],
     pendingInvitations: Object.freeze({
       items: [
         {
@@ -261,6 +284,12 @@ const overview = (overrides: Partial<GroupOverview> = {}): GroupOverview =>
     }),
     ...overrides,
   });
+const joined = (joinOrder: number) => ({
+  participantId: ParticipantId.from(memberParticipantId),
+  joinOrder,
+  isMe: true,
+  isOwner: false,
+});
 const cancelled = () =>
   Object.freeze({
     groupId: GroupId.from(groupId),
@@ -277,7 +306,7 @@ const invalidUuids = [
 ] as const;
 
 describe('Query.group（ADR group-overview-and-owner-invitation-cancel-contract §1〜§3・§8）', () => {
-  it('CSRFなしの認証lease内でActorとgroupIdだけをQueryにし、要約・version・Pending一覧を返す', async () => {
+  it('CSRFなしの認証lease内でActorとgroupIdだけをQueryにし、要約・version・参加者一覧・Pending一覧を返す', async () => {
     getGroupOverview.mockResolvedValue(overview());
     const { handler, lease, order, reserve } = setup();
 
@@ -296,6 +325,20 @@ describe('Query.group（ADR group-overview-and-owner-invitation-cancel-contract 
           createdAt: '2026-12-01T00:00:00.000Z',
           joinedAt: '2026-12-02T03:04:05.678Z',
           deleteEligibleAt: null,
+          activeParticipants: [
+            {
+              participantId: ownerParticipantId,
+              joinOrder: 1,
+              isMe: false,
+              isOwner: true,
+            },
+            {
+              participantId: memberParticipantId,
+              joinOrder: 3,
+              isMe: true,
+              isOwner: false,
+            },
+          ],
           pendingInvitations: {
             items: [
               {
@@ -371,11 +414,15 @@ describe('Query.group（ADR group-overview-and-owner-invitation-cancel-contract 
   it.each([
     'group(groupId: $groupId) { participants }',
     'group(groupId: $groupId) { participantId }',
+    'group(groupId: $groupId) { activeParticipants { actorSubject } }',
+    'group(groupId: $groupId) { activeParticipants { subject } }',
+    'group(groupId: $groupId) { activeParticipants { status } }',
+    'group(groupId: $groupId) { activeParticipants { joinedAt } }',
     'group(groupId: $groupId) { pendingInvitations { items { recipient } } }',
     'group(groupId: $groupId) { pendingInvitations { items { issuer } } }',
     'group(groupId: $groupId) { pendingInvitations { items { status } } }',
   ])(
-    '宛先・発行者・参加者・状態はSDLに無い（%s、GO-INV-3）',
+    '宛先・発行者・Actor・履歴・状態はSDLに無い（%s、GO-INV-3）',
     async (selection) => {
       const { handler, lease } = setup();
 
@@ -460,6 +507,8 @@ describe('Query.group（ADR group-overview-and-owner-invitation-cancel-contract 
     ['版がIntを超える', { version: int32Max + 1 }],
     ['版が0', { version: 0 }],
     ['版が小数', { version: 1.5 }],
+    ['参加者番号がIntを超える', { activeParticipants: [joined(int32Max + 1)] }],
+    ['参加者番号が0', { activeParticipants: [joined(1), joined(0)] }],
     ['未知のlifecycle', { lifecycle: 'Deleted' as never }],
     ['未知のrole', { myRole: 'Admin' as never }],
   ])(
@@ -473,6 +522,7 @@ describe('Query.group（ADR group-overview-and-owner-invitation-cancel-contract 
         'SERVICE_UNAVAILABLE',
       );
       expect(body).not.toContain(groupId);
+      expect(body).not.toContain(memberParticipantId);
     },
   );
 

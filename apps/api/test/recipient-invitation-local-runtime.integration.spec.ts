@@ -109,7 +109,7 @@ const operations = {
   myGroups:
     'query Mine { myGroups { items { groupId myRole activeParticipantCount version } hasMore } }',
   overview:
-    'query Overview($groupId: ID!) { group(groupId: $groupId) { groupId version lifecycle myRole activeParticipantCount createdAt joinedAt deleteEligibleAt pendingInvitations { items { invitationId invitedAt expiresAt } hasMore } } }',
+    'query Overview($groupId: ID!) { group(groupId: $groupId) { groupId version lifecycle myRole activeParticipantCount createdAt joinedAt deleteEligibleAt activeParticipants { participantId joinOrder isMe isOwner } pendingInvitations { items { invitationId invitedAt expiresAt } hasMore } } }',
   cancel:
     'mutation Cancel($input: CancelInvitationInput!) { cancelInvitation(input: $input) { groupId invitationId } }',
 } as const;
@@ -419,6 +419,7 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
   const overviewOf = async (base: string, actor: Actor, groupId: string) =>
     data<{
       version: number;
+      activeParticipants: { participantId: string }[];
       pendingInvitations: {
         items: { invitationId: string }[];
         hasMore: boolean;
@@ -1279,7 +1280,11 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
         const iso = expect.stringMatching(
           /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
         ) as string;
+        const id = expect.stringMatching(/^[0-9a-f-]{36}$/) as string;
         const before = await overviewOf(base, owner, groupId);
+        const [ownerId, memberId] = before.activeParticipants.map(
+          ({ participantId }) => participantId,
+        );
         expect(before).toEqual({
           groupId,
           version: await versionOf(base, owner, groupId),
@@ -1289,6 +1294,10 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
           createdAt: iso,
           joinedAt: iso,
           deleteEligibleAt: null,
+          activeParticipants: [
+            { participantId: id, joinOrder: 1, isMe: true, isOwner: true },
+            { participantId: id, joinOrder: 2, isMe: false, isOwner: false },
+          ],
           pendingInvitations: {
             items: [{ invitationId, invitedAt: iso, expiresAt: iso }],
             hasMore: false,
@@ -1299,6 +1308,20 @@ describe('開発Compositionの招待コードと招待保存（#338、実PG17・
           version: before.version,
           myRole: 'PARTICIPANT',
           activeParticipantCount: 2,
+          activeParticipants: [
+            {
+              participantId: ownerId,
+              joinOrder: 1,
+              isMe: false,
+              isOwner: true,
+            },
+            {
+              participantId: memberId,
+              joinOrder: 2,
+              isMe: true,
+              isOwner: false,
+            },
+          ],
           pendingInvitations: null,
         });
         expect(await count('group_invitation_recipient_index')).toBe(1);

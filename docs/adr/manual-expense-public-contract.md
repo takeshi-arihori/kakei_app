@@ -4,7 +4,7 @@
 - Owner: Project Owner（takeshi-arihori）
 - 承認日: 2026-12-25
 - Decision Check: 方針変更あり（新しい業務操作の公開契約を決め、既存のAccepted Decisionを一部変更・追補する）
-- 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）、[同、内容の文字の条件](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8057699927)（Owner会話承認「推奨案で進める」）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
+- 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）、[同、内容の文字の条件](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8057699927)（Owner会話承認「推奨案で進める」）、[同、Active参加者の一覧の項目名・並び・Archivedの内容](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8120930810)（2026-12-27、#387。Owner会話承認「推奨案で進める」）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
 - Amends:
   - [Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331 §1、§11のGO-INV-3）
   - [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §5の`CONFLICT`の条件）
@@ -34,6 +34,14 @@
 
 - 参加した順の「参加者N」に「あなた」「Owner」を添えて表示する。表示名やGoogleの氏名は使わない。
 - `GroupOverview`へ、Active参加者の一覧（`participantId`、`joinOrder`、`isMe`、`isOwner`）を足す。Actorの識別子は返さない。
+
+```graphql
+type GroupOverview { activeParticipants: [GroupActiveParticipant!]! } # 追加するFieldだけを示す
+type GroupActiveParticipant { participantId: ID! joinOrder: Int! isMe: Boolean! isOwner: Boolean! }
+```
+
+- 並びは`joinOrder`の昇順とする。
+- Archivedでは、終了した時点のActive参加者を返し、`isOwner`は`ownerAtArchive`の1件をtrueにする。見られるのは、ほかの項目と同じく`ownerAtArchive`だけとする。
 
 ### 3. 支出の内容
 
