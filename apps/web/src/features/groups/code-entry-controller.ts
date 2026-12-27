@@ -12,7 +12,10 @@ import {
 } from './code-entry-state';
 import type { CreateInvitationClient } from './graphql/create-invitation-client';
 import type { OwnerInvitationViewState } from './owner-invitation-state';
-import { sendWithSession, type NotSentReason } from './session-mutation';
+import {
+  sendWithSession,
+  type NotSentReason,
+} from '../authentication/session-mutation';
 
 /** 同じ画面の概要。期待版の取得元で、取り直しと画面の移動も任せる。`OwnerInvitationController`が満たす。 */
 export interface OverviewAccess {

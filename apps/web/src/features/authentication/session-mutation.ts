@@ -1,7 +1,7 @@
 import type {
   AuthenticationResult,
   AuthenticationSession,
-} from '../authentication/authentication-client';
+} from './authentication-client';
 
 /** 送る前に止まった理由。Mutationは送っていない。 */
 export type NotSentReason = 'session-unavailable' | 'rate-limited';
@@ -17,7 +17,7 @@ export type NotSent =
     }>;
 
 /**
- * 現在SessionのCSRF Tokenを確かめてから、Mutationを1回だけ送る（#304 §3・§4）。招待取消とコード入力で共有する。
+ * 現在SessionのCSRF Tokenを確かめてから、Mutationを1回だけ送る（#304 §3・§4）。招待取消・コード入力・受諾で共有する。
  * @param inspectSession `/auth/session`の非延長inspect。
  * @param send CSRF Tokenを受け取って送る処理。Tokenは表示・保存しない。
  * @returns 送った結果、または送る前に止まった理由。

@@ -127,8 +127,10 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 
 | 対象 | 今の利用 | 共通化する時機 |
 | --- | --- | --- |
-| 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
+| 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力、宛先本人の受諾（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
 | 業務GraphQLの応答の読取り・Browserからの同一Origin送信・Server間送信 | GroupsとInvitations | #339で`shared/graphql`の`business-graphql-response.ts`・`business-graphql-browser.ts`・`business-graphql-server.ts`へ移した。公開Error codeの分類表と成功時の`data`の検査は、各Featureが持つ |
+| CSRF Tokenの取得からMutationの送信まで | 招待取消、Ownerのコード入力、宛先本人の受諾 | GroupsとInvitationsの2つのFeatureで使う#341で、`features/authentication/session-mutation.ts`の`sendWithSession`へ移した。Mutationを送る前に止まった理由（未認証、Session確認の障害、上限超過）だけを共通にし、案内は各Controllerが決める |
+| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
 
 ## アクセシビリティ・利用体験
 

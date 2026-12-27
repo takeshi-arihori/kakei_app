@@ -1,6 +1,7 @@
 import {
   isRecord,
   isUtcTimestamp,
+  isUuidV4,
   readBusinessGraphQLResponse,
   type BusinessGraphQLResult,
 } from '../../../shared/graphql/business-graphql-response';
@@ -46,10 +47,6 @@ export type GroupOverviewResult<T> = BusinessGraphQLResult<
   GroupOverviewFailure
 >;
 
-const uuidV4 =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value: unknown): value is string =>
-  typeof value === 'string' && uuidV4.test(value);
 /** 概要・取消・コード入力に共通の、公開Error codeの対応表。 */
 export const groupOverviewCodes: Readonly<
   Record<string, GroupOverviewFailure>
@@ -68,7 +65,7 @@ const pendingInvitation = (
 ): GroupPendingInvitation | undefined => {
   if (!isRecord(value)) return undefined;
   const { invitationId, invitedAt, expiresAt } = value;
-  return isUuid(invitationId) &&
+  return isUuidV4(invitationId) &&
     isUtcTimestamp(invitedAt) &&
     isUtcTimestamp(expiresAt)
     ? { invitationId, invitedAt, expiresAt }
@@ -131,7 +128,7 @@ export const parseInvitationReference = (
 ): CanceledInvitation | undefined => {
   if (!isRecord(value)) return undefined;
   const { groupId, invitationId } = value;
-  return isUuid(groupId) && isUuid(invitationId)
+  return isUuidV4(groupId) && isUuidV4(invitationId)
     ? { groupId, invitationId }
     : undefined;
 };

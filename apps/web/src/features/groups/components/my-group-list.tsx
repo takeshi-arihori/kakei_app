@@ -3,7 +3,8 @@ import type {
   MyGroupList,
   MyGroupSummary,
 } from '../graphql/group-graphql-response';
-import { GroupSummaryItems, Time } from './group-summary-items';
+import { Time } from '../../../shared/ui/primitives/time';
+import { GroupSummaryItems } from './group-summary-items';
 
 function GroupItem(props: Readonly<{ group: MyGroupSummary }>) {
   const { group } = props;

@@ -2,6 +2,13 @@
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
+export type AcceptInvitationInput = {
+  expectedVersion: number;
+  groupId: string | number;
+  invitationId: string | number;
+  operationId: string | number;
+};
+
 export type CancelInvitationInput = {
   expectedVersion: number;
   groupId: string | number;
@@ -94,6 +101,18 @@ export type RevokeRecipientCodeMutationVariables = Exact<{
 
 
 export type RevokeRecipientCodeMutation = { revokeRecipientCode: { status: RecipientCodeRevokeStatus } };
+
+export type MyPendingInvitationsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type MyPendingInvitationsQuery = { myPendingInvitations: { hasMore: boolean, items: Array<{ invitationId: string, groupId: string, groupVersion: number, invitedAt: string, expiresAt: string, activeParticipantCount: number }> } };
+
+export type AcceptInvitationMutationVariables = Exact<{
+  input: AcceptInvitationInput;
+}>;
+
+
+export type AcceptInvitationMutation = { acceptInvitation: { groupId: string } };
 
 export type ApiStatusQueryVariables = Exact<{ [key: string]: never; }>;
 

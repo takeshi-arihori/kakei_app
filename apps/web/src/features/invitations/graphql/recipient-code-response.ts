@@ -1,6 +1,7 @@
 import {
   isRecord,
   isUtcTimestamp,
+  isUuidV4,
   readBusinessGraphQLResponse,
   type BusinessGraphQLResult,
 } from '../../../shared/graphql/business-graphql-response';
@@ -38,8 +39,6 @@ export type RecipientCodeResult<T> = BusinessGraphQLResult<
   RecipientCodeFailure
 >;
 
-const canonicalUuidV4 =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // 生成型のunionを網羅するRecordにし、Schemaの値の追加・削除をtypecheckで検出する。
 const states: Readonly<Record<RecipientCodeState, true>> = {
   ISSUED: true,
@@ -62,8 +61,6 @@ const codes: Readonly<Record<string, RecipientCodeFailure>> = {
 
 const isState = (value: unknown): value is RecipientCodeState =>
   typeof value === 'string' && Object.hasOwn(states, value);
-const isCodeId = (value: unknown): value is string =>
-  typeof value === 'string' && canonicalUuidV4.test(value);
 
 /**
  * `myRecipientCode`の`data`を検査する。
@@ -79,7 +76,7 @@ export const parseMyRecipientCode = (
   if (value === null) return null;
   if (
     !isRecord(value) ||
-    !isCodeId(value.codeId) ||
+    !isUuidV4(value.codeId) ||
     !isState(value.state) ||
     !isUtcTimestamp(value.expiresAt)
   )
@@ -101,7 +98,7 @@ export const parseIssueRecipientCode = (
 ): IssuedRecipientCode | undefined => {
   if (!isRecord(data) || !isRecord(data.issueRecipientCode)) return undefined;
   const { code, codeId, expiresAt } = data.issueRecipientCode;
-  if (!isRecipientCode(code) || !isCodeId(codeId) || !isUtcTimestamp(expiresAt))
+  if (!isRecipientCode(code) || !isUuidV4(codeId) || !isUtcTimestamp(expiresAt))
     return undefined;
   return { code, codeId, expiresAt };
 };

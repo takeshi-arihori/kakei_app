@@ -1,4 +1,4 @@
-// Group概要画面のE2E（招待取消・コード入力）が共有する、準備の操作と画面の部品。
+// Group概要画面のE2E（招待取消・コード入力）と受諾のE2Eが共有する、準備の操作と画面の部品。
 import type { Browser, Page, Route } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -13,7 +13,7 @@ const axePath = createRequire(resolve(process.cwd(), 'package.json')).resolve(
 export const reference = (invitationId: string) =>
   `${invitationId.slice(0, 4)}-${invitationId.slice(4, 8)}`.toUpperCase();
 
-/** 画面を通さない準備の操作（招待の作成、画面がまだない受諾〔#341〕など）を、画面と同じ同一Origin`/graphql`へ直接送って準備する。 */
+/** 画面を通さない準備の操作（招待の作成、版の確認など）を、画面と同じ同一Origin`/graphql`へ直接送って準備する。 */
 export const send = async <T>(
   page: Page,
   query: string,

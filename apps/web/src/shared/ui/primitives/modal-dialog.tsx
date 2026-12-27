@@ -1,7 +1,7 @@
 import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
 
 /**
- * Group概要画面の操作で共有する、Browser標準のmodal `<dialog>`。Focusの閉じ込めと背面の操作の無効化を任せる。
+ * 招待の取消・コード入力・受諾で共有する、Browser標準のmodal `<dialog>`。Focusの閉じ込めと背面の操作の無効化を任せる。
  * 表示している間は開いたままにし、閉じるかどうかは呼出し元の状態で決める。閉じた後のFocusの戻し先も呼出し元が決める。
  * @param props 見出し・説明のID、処理中か、Escapeでの終了の処理、中身。
  * @returns 開いた`<dialog>`。
