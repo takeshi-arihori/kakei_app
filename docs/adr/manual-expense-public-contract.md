@@ -173,7 +173,7 @@ Taskと依存関係の一覧は、Epic [#380](https://github.com/takeshi-arihori
 - §3: #381（値と検査）、#398・#399（保護）、#391（送信前の処理）
 - §4・§5: #384・#385（登録）、#386（一覧）、#388（GraphQL）
 - §6・§7: #390（一覧の画面）、#391（登録の画面と`frontend.md`の同期）
-- 開発Compositionへの接続は、#389に同梱するADRで定める。
+- 開発Compositionへの接続は、[使い捨て開発Compositionへの支出の登録と一覧の接続](development-composition-expense-recording.md)（#389）で定める。
 
 ## Review Trigger
 

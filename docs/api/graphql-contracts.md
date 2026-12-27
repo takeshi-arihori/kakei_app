@@ -228,8 +228,8 @@ Knowledge Stateは次の3値だけを使う。
 - Concurrency / Retry: Clientは登録の意図ごとに`crypto.randomUUID()`で`operationId`を作る。結果不明の再試行は、入力を変えず同じ`operationId`で送る（ADR §6）
 - Compatibility: 訂正・取消は未提供。Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
-- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`register-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.ts)。能力は`createApp`の`expenseRecording`へ一覧と1組で注入する。まだどのCompositionも注入せず、開発Compositionへの接続は#389
-- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`register-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.spec.ts)。HTTP経由の実PGは#389
+- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`register-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.ts)。能力は`createApp`の`expenseRecording`へ一覧と1組で注入する。注入するのは開発Compositionだけ（#389）で、通常mainは未注入で封鎖する
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`register-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#389）
 
 ## Query.groupExpenses
 
@@ -247,7 +247,7 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: 件数の指定、絞込みは未提供。Field名・型の変更はSDL変更としてReviewする。件数が20件に固定で、`allocations`は最大4件、追加のI/Oがないので、Cost分析は不要とした（ADR §8）
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`list-group-expenses.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.ts)。注入は`Mutation.registerExpense`と同じ
-- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`list-group-expenses.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.spec.ts)。HTTP経由の実PGは#389
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`list-group-expenses.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#389）
 
 ## 入口制限
 
