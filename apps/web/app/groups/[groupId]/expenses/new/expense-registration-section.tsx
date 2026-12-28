@@ -76,6 +76,18 @@ const useLeaveWarning = (controller: ExpenseRegistrationController): void => {
   }, [controller]);
 };
 
+const neverChanges = () => () => undefined;
+/**
+ * Hydrationの前に入れた値はReactへ届かず、画面に見えたまま送信内容から抜ける。割合や支払った人なら、違う内容で登録される。
+ * @returns ServerのHTMLとHydration中はfalse、Reactが操作を受け取れるようになった後はtrue。
+ */
+const useReady = (): boolean =>
+  useSyncExternalStore(
+    neverChanges,
+    () => true,
+    () => false,
+  );
+
 /**
  * 登録をBrowserの能力（`/auth/session`のCSRF、同一Origin`/graphql`、乱数、時計）へ接続する。
  * Server Actionsは使わない（#304 §4）。
@@ -99,6 +111,7 @@ export function ExpenseRegistrationSection(props: ExpenseRegistrationTarget) {
     controller.getSnapshot,
     controller.getServerSnapshot,
   );
+  const ready = useReady();
   useLeaveWarning(controller);
   const { phase } = state;
   const closed =
@@ -131,6 +144,7 @@ export function ExpenseRegistrationSection(props: ExpenseRegistrationTarget) {
       </a>
       <ExpenseRegistrationForm
         groupId={groupId}
+        ready={ready}
         state={state}
         onChange={(patch) => controller.change(patch)}
         onSubmit={() => void controller.submit()}

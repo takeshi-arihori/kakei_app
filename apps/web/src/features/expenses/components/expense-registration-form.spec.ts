@@ -27,10 +27,12 @@ const stopped = (reason: StopReason) => ({ type: 'stopped', reason }) as const;
 const render = (
   events: ExpenseRegistrationEvent[] = [],
   participants = [me, other],
+  ready = true,
 ) =>
   renderToStaticMarkup(
     createElement(ExpenseRegistrationForm, {
       groupId,
+      ready,
       state: events.reduce(
         transition,
         initialRegistrationState(participants, today),
@@ -113,6 +115,14 @@ describe('支出の登録Form', () => {
     expect(html).toContain('合計を100%にしてください。');
     expect(html).toContain('合計 90%');
     expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
+  });
+
+  it('準備が終わるまで入力とボタンを止める', () => {
+    const html = render([], [me], false);
+    expect(html).toContain('<fieldset class="expense-fields" disabled="">');
+    expect(button(html)).toContain('disabled=""');
+    expect(html).toContain('<p role="status">入力の準備をしています。</p>');
+    expect(render()).toContain('<p role="status"></p>');
   });
 
   it('送信中は入力とボタンを止めて知らせる', () => {

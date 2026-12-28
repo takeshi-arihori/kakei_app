@@ -52,6 +52,7 @@ const record = (page: Page) => {
 const openForm = async (page: Page, groupId: string) => {
   await page.goto(`${pathOf(groupId)}/new`);
   await expect(heading(page)).toHaveText('支出の登録');
+  await expect(amount(page)).toBeEnabled();
 };
 /** APIでは成立したのに、Browserへは結果不明として届くことを再現する。 */
 const loseResponse = (page: Page) =>
@@ -162,6 +163,39 @@ test('一覧から登録し、完了と一覧の先頭で確かめ、続けて�
   ]);
   // 結果が分かっている間の移動では警告しない。
   expect(dialogs).toEqual([]);
+});
+
+test('画面の準備が終わるまで入力も送信もできず、終われば登録できる', async ({
+  page,
+  control,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const entries = record(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/_next/static/**', async (route) => {
+    if (route.request().resourceType() === 'script') await held;
+    await route.continue();
+  });
+  // Scriptが届くまでloadは終わらないので、応答が始まった時点で先へ進む。
+  await page.goto(`${pathOf(groupId)}/new`, { waitUntil: 'commit' });
+  const submit = button(page, '登録する');
+  await expect(submit).toBeVisible();
+  for (const control of [amount(page), payer(page), shares(page), submit])
+    await expect(control).toBeDisabled();
+  const moves: string[] = [];
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) moves.push(request.url());
+  });
+  // 無効なボタンへの実際の押下で、Formの既定の送信による移動が起きないことを確かめる。
+  await submit.click({ force: true });
+  release();
+  await amount(page).fill('1234');
+  await submit.click();
+  await expect(done(page)).toBeFocused();
+  expect(moves).toEqual([]);
+  expect(entries).toHaveLength(1);
+  expect(entries[0].input).toMatchObject({ amount: 1234 });
 });
 
 test('送信中は二重に送らず、離脱を警告する', async ({ page, control }) => {

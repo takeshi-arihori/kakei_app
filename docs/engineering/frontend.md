@@ -118,6 +118,7 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 ### Form Model
 
 - 入力値、Touched、項目ごとのErrorはControllerが持つ。
+- ServerのHTMLに入力欄を出すFormは、Hydrationが終わるまで入力と送信を無効にする。それより前の入力はControllerへ届かず、画面に見えたまま送信内容から抜け、送信はBrowser既定の画面移動になるためである（例: 支出の登録）。
 - 検証は`features/<feature>/schemas/`の純関数にする。
 - Server Error codeから入力項目への対応表はFeatureに置く。対応が分からないErrorは項目に割り当てず、Page上部の要約に出す。
 - Form Libraryは使わない。

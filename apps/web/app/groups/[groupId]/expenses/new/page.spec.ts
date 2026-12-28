@@ -53,6 +53,9 @@ describe('支出の登録画面（Server Component）', () => {
     expect(html).toContain('参加者1（あなた・オーナー）');
     expect(html).toContain('max="2026-12-29"');
     expect(html).toContain(`href="${listPath}"`);
+    // Hydration前の入力は送信内容へ入らないので、ServerのHTMLでは操作させない。
+    expect(html).toContain('<fieldset class="expense-fields" disabled="">');
+    expect(html).toMatch(/<button type="submit" disabled="">/);
   });
 
   it.each(['CLOSING', 'ARCHIVED'])(

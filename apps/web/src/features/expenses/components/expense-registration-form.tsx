@@ -14,6 +14,7 @@ import {
 /** 登録Formの表示状態と操作。 */
 export type ExpenseRegistrationFormProps = Readonly<{
   /** 登録先のGroup。一覧へのLinkにだけ使う。 */ groupId: string;
+  /** 入力をControllerへ伝えられるか。ServerのHTMLとHydration中はfalse。 */ ready: boolean;
   /** Controllerの表示状態。 */ state: ExpenseRegistrationViewState;
   /** 変わった入力欄の値を伝える。 */ onChange: (
     patch: Partial<ExpenseFormValues>,
@@ -112,9 +113,9 @@ function Field(
 }
 
 function ExpenseFields(
-  props: Pick<ExpenseRegistrationFormProps, 'state' | 'onChange'>,
+  props: Pick<ExpenseRegistrationFormProps, 'ready' | 'state' | 'onChange'>,
 ) {
-  const { state, onChange } = props;
+  const { ready, state, onChange } = props;
   const { values, participants } = state;
   const errors: ExpenseFieldErrors = state.errors;
   const { amount, occurredOn, description, payer, allocations } = errors;
@@ -126,7 +127,9 @@ function ExpenseFields(
   return (
     <fieldset
       className="expense-fields"
-      disabled={state.phase !== 'editing' || state.refresh === 'running'}
+      disabled={
+        !ready || state.phase !== 'editing' || state.refresh === 'running'
+      }
     >
       <Field
         id="expense-amount"
@@ -291,7 +294,7 @@ function RetryLinks(
  * @returns 入力のForm、または完了と次の操作。
  */
 export function ExpenseRegistrationForm(props: ExpenseRegistrationFormProps) {
-  const { groupId, state } = props;
+  const { groupId, ready, state } = props;
   const { phase, refresh } = state;
   const root = useRef<HTMLDivElement>(null);
   /** 押した操作の結果がまだ出ていないか。入力中の表示の更新ではFocusを動かさない。 */
@@ -368,19 +371,21 @@ export function ExpenseRegistrationForm(props: ExpenseRegistrationFormProps) {
           act(props.onSubmit)();
         }}
       >
-        <ExpenseFields state={state} onChange={props.onChange} />
+        <ExpenseFields ready={ready} state={state} onChange={props.onChange} />
         <p role="status">
           {phase === 'submitting'
             ? '登録しています。'
             : refresh === 'running'
               ? '最新の参加者を確認しています。'
-              : ''}
+              : ready
+                ? ''
+                : '入力の準備をしています。'}
         </p>
         {/* Focusは再試行のボタンへ移るので、説明が画面の外へ出ないよう、すぐ上に置く。 */}
         {phase === 'retry' && summary}
         <button
           type="submit"
-          disabled={phase === 'submitting' || refresh !== 'idle'}
+          disabled={!ready || phase === 'submitting' || refresh !== 'idle'}
         >
           {phase === 'retry' ? 'もう一度試す' : '登録する'}
         </button>
