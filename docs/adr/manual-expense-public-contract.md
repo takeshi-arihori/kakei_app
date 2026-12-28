@@ -4,7 +4,7 @@
 - Owner: Project Owner（takeshi-arihori）
 - 承認日: 2026-12-25
 - Decision Check: 方針変更あり（新しい業務操作の公開契約を決め、既存のAccepted Decisionを一部変更・追補する）
-- 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）、[同、内容の文字の条件](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8057699927)（Owner会話承認「推奨案で進める」）、[同、Active参加者の一覧の項目名・並び・Archivedの内容](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8120930810)（2026-12-27、#387。Owner会話承認「推奨案で進める」）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
+- 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）、[同、内容の文字の条件](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8057699927)（Owner会話承認「推奨案で進める」）、[同、Active参加者の一覧の項目名・並び・Archivedの内容](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8120930810)（2026-12-27、#387。Owner会話承認「推奨案で進める」）、[同、再参加した人の過去の支出の表示と続きの見せ方](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8134765735)（2026-12-28、#390。Owner会話承認、推奨案を選択）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
 - Amends:
   - [Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331 §1、§11のGO-INV-3）
   - [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §5の`CONFLICT`の条件）
@@ -42,6 +42,8 @@ type GroupActiveParticipant { participantId: ID! joinOrder: Int! isMe: Boolean! 
 
 - 並びは`joinOrder`の昇順とする。
 - Archivedでは、終了した時点のActive参加者を返し、`isOwner`は`ownerAtArchive`の1件をtrueにする。見られるのは、ほかの項目と同じく`ownerAtArchive`だけとする。
+- 支出の一覧では、登録時の参加者番号のまま表示し、いま参加していない番号に「退出済み」を添える。`participantId`が一致するActive参加者にだけ「あなた」「Owner」を添える。
+- 退出して再参加した人の以前の番号は、本人と結び付けない。該当する支出があるページでは、再参加で新しい番号になることを1文で説明する。
 
 ### 3. 支出の内容
 
@@ -119,6 +121,7 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 ### 7. 画面の配置
 
 - `/groups/[groupId]/expenses`を一覧、`/groups/[groupId]/expenses/new`を登録画面とする。Group概要から一覧へLinkする。
+- 一覧の続きは、ページを切り替えて見せる。位置（`after`）はURLに持ち、戻る・再読込で同じ位置を開けるようにする。続きを取得できないときは、再試行と先頭へ戻るLinkを出す。
 
 ### 8. AuditとCost分析
 
@@ -149,6 +152,9 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 | 閲覧 | 自分が関与する支出だけを見せる | 割り勘の全体を確かめられない |
 | 並び | 発生日の新しい順 | 発生日を平文にするか、毎回すべての支出を復号する必要がある |
 | 画面 | 一覧の上のdialogで登録する | 入力項目が多く、Mobileで扱いにくい |
+| 再参加 | 番号だけを表示する | 再参加した本人に、以前の支出が「あなた」にならない理由が分からない |
+| 再参加 | 以前の番号も本人と結び付ける | 公開契約の変更と、以前の参加を開示してよいかの設計が要る |
+| 続き | 同じ画面の下に継ぎ足す | 再読込で位置が戻り、Browser側の状態管理が増える |
 
 ## Consequences
 
@@ -161,7 +167,7 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 - 結果不明のまま画面を離れると、同じ支出が重複して登録されうる。警告では完全に防げない。
 - 「参加者N」だけでは、誰のことか分かりにくい。
 - 途中から参加した人も、参加前の支出を見られる。
-- 再参加した人の過去の支出は前の参加者番号で表示され、「あなた」と結び付かない。表示は#390の着手時に決める。
+- 再参加した人の過去の支出は前の参加者番号で表示され、「あなた」と結び付かない（§2）。
 - 並行した登録ではcommitの順と登録時刻の順が入れ替わりうる。続きの取得中に登録された支出が、続きに出ないことがある。先頭から取り直せば出る。
 - 内容には、見えない文字や書字方向を変える文字を入れられる。同じ見た目でも、文字の並びが違えば別の内容として扱う。
 
