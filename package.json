@@ -26,10 +26,10 @@
     "db:ps": "docker compose ps postgres"
   },
   "devDependencies": {
-    "@graphql-codegen/cli": "^7.2.0",
-    "@graphql-codegen/typescript": "^6.1.0",
-    "@graphql-codegen/typescript-operations": "^6.1.1",
-    "@graphql-codegen/typescript-resolvers": "^6.1.0",
-    "turbo": "2.10.4"
+    "@graphql-codegen/cli": "^7.4.6",
+    "@graphql-codegen/typescript": "^6.1.2",
+    "@graphql-codegen/typescript-operations": "^6.2.0",
+    "@graphql-codegen/typescript-resolvers": "^6.1.1",
+    "turbo": "2.11.17"
   }
 }

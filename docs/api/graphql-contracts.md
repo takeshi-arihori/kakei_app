@@ -255,6 +255,7 @@ Knowledge Stateは次の3値だけを使う。
 - 全Operationに共通の実行前検査。Operation entryへ個別に複製しない
 - Transport: POST＋`application/json`の単一Operationだけ。GET・batch・`extensions`・GraphiQL・introspection（`__typename`は許可）は受け付けない。HTTP statusとBody上限は[`openapi.yaml`](openapi.yaml)を参照する
 - 上限: token 1,000、深さ5、alias 5、top-level field 5、認証付きtop-level field 1、Mutationのtop-level field 1、directive 10。文書内のすべてのOperationに適用する
+- 標準検証の手間: graphql-jsの標準検証は、上の承認値とは別に固定の打切りを持つ（graphql 16.15.0以降。値は変更できない）。token上限内でも、同じresponse keyを1つのselection setに数百個並べるような文書は、ほかの違反と同じ400で拒否する
 - 認証付きfield: 未認証で公開するroot fieldの許可List（[`graphql-entry.ts`](../../apps/api/src/presentation/graphql/graphql-entry.ts)の`PUBLIC_ROOT_FIELDS`、現在は`Query.apiStatus`だけ）にないroot field。Operationを追加するTaskは、未認証で公開する場合だけ許可Listへ足す
 - Error: 違反は`{ errors: [{ message, extensions: { code: 'INVALID_REQUEST', requestId } }] }`（`data`なし、固定message）。全Compositionで同じ形
 - Complexity: 導入しない。引数付きPagination・ネストList・Context横断fieldを追加するTaskでCost分析の要否を判定する
