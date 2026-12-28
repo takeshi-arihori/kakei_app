@@ -55,6 +55,9 @@ describe('Group概要の画面（Server Component）', () => {
     expect(html).toContain('<h1 class="auth-title">グループの概要</h1>');
     expect(text(html)).toContain('返事待ちの招待はありません。');
     expect(html).toMatch(/<a [^>]*href="\/groups">自分のグループへ戻る<\/a>/);
+    expect(html).toContain(
+      `href="/groups/${groupId}/expenses">支出の一覧を見る</a>`,
+    );
   });
 
   it('未ログインなら戻り先なしで/loginへredirectする', async () => {

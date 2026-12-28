@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createAuthenticationClient } from '../../../src/features/authentication/authentication-client';
+import { expenseListPath } from '../../../src/features/expenses/expense-list-path';
 import { CodeEntryController } from '../../../src/features/groups/code-entry-controller';
 import { GroupOverviewView } from '../../../src/features/groups/components/group-overview-view';
 import { createInvitationClient } from '../../../src/features/groups/graphql/create-invitation-client';
@@ -88,9 +89,14 @@ export function GroupOverviewSection(
   return (
     <>
       <h1 className="auth-title">グループの概要</h1>
-      <Link className="home-link" href="/groups">
-        自分のグループへ戻る
-      </Link>
+      <div className="page-links">
+        <Link className="home-link" href="/groups">
+          自分のグループへ戻る
+        </Link>
+        <Link className="home-link" href={expenseListPath(overview.groupId)}>
+          支出の一覧を見る
+        </Link>
+      </div>
       <GroupOverviewView
         state={{ ...state, overview }}
         onOpen={(invitationId) => {
