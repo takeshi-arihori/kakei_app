@@ -2,10 +2,14 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { GroupExpenseListView } from '../../../../src/features/expenses/components/group-expense-list';
-import { expenseListPath } from '../../../../src/features/expenses/expense-list-path';
+import {
+  expenseListPath,
+  expenseRegistrationPath,
+} from '../../../../src/features/expenses/expense-list-path';
 import { loadGroupExpenses } from '../../../../src/features/expenses/graphql/group-expenses-server';
 import { ContentState } from '../../../_components/content-state';
 import { GroupNotVisible } from '../group-not-visible';
+import { ReloadOnRestore } from './reload-on-restore';
 
 /**
  * 支出の1ページをRequestごとに取得して表示するServer Component。
@@ -58,13 +62,21 @@ export async function GroupExpensesSection(
     );
   return (
     <>
+      <ReloadOnRestore />
       <h1 className="auth-title">グループの支出</h1>
-      <Link
-        className="home-link"
-        href={`/groups/${encodeURIComponent(groupId)}`}
-      >
-        グループの概要へ戻る
-      </Link>
+      <div className="page-links">
+        {result.value.group.lifecycle === 'ACTIVE' && (
+          <a className="home-link" href={expenseRegistrationPath(groupId)}>
+            支出を登録する
+          </a>
+        )}
+        <Link
+          className="home-link"
+          href={`/groups/${encodeURIComponent(groupId)}`}
+        >
+          グループの概要へ戻る
+        </Link>
+      </div>
       <GroupExpenseListView groupId={groupId} after={after} {...result.value} />
     </>
   );

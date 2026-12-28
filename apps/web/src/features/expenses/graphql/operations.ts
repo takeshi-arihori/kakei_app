@@ -26,7 +26,7 @@ export const GROUP_EXPENSES_DOCUMENT = /* GraphQL */ `
   }
 `;
 
-/** 支出の画面が使う、Groupの状態と現在の参加者（同ADR §2）。Server ComponentがServer間でだけ送るQuery。 */
+/** 支出の画面が使う、Groupの状態と現在の参加者（同ADR §2）。Server ComponentがServer間で送り、登録画面だけはBrowserからも送るQuery。 */
 export const EXPENSE_GROUP_DOCUMENT = /* GraphQL */ `
   query ExpenseGroup($groupId: ID!) {
     group(groupId: $groupId) {
@@ -37,6 +37,15 @@ export const EXPENSE_GROUP_DOCUMENT = /* GraphQL */ `
         isMe
         isOwner
       }
+    }
+  }
+`;
+
+/** 手入力支出の登録（同ADR §4）。Browserから同一Origin`/graphql`へ送るMutation。 */
+export const REGISTER_EXPENSE_DOCUMENT = /* GraphQL */ `
+  mutation RegisterExpense($input: RegisterExpenseInput!) {
+    registerExpense(input: $input) {
+      expenseId
     }
   }
 `;

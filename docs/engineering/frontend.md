@@ -109,7 +109,8 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 - 操作IDは1回の意図ごとに作り、memoryだけで持つ。
 - 成功と確定Errorで操作IDを捨てる。
 - 結果不明（`SERVICE_UNAVAILABLE`や通信断のように、成功したか分からない失敗）なら同じ操作IDで再送する。結果不明の間は入力を固定し、同じ操作IDの再送で結果を確定させてから編集を受け付ける。
-- 結果不明の間に利用者がCancelを選んだら、意図の放棄として操作IDを捨て、入力は残したまま編集できるようにする。そのとき「すでに作成されている可能性がある」と表示し、一覧での確認を促す。このCancelで受け入れる重複作成のRiskは、Group作成を前提に、[Group作成と自分のGroup一覧の公開契約](../adr/group-create-and-my-group-list-contract.md)が再読込で許容したものと同じとしている。金額を記録するMutationでは、実装するときにこのRiskを受け入れるかを改めて判断する（[ADR](../adr/web-screen-implementation-patterns.md#review-trigger)のReview Trigger）。
+- 結果不明の間に利用者がCancelを選んだら、意図の放棄として操作IDを捨て、入力は残したまま編集できるようにする。そのとき「すでに作成されている可能性がある」と表示し、一覧での確認を促す。このCancelで受け入れる重複作成のRiskは、Group作成を前提に、[Group作成と自分のGroup一覧の公開契約](../adr/group-create-and-my-group-list-contract.md)が再読込で許容したものと同じとしている。金額を記録するMutationでは、このRiskを受け入れるかを改めて判断する。
+- 支出の登録（#391）は、重複しても消せないので例外とする（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §6）。結果不明の間はCancelを出さず、離れようとしたら警告し、未認証でもログイン画面へ移さない。送るたびに、画面を開いた本人のままかを確かめる。
 - 結果が確定した後に入力が変われば、新しい操作IDにする。
 - 送信中と移動中は送らない。
 - 未認証なら`shared/lib/login-navigation.ts`の`openLoginDocument`でログイン画面へ全画面遷移し、戻り先は付けない。未認証は、業務GraphQLではHTTP 200＋`AUTHENTICATION_REQUIRED`、`/auth/session`ではHTTP 401＋`AUTHENTICATION_REQUIRED`で判定する。
@@ -127,10 +128,10 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 
 | 対象 | 今の利用 | 共通化する時機 |
 | --- | --- | --- |
-| 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力、宛先本人の受諾（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
-| 業務GraphQLの応答の読取り・Browserからの同一Origin送信・Server間送信 | GroupsとInvitations | #339で`shared/graphql`の`business-graphql-response.ts`・`business-graphql-browser.ts`・`business-graphql-server.ts`へ移した。公開Error codeの分類表と成功時の`data`の検査は、各Featureが持つ |
-| CSRF Tokenの取得からMutationの送信まで | 招待取消、Ownerのコード入力、宛先本人の受諾 | GroupsとInvitationsの2つのFeatureで使う#341で、`features/authentication/session-mutation.ts`の`sendWithSession`へ移した。Mutationを送る前に止まった理由（未認証、Session確認の障害、上限超過）だけを共通にし、案内は各Controllerが決める |
-| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
+| 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
+| 業務GraphQLの応答の読取り・Browserからの同一Origin送信・Server間送信 | Groups、Invitations、Expenses | #339で`shared/graphql`の`business-graphql-response.ts`・`business-graphql-browser.ts`・`business-graphql-server.ts`へ移した。公開Error codeの分類表と成功時の`data`の検査は、各Featureが持つ |
+| CSRF Tokenの取得からMutationの送信まで | 招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録 | GroupsとInvitationsの2つのFeatureで使う#341で、`features/authentication/session-mutation.ts`の`sendWithSession`へ移した。Mutationを送る前に止まった理由（未認証、Session確認の障害、上限超過）だけを共通にし、案内は各Controllerが決める |
+| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations。時刻表示はExpensesの一覧（#390）でも使う | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
 
 ## アクセシビリティ・利用体験
 

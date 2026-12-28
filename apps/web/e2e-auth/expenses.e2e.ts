@@ -5,12 +5,11 @@ import {
   axeViolations,
   fitsWidth,
   heading,
-  invite,
+  join,
   openOverview,
   ownGroup,
   send,
   signInRecipient,
-  versionOf,
 } from './support/group-overview-page';
 
 const rows = (page: Page) =>
@@ -29,7 +28,7 @@ const activeParticipants = async (page: Page, groupId: string) =>
       { groupId },
     )
   ).group.activeParticipants.map(({ participantId }) => participantId);
-/** 登録画面（#391）ができるまで、画面と同じ同一Origin`/graphql`へ直接送って登録する。 */
+/** 一覧の準備だけなので、登録画面を通さず、同じ同一Origin`/graphql`へ直接送って登録する。 */
 const register = async (
   page: Page,
   groupId: string,
@@ -101,19 +100,7 @@ test('概要から一覧へ移り、同じ支出を2人の参加者がそれぞ�
   await expect(page.getByText('まだ支出はありません。')).toBeVisible();
 
   const recipient = await signInRecipient(browser, control);
-  const invitationId = await invite(page, recipient, groupId);
-  await send(
-    recipient,
-    'mutation ($input: AcceptInvitationInput!) { acceptInvitation(input: $input) { groupId } }',
-    {
-      input: {
-        groupId,
-        invitationId,
-        expectedVersion: await versionOf(page, groupId),
-        operationId: randomUUID(),
-      },
-    },
-  );
+  await join(page, recipient, groupId);
   const [owner, member] = await activeParticipants(page, groupId);
   // 右から左へ書かせる文字を含めても、金額などの表示を崩さない。
   await register(page, groupId, {
@@ -288,4 +275,17 @@ test('Keyboardだけでページを移れ、axe違反がなく、320px幅と200%
   expect(
     (await link(page, '先頭へ戻る').boundingBox())?.height,
   ).toBeGreaterThanOrEqual(44);
+});
+
+test('「戻る」で復元された古い一覧は読み直す', async ({ page, control }) => {
+  const groupId = await ownGroup(page, control);
+  await page.goto(`/groups/${groupId}/expenses`);
+  await expect(page.getByText('まだ支出はありません。')).toBeVisible();
+  await registerNumbered(page, groupId, 1);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    ),
+  );
+  await expect(rows(page)).toHaveCount(1);
 });

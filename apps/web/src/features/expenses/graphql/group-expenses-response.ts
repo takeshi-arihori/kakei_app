@@ -18,7 +18,8 @@ export type ExpenseParticipant = GroupExpenseItem['payer'];
 /** 支出の画面が使う、Groupの状態と現在の参加者。 */
 export type ExpenseGroup = ExpenseGroupQuery['group'];
 type ExpenseAllocation = GroupExpenseItem['allocations'][number];
-type ActiveParticipant = ExpenseGroup['activeParticipants'][number];
+/** 現在の参加者1人。 */
+export type ActiveParticipant = ExpenseGroup['activeParticipants'][number];
 
 const maxPageSize = 20;
 const maxParticipants = 4;
@@ -38,8 +39,12 @@ const isInteger = (value: unknown, min: number, max: number): value is number =>
   Number.isInteger(value) &&
   value >= min &&
   value <= max;
-/** 実在する`YYYY-MM-DD`か。暦日なので、時刻の検査を借りるだけで変換はしない。 */
-const isCalendarDate = (value: unknown): value is string =>
+/**
+ * 暦日なので、時刻の検査を借りるだけで変換はしない。
+ * @param value 未検証の値。
+ * @returns 実在する`YYYY-MM-DD`ならtrue。
+ */
+export const isCalendarDate = (value: unknown): value is string =>
   typeof value === 'string' && isUtcTimestamp(`${value}T00:00:00.000Z`);
 const sum = (values: readonly number[]): number =>
   values.reduce((total, value) => total + value, 0);
