@@ -204,14 +204,15 @@ const expectPublicError = async (
 };
 
 const consoleMethods = ['log', 'info', 'warn', 'error', 'debug'] as const;
+let consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
-  for (const method of consoleMethods)
-    vi.spyOn(console, method).mockImplementation(() => undefined);
+  consoleSpies = consoleMethods.map((method) =>
+    vi.spyOn(console, method).mockImplementation(() => undefined),
+  );
 });
 afterEach(() => {
   // 成功でも失敗でも、支出の値や原因をLogへ出さない。
-  for (const method of consoleMethods)
-    expect(console[method]).not.toHaveBeenCalled();
+  for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled();
   vi.restoreAllMocks();
   register.mockReset();
   list.mockReset();
