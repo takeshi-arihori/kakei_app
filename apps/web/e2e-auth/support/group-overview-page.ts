@@ -123,6 +123,22 @@ export const invite = async (owner: Page, recipient: Page, groupId: string) => {
   );
   return createInvitationFromRecipientCode.invitationId;
 };
+/** 宛先を招待し、受諾まで済ませる。 */
+export const join = async (owner: Page, recipient: Page, groupId: string) => {
+  const invitationId = await invite(owner, recipient, groupId);
+  await send(
+    recipient,
+    'mutation ($input: AcceptInvitationInput!) { acceptInvitation(input: $input) { groupId } }',
+    {
+      input: {
+        groupId,
+        invitationId,
+        expectedVersion: await versionOf(owner, groupId),
+        operationId: randomUUID(),
+      },
+    },
+  );
+};
 /** Ownerがログインし、Groupを1つ作った状態にする。 */
 export const ownGroup = async (page: Page, control: string) => {
   await prepare(page, control);

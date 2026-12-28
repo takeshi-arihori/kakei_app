@@ -8,6 +8,8 @@ Receipt Draft手動確定実装Trace: [Task #177](https://github.com/takeshi-ari
 
 支出の一覧の実装Trace: [Task #390](https://github.com/takeshi-arihori/kakei_app/issues/390)／[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md)がE05の一覧の対象・Field・並び順とLeftの参照範囲、E03の途中参加・脱退の表示を決め、`/groups/[groupId]/expenses`へ反映する。公開は開発Compositionに限る。詳細画面と訂正履歴は未決であり、39操作の分類、ほかの操作のRouteとGateを変更しない。
 
+支出の登録の実装Trace: [Task #391](https://github.com/takeshi-arihori/kakei_app/issues/391)／同じ公開契約がE01・E02・E04の手入力登録、割合の入力、発生日の検査を決め、`/groups/[groupId]/expenses/new`へ反映する。E01の表示境界はdialogの候補ではなく独立した画面に決まった。負担額は登録後の一覧でServerの結果を示し、入力中には計算して見せない。公開は開発Compositionに限る。ほかの操作の分類・Route・Gateを変更しない。
+
 - Task: [#146](https://github.com/takeshi-arihori/kakei_app/issues/146)／親Epic [#90](https://github.com/takeshi-arihori/kakei_app/issues/90)。
 - Baseline: develop `4391624caef1075246be8aa8de79ba1d8c9bdf9f`。Group Managementの前提Inventoryは[#144 / PR #145](https://github.com/takeshi-arihori/kakei_app/pull/145)で統合済み。
 - Scope: Expense、Receipt、Adjustment／Bundle、Category／Suggestion、月別Category支出とそれらから見たGroup lifecycleの観測。Settlement／Paymentの実操作は後続Inventoryへ渡す。

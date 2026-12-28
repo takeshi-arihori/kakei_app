@@ -4,11 +4,11 @@
 - Owner: Project Owner（takeshi-arihori）
 - 承認日: 2026-12-25
 - Decision Check: 方針変更あり（新しい業務操作の公開契約を決め、既存のAccepted Decisionを一部変更・追補する）
-- 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）、[同、内容の文字の条件](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8057699927)（Owner会話承認「推奨案で進める」）、[同、Active参加者の一覧の項目名・並び・Archivedの内容](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8120930810)（2026-12-27、#387。Owner会話承認「推奨案で進める」）、[同、再参加した人の過去の支出の表示と続きの見せ方](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8134765735)（2026-12-28、#390。Owner会話承認、推奨案を選択）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
+- 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）、[同、内容の文字の条件](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8057699927)（Owner会話承認「推奨案で進める」）、[同、Active参加者の一覧の項目名・並び・Archivedの内容](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8120930810)（2026-12-27、#387。Owner会話承認「推奨案で進める」）、[同、再参加した人の過去の支出の表示と続きの見せ方](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8134765735)（2026-12-28、#390。Owner会話承認、推奨案を選択）、[同、登録画面の初期値・離脱の警告・ログイン切れの扱い](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8138069398)（2026-12-28、#391。Owner会話承認、推奨案を選択）。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
 - Amends:
   - [Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331 §1、§11のGO-INV-3）
   - [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §5の`CONFLICT`の条件）
-  - [Webの画面実装パターンと共通化の時機](web-screen-implementation-patterns.md)（#342の規約4のうち、結果不明の間のCancel）
+  - [Webの画面実装パターンと共通化の時機](web-screen-implementation-patterns.md)（#342の規約4のうち、結果不明の間のCancelと、未認証のときの移動）
 - Supplements: [GraphQL入口の制限](graphql-entry-hardening.md)（#293。Review TriggerのCost分析の判定）
 - Related: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（保存、在籍確認、再送の照合の方式）、[支出・精算の集約と予約の原子的確定境界](expense-settlement-consistency-boundary.md)（#152）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55）、[Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305）
 - 実装: [#381](https://github.com/takeshi-arihori/kakei_app/issues/381)（このADRを同梱。内容の値）、後続は[Implementation](#implementation)。Epic [#380](https://github.com/takeshi-arihori/kakei_app/issues/380)
@@ -115,13 +115,19 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 ### 6. 結果不明の間の画面
 
 - 支出の登録では、結果不明の間にCancelを出さず、同じ`operationId`の再試行だけを出す。重複しても、利用者が消せないためである。
-- 画面を離れようとしたら警告し、登録済みの可能性があるので一覧で確認するよう案内する。
+- 画面を離れようとしたら警告し、登録済みの可能性があるので一覧で確認するよう案内する。警告はBrowserの確認（`beforeunload`）で、画面内のLink、再読込、Tabを閉じる操作、「戻る」に出す。「戻る」でも出すため、登録画面との行き来は画面全体の読込みにする。
+- 結果不明の間に未認証と分かったら、ログイン画面へ移さず画面に留まる。別のTabで同じアカウントにログインしてからの再試行を案内する。移ると操作IDを失い、登録できたか確かめられなくなるためである。結果不明でなければ、#342の規約4のとおりログイン画面へ移す。
+- 送るたびに、CSRF Tokenを得た後、画面を開いた本人（`isMe`の`participantId`）のままかを確かめ、違うか確かめられなければ送らない。再送の照合は本人ごとなので、別の利用者の再試行は新しい支出になるためである。
 - #342の規約4のうち、ほかの規定（操作IDの寿命、入力の固定など）はそのまま適用する。ほかのMutationのCancelも変えない。
 
 ### 7. 画面の配置
 
 - `/groups/[groupId]/expenses`を一覧、`/groups/[groupId]/expenses/new`を登録画面とする。Group概要から一覧へLinkする。
 - 一覧の続きは、ページを切り替えて見せる。位置（`after`）はURLに持ち、戻る・再読込で同じ位置を開けるようにする。続きを取得できないときは、再試行と先頭へ戻るLinkを出す。
+- 登録画面へのLinkは、ActiveのGroupの一覧にだけ出す。Active以外で登録画面を直接開いたら、登録できないことを示す。
+- 登録画面の初期値は、発生日を今日、実支払者を本人とする。割合は1人なら100%、2人なら50%ずつとし、3人・4人は未選択とする。
+- 登録に成功したら、同じ画面に完了を示し、一覧へのLinkと「続けて登録する」を出す。
+- `CONFLICT`では最新の参加者を取り直し、割合だけを初期値へ戻す。実支払者は、最新の参加者にいれば残す。
 
 ### 8. AuditとCost分析
 
@@ -135,7 +141,7 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 | #331 §1 | 「参加者一覧は含めない」を、Active参加者の一覧を返すように変える（Amends）。履歴・Close進捗は引き続き含めない |
 | #331 §11のGO-INV-3 | 返さない識別子から、Active参加者の`participantId`を除く（Amends）。招待の宛先・発行者とActorの識別子は引き続き返さない |
 | #304 §5 | `CONFLICT`の条件へ、確認時点の参加者の集合との不一致を足す（Amends） |
-| #342の規約4 | 支出の登録では、結果不明の間にCancelを出さない（Amends） |
+| #342の規約4 | 支出の登録では、結果不明の間にCancelを出さず、未認証でもログイン画面へ移さない（Amends） |
 | #293 | 引数付きPaginationとネストListを足すが、§8の理由でCost分析は不要とする（Supplements） |
 
 ## Alternatives
@@ -164,7 +170,8 @@ type ExpenseAllocation { participant: ExpenseParticipant! percentage: Int! burde
 残Risk:
 
 - 訂正・取消がないまま、誤った登録が残る。
-- 結果不明のまま画面を離れると、同じ支出が重複して登録されうる。警告では完全に防げない。
+- 結果不明のまま画面を離れると、同じ支出が重複して登録されうる。警告では完全に防げない。MobileのBrowserなど、警告が出ない離れ方もある。
+- 結果不明の間に本人がGroupを見られなくなると、再試行では登録できたか確かめられない。本人を確かめられないまま送ることによる重複を避ける側に倒した。
 - 「参加者N」だけでは、誰のことか分かりにくい。
 - 途中から参加した人も、参加前の支出を見られる。
 - 再参加した人の過去の支出は前の参加者番号で表示され、「あなた」と結び付かない（§2）。

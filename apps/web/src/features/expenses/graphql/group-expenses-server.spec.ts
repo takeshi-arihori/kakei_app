@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadGroupExpenses } from './group-expenses-server';
+import { loadExpenseGroup, loadGroupExpenses } from './group-expenses-server';
 
 const session = 'kakei_dev_auth_session=synthetic-session';
 const groupId = '11111111-1111-4111-8111-111111111111';
@@ -112,4 +112,38 @@ describe('支出一覧のServer間Query', () => {
     ).toEqual({ status });
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      '読めた値',
+      () => Response.json({ data: { group } }),
+      { status: 'ok', value: group },
+    ],
+    ['見られないGroup', () => failure('NOT_FOUND'), { status: 'not-found' }],
+    [
+      'Group IDの形式違反',
+      () => failure('INVALID_INPUT'),
+      { status: 'not-found' },
+    ],
+    [
+      'Session失効',
+      () => failure('AUTHENTICATION_REQUIRED'),
+      { status: 'authentication-required' },
+    ],
+    ['障害', () => failure('SERVICE_UNAVAILABLE'), { status: 'unavailable' }],
+  ])(
+    '登録画面の参加者だけを1回で読み、%sを分類する',
+    async (_, response, expected) => {
+      const fetcher = answer(response());
+      expect(
+        await loadExpenseGroup(session, groupId, {
+          mode: 'development',
+          fetcher,
+        }),
+      ).toEqual(expected);
+      expect(bodies(fetcher)).toMatchObject([
+        { operationName: 'ExpenseGroup', variables: { groupId } },
+      ]);
+    },
+  );
 });

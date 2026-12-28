@@ -53,22 +53,11 @@ lease接続の切断またはProbe失敗時はHTTP受付・業務GraphQL（概�
 
 ## 支出の登録と一覧を試す
 
-一覧は、Group概要の「支出の一覧を見る」から`/groups/[groupId]/expenses`で確かめる（#390）。登録の画面（#391）ができるまでは、登録だけ`/graphql`を直接呼ぶ。Migrationと起動を終え、Webで`http://localhost:3000/login`からログインし、`/groups`でGroupを作った後、同じTabの開発者ToolのConsoleで実行する。金額や内容は合成値だけを使う。
+Migrationと起動を終え、Webで`http://localhost:3000/login`からログインし、`/groups`でGroupを作る。Group概要の「支出の一覧を見る」から`/groups/[groupId]/expenses`（#390）を開き、「支出を登録する」で登録画面（#391）へ移る。金額や内容は合成値だけを使う。
 
-```js
-const { csrfToken } = await (await fetch('/auth/session', { headers: { 'X-Kakei-Request': '1' } })).json();
-const call = async (query, variables) => (await fetch('/graphql', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kakei-Request': '1', 'X-CSRF-Token': csrfToken }, body: JSON.stringify({ query, variables }) })).json();
-const { data: { myGroups } } = await call('{ myGroups { items { groupId } } }');
-const groupId = myGroups.items[0].groupId;
-const { data: { group } } = await call('query($groupId: ID!) { group(groupId: $groupId) { activeParticipants { participantId } } }', { groupId });
-const ids = group.activeParticipants.map((p) => p.participantId);
-// 割合は10%刻みで、合計を100にする。
-const allocations = ids.map((participantId, i) => ({ participantId, percentage: 10 * (Math.floor(10 / ids.length) + (i < 10 % ids.length ? 1 : 0)) }));
-const input = { groupId, operationId: crypto.randomUUID(), occurredOn: '2026-12-01', amount: 1001, description: '合成の買い物', payerParticipantId: ids[0], allocations };
-await call('mutation($input: RegisterExpenseInput!) { registerExpense(input: $input) { expenseId } }', { input });
-```
+登録すると同じ画面に完了が出て、「支出の一覧を見る」で開く一覧の先頭に支出が出る。
 
-登録した後に一覧の画面を開くか再読込すると、支出が先頭に出る。同じ`input`で登録をもう一度送ると同じ`expenseId`が返り、`amount`だけを変えて送ると`OPERATION_MISMATCH`になる。
+応答だけが失われた場合（結果不明）の再試行は、認証E2Eで確かめる。
 
 ## HTTP予算の保守
 
@@ -79,4 +68,4 @@ await call('mutation($input: RegisterExpenseInput!) { registerExpense(input: $in
 
 Webの`.env.local`にAPIと同じ公開Client IDを設定し、Owner管理のGoogle Web Clientへ`http://localhost:3000`（Google推奨の`http://localhost`も）をAuthorized JavaScript Originとして登録します。Client Secretは使用しません。Webを起動して`http://localhost:3000/login`を開き、「Googleログインを準備」→公式Google button→ログイン中→再読込→ログアウトを確認します。Google画面を閉じた後は「ログインを中止」から再開始できます。
 
-認証E2Eは`pnpm --filter @kakei/web test:auth:e2e`。同じ専用fixtureが業務GraphQLの本人性、Group Management（概要・取消を含む）、招待の7操作も接続し、`/groups`の作成・一覧（#315）、`/groups/[groupId]`の概要と招待取消（#362）・Ownerのコード入力（#340）、`/groups/[groupId]/expenses`の支出の一覧（#390）、`/invitations`の招待コード（#339）と届いている招待の受諾（#341）を実PostgreSQL 17で検証する。固定Portを使用するため、通常の開発API/Webは先に止めます。専用Test fixtureは試験所有DBをcleanupしますが、通常devの終了/再起動に自動resetはありません。合成画面/実SDK署名の結果と、実Google本人操作の結果は[UI契約](../security/google-authentication-ui.md)に従い別記録にします。
+認証E2Eは`pnpm --filter @kakei/web test:auth:e2e`。同じ専用fixtureが業務GraphQLの本人性、Group Management（概要・取消を含む）、招待の7操作も接続し、`/groups`の作成・一覧（#315）、`/groups/[groupId]`の概要と招待取消（#362）・Ownerのコード入力（#340）、`/groups/[groupId]/expenses`の支出の一覧（#390）、`/groups/[groupId]/expenses/new`の支出の登録（#391）、`/invitations`の招待コード（#339）と届いている招待の受諾（#341）を実PostgreSQL 17で検証する。固定Portを使用するため、通常の開発API/Webは先に止めます。専用Test fixtureは試験所有DBをcleanupしますが、通常devの終了/再起動に自動resetはありません。合成画面/実SDK署名の結果と、実Google本人操作の結果は[UI契約](../security/google-authentication-ui.md)に従い別記録にします。

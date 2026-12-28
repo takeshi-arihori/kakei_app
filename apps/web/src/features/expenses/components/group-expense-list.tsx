@@ -3,38 +3,15 @@ import { Time } from '../../../shared/ui/primitives/time';
 import { expenseListPath } from '../expense-list-path';
 import type {
   ExpenseGroup,
-  ExpenseParticipant,
   GroupExpenseItem,
   GroupExpenseList,
 } from '../graphql/group-expenses-response';
+import { findActive, participantLabel } from '../participant-label';
 
 type ActiveParticipants = ExpenseGroup['activeParticipants'];
 
 const yen = new Intl.NumberFormat('ja-JP');
 const formatYen = (amount: number) => `${yen.format(amount)}円`;
-
-const findActive = (
-  { participantId }: ExpenseParticipant,
-  active: ActiveParticipants,
-) => active.find((candidate) => candidate.participantId === participantId);
-
-/** 番号は登録時の値、添え書きは現在の参加者から作る。再参加した人の前の番号は、本人と結び付けない（ADR `manual-expense-public-contract` §2）。 */
-const participantLabel = (
-  participant: ExpenseParticipant,
-  active: ActiveParticipants,
-): string => {
-  const current = findActive(participant, active);
-  const notes =
-    current === undefined
-      ? ['退出済み']
-      : [
-          ...(current.isMe ? ['あなた'] : []),
-          ...(current.isOwner ? ['オーナー'] : []),
-        ];
-  return `参加者${participant.joinOrder}${
-    notes.length === 0 ? '' : `（${notes.join('・')}）`
-  }`;
-};
 
 function ExpenseItem(
   props: Readonly<{ expense: GroupExpenseItem; active: ActiveParticipants }>,

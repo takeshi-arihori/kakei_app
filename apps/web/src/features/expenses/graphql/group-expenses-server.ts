@@ -41,6 +41,34 @@ const codesFor = (
 });
 
 /**
+ * Server Componentから、支出の画面が使うGroupの状態と参加者を読む（#304 §4）。
+ * @param cookieHeader 受信RequestのCookie Header。値をLog・応答へ出さない。
+ * @param groupId URLの値。形式の検査と認可はAPIが行う。
+ * @param options 実行Modeと通信境界。Testだけが差し替える。
+ * @returns 検査済みの値、または失敗の分類。ID形式の違反は`not-found`と区別しない。
+ */
+export const loadExpenseGroup = (
+  cookieHeader: string | null,
+  groupId: string,
+  options: ServerGraphQLOptions = {},
+): Promise<BusinessGraphQLResult<ExpenseGroup, GroupExpensesFailure>> =>
+  sendServerGraphQL(
+    cookieHeader,
+    {
+      document: EXPENSE_GROUP_DOCUMENT,
+      operationName: 'ExpenseGroup',
+      variables: { groupId },
+    },
+    (response) =>
+      readBusinessGraphQLResponse(
+        response,
+        parseExpenseGroup,
+        codesFor('not-found'),
+      ),
+    options,
+  );
+
+/**
  * Server Componentから、支出の1ページと、参加者を見分けるためのGroupの情報を読む（#304 §4）。
  * 支出を先に読む。逆の順や同時では、間に参加した人の支出を「退出済み」と誤って示しうる。
  * @param cookieHeader 受信RequestのCookie Header。値をLog・応答へ出さない。
@@ -78,21 +106,7 @@ export const loadGroupExpenses = async (
     options,
   );
   if (list.status !== 'ok') return list;
-  const group = await sendServerGraphQL(
-    cookieHeader,
-    {
-      document: EXPENSE_GROUP_DOCUMENT,
-      operationName: 'ExpenseGroup',
-      variables: { groupId },
-    },
-    (response) =>
-      readBusinessGraphQLResponse(
-        response,
-        parseExpenseGroup,
-        codesFor('not-found'),
-      ),
-    options,
-  );
+  const group = await loadExpenseGroup(cookieHeader, groupId, options);
   return group.status === 'ok'
     ? { status: 'ok', value: { list: list.value, group: group.value } }
     : group;

@@ -67,6 +67,23 @@ describe('支出一覧の画面（Server Component）', () => {
     );
   });
 
+  it.each([
+    ['ACTIVE', true],
+    ['CLOSING', false],
+    ['ARCHIVED', false],
+  ])('%sのGroupで登録画面へのLinkを出すのは%s', async (lifecycle, shown) => {
+    loadGroupExpenses.mockResolvedValue({
+      status: 'ok',
+      value: {
+        list: { items: [], hasMore: false },
+        group: { lifecycle, activeParticipants: [] },
+      },
+    });
+    expect(
+      (await render()).includes(`href="${path}/new">支出を登録する</a>`),
+    ).toBe(shown);
+  });
+
   it('未ログインなら戻り先なしで/loginへredirectする', async () => {
     loadGroupExpenses.mockResolvedValue({ status: 'authentication-required' });
     await expect(render()).rejects.toThrow('NEXT_REDIRECT');
