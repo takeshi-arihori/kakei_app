@@ -6,6 +6,7 @@
 - Decision Check: 方針変更あり（公開入口のSecurity境界と恒久的な上限値を決める）
 - 承認記録: [Issue #293](https://github.com/takeshi-arihori/kakei_app/issues/293#issuecomment-7007217744)（Owner会話承認「推奨案をすべて採用する」。論点1A〜8A）
 - 関係: Epic [#303](https://github.com/takeshi-arihori/kakei_app/issues/303)、実装 [#316](https://github.com/takeshi-arihori/kakei_app/issues/316)。業務GraphQLの認証・CSRF・公開Error（[#304](https://github.com/takeshi-arihori/kakei_app/issues/304)、実装[#317](https://github.com/takeshi-arihori/kakei_app/issues/317)）と対になり、そのADRとは別ファイルで管理する。前提: [認証HTTP境界](authentication-http-and-development-boundary.md)（H-PRE-3の入口値）、[#302](https://github.com/takeshi-arihori/kakei_app/issues/302)（Browserから見えるOriginは1つ）
+- Supplemented By: [手入力支出の登録と一覧の公開契約](manual-expense-public-contract.md)（#380、2026-12-25。引数付きPaginationとネストListを足すが、Cost分析は不要と判定した）
 
 ## Context
 

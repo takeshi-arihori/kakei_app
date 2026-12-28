@@ -54,6 +54,30 @@ export type ProtectedRecordHeader =
       /** このApplicationの固定識別子。他ApplicationのRecordと混同しない。 */
       app: typeof PROTECTED_RECORD_APP;
       /** Data OwnerのContext識別子。Groupと合わせて鍵のScopeを決める。 */
+      contextName: 'expense-recording';
+      /** 同Context内のRecord用途。支出の集約1件を表す。 */
+      recordKind: 'expense';
+      /** 暗号化またはDigestのScopeとなるGroup参照。AADでは小文字Canonical UUIDを要求する。 */
+      groupId: string;
+      /** この暗号文が属する支出IDの小文字Canonical UUID。 */
+      logicalRecordId: string;
+      /** PayloadのSchema Version。AADで保存形式の解釈へ束縛する。 */
+      schemaVersion: bigint;
+      /** 認証する鍵Version。復号時は期待値と完全一致する鍵を取得する。 */
+      keyVersion: string;
+      /** 可変の支出の版。 */
+      aggregateVersion: bigint;
+      /** 不変Settlement Revisionの序数。支出ではnullとする。 */
+      revisionOrdinal: null;
+    }>
+  | Readonly<{
+      /** Canonical TLVの形式Version。現在は1だけを許可する。 */
+      envelopeVersion: bigint;
+      /** AADに含める固定Algorithm名。AES-256-GCM以外を拒否する。 */
+      algorithmId: typeof PROTECTED_RECORD_ALGORITHM;
+      /** このApplicationの固定識別子。他ApplicationのRecordと混同しない。 */
+      app: typeof PROTECTED_RECORD_APP;
+      /** Data OwnerのContext識別子。Groupと合わせて鍵のScopeを決める。 */
       contextName: 'settlement';
       /** 同Context内のRecord用途。異なる用途の暗号文を差し替えさせない。 */
       recordKind: 'snapshot-revision';
@@ -223,6 +247,20 @@ const validateAndCreateHeader = (raw: RawHeader): ProtectedRecordHeader => {
       ...common,
       contextName,
       recordKind: recordKind as GroupManagementRecordKind,
+      aggregateVersion: decodeUnsigned(raw.aggregateVersion),
+      revisionOrdinal: null,
+    });
+  }
+
+  if (
+    contextName === 'expense-recording' &&
+    recordKind === 'expense' &&
+    raw.revisionOrdinal === null
+  ) {
+    return Object.freeze({
+      ...common,
+      contextName,
+      recordKind,
       aggregateVersion: decodeUnsigned(raw.aggregateVersion),
       revisionOrdinal: null,
     });

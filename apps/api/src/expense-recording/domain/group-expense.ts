@@ -18,6 +18,7 @@ import {
   ExpenseInvariantViolation,
   type ExpenseInvariantViolationCode,
 } from './expense-invariant-violation.js';
+import { ExpenseDescription } from './value-objects/expense-description.js';
 import { ExpenseId } from './value-objects/expense-id.js';
 import { OccurredOn } from './value-objects/occurred-on.js';
 import type {
@@ -51,6 +52,8 @@ export type RegisterGroupExpenseInput = {
   readonly occurredOn: string;
   /** JPY整数額。非負safe integerは実装制限でありProduct上限ではない。 */
   readonly amount: number;
+  /** 手入力の任意の内容。省略と`null`は内容なしで、空文字は拒否する。Receipt由来の登録では渡さない。 */
+  readonly description?: string | null;
   /** 実支払者の登録時Participant参照。固定集合内に存在すること。 */
   readonly payerParticipantId: string;
   /** 登録時点の全対象Participantと配賦。後からMembershipを反映しない。 */
@@ -81,6 +84,8 @@ export type GroupExpenseSnapshot = {
   readonly occurredOn: OccurredOn;
   /** この版のJPY総額。訂正はRootから新しい値として作る。 */
   readonly total: Money;
+  /** 手入力の内容。内容なしは`null`。登録後の操作で変えない。 */
+  readonly description: ExpenseDescription | null;
   /** 脱退だけでは変更しない実支払者。Bundleは初Snapshot選択前の明示変更を許す。 */
   readonly payerParticipantId: string;
   /** 登録Participant集合・参加順を維持するこの版の割合と負担。 */
@@ -787,7 +792,7 @@ export class GroupExpense {
    * 入力を検証・copyして登録事実を固定する。認可・予約・commitは行わない。
    * @param input Applicationから渡す登録時の事実。
    * @returns 割合の合計と負担額の合計を保証する不変な支出Root。
-   * @throws ExpenseInvariantViolation 識別子、暦日、金額、参加者、配賦が無効の場合。
+   * @throws ExpenseInvariantViolation 識別子、暦日、金額、内容、参加者、配賦が無効の場合。
    */
   static register(input: RegisterGroupExpenseInput): GroupExpense {
     const id = ExpenseId.from(input.id);
@@ -811,6 +816,10 @@ export class GroupExpense {
         'JPY amount must be a non-negative safe integer',
       );
     }
+    const description =
+      input.description === undefined || input.description === null
+        ? null
+        : ExpenseDescription.from(input.description);
     if (input.participants.length < 1 || input.participants.length > 4) {
       throw new ExpenseInvariantViolation(
         'PARTICIPANT_COUNT_INVALID',
@@ -915,6 +924,7 @@ export class GroupExpense {
         sourceOwnerSubject: input.sourceOwnerSubject,
         occurredOn,
         total: immutableMoney(input.amount),
+        description,
         payerParticipantId: input.payerParticipantId,
         allocations: Object.freeze(allocations),
       }),

@@ -1081,11 +1081,14 @@ describe('API architecture dependencies', () => {
     ).toBe(true);
     expect(production.has(groupKeys)).toBe(false);
   });
-  it('業務Pool・Group Management・招待の開発組立はdevだけに置き、Production入口から到達させない（#314、#338）', () => {
+  it('業務Pool・Group Management・招待・支出の開発組立と支出の開発用鍵はdevだけに置き、Production入口から到達させない（#314、#338、#389）', () => {
     const modules = [
       '../dev/development-business-pool.ts',
       '../dev/group-management-development-composition.ts',
       '../dev/recipient-invitation-development-composition.ts',
+      '../dev/development-record-keys.ts',
+      '../dev/expense-recording-development-keys.ts',
+      '../dev/expense-recording-development-composition.ts',
     ].map(fixturePath);
     for (const target of modules) {
       for (const source of [

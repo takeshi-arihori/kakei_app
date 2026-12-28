@@ -178,21 +178,21 @@ Knowledge Stateは次の3値だけを使う。
 ## Query.group
 
 - Knowledge State: Confirmed
-- Context: Group Management（[Group概要と招待取消のADR](../adr/group-overview-and-owner-invitation-cancel-contract.md) §1〜§3・§8、#358・#360）
-- Use Case: ログインした本人が、参照できる1つのGroupの概要を確認する。現在Ownerは、Pending招待の一覧も確認する（`GroupOverviewQueryService.getGroupOverview`）
+- Context: Group Management（[Group概要と招待取消のADR](../adr/group-overview-and-owner-invitation-cancel-contract.md) §1〜§3・§8、#358・#360。`activeParticipants`は[手入力支出の公開契約ADR](../adr/manual-expense-public-contract.md) §2、#387）
+- Use Case: ログインした本人が、参照できる1つのGroupの概要とActive参加者を確認する。現在Ownerは、Pending招待の一覧も確認する（`GroupOverviewQueryService.getGroupOverview`）
 - Actor: 認証lease（`activity`）の`actorSubject`だけ
 - Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。対象者は`myGroups`と同じ（Archived以外は自分がActive Participant、ArchivedはownerAtArchiveだけ）。access索引での事前認可とLock後の再認可は読取PortとApplicationが行う
 - Input: 引数`groupId`だけ。小文字canonicalのUUIDv4以外は、本人性を確かめた後にUse Caseを呼ばず`INVALID_INPUT`
-- Result: `GroupOverview`。`myGroups`の1行と同じ7項目と`version`（Lockで固定した版。取消とコード入力の期待版に使う）、`pendingInvitations`を返す。`pendingInvitations`は、GroupがActiveで閲覧者が現在Ownerのときだけ値を持ち、それ以外は`null`（Errorにしない）。各要素は`invitationId`・`invitedAt`・`expiresAt`だけで、期限前のPendingを`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。対象がなければ`items: []`・`hasMore: false`。時刻はRFC 3339 UTC（ミリ秒）。宛先・発行者・参加者の識別子は返さない
-- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、自分宛てのPendingがあるだけの非在籍者、他GroupのID。区別しない）、`SERVICE_UNAVAILABLE`（読取・Clock・Alertの障害、写像できない値（`Int`の範囲外の版を含む）、想定外例外、能力未注入。一部だけは返さない）。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
+- Result: `GroupOverview`。`myGroups`の1行と同じ7項目と`version`（Lockで固定した版。取消とコード入力の期待版に使う）、`activeParticipants`、`pendingInvitations`を返す。`activeParticipants`は、Active参加者の`participantId`・`joinOrder`・`isMe`・`isOwner`だけを`joinOrder`の昇順で、対象者全員に返す。Archivedでは終了した時点のActive参加者を返し、`isOwner`は`ownerAtArchive`の1件になる。`pendingInvitations`は、GroupがActiveで閲覧者が現在Ownerのときだけ値を持ち、それ以外は`null`（Errorにしない）。各要素は`invitationId`・`invitedAt`・`expiresAt`だけで、期限前のPendingを`invitedAt`の新しい順（同時刻は`invitationId`昇順）に最大20件と`hasMore`で返す。対象がなければ`items: []`・`hasMore: false`。時刻はRFC 3339 UTC（ミリ秒）。招待の宛先・発行者とActorの識別子は返さない
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、自分宛てのPendingがあるだけの非在籍者、他GroupのID。区別しない）、`SERVICE_UNAVAILABLE`（読取・Clock・Alertの障害、写像できない値（`Int`の範囲外の版・参加者番号を含む）、想定外例外、能力未注入。一部だけは返さない）。写像は[`group-public-error.ts`](../../apps/api/src/group-management/presentation/graphql/group-public-error.ts)
 - Rate: 掛けない（ADR 5A）。Production Gateで業務GraphQLのRateを決めるときに対象へ含める
 - Idempotency: 状態を変更しないQuery。認証leaseのidle延長だけが起こる
-- Concurrency / Retry: 同じQueryを再実行できる。`version`と一覧は同じ固定版から作る
-- Compatibility: 参加者一覧・履歴・表示属性は未提供で、後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする。ネストListは1つのAggregateから作る最大20件で追加のI/Oがないので、Cost分析は不要とした（ADR §2）
+- Concurrency / Retry: 同じQueryを再実行できる。`version`と2つの一覧は同じ固定版から作る
+- Compatibility: 退出した参加者・履歴・表示属性は未提供で、後から互換的に追加できる。Field名・型の変更はSDL変更としてReviewする。ネストListは1つのAggregateから作る最大4件の参加者と最大20件の招待で追加のI/Oがないので、Cost分析は不要とした（Group概要のADR §2と同じ理由）
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`group-management-resolvers.ts`](../../apps/api/src/group-management/presentation/graphql/group-management-resolvers.ts)、[`group-graphql-mapping.ts`](../../apps/api/src/group-management/presentation/graphql/group-graphql-mapping.ts)、[`use-case-inputs.ts`](../../apps/api/src/group-management/application/use-case-inputs.ts)、[`get-group-overview.ts`](../../apps/api/src/group-management/application/use-cases/get-group-overview.ts)。能力は`createApp`の`groupManagement.ownerInvitations`へ取消と1組で注入する。#361で使い捨て開発Compositionだけが注入する。通常mainは未注入で封鎖する
 - Test: [`owner-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/owner-invitation-graphql.spec.ts)（Fakeの認証能力とUse Case）、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと実PGの読取は#358の[`group-overview-reader.integration.spec.ts`](../../apps/api/test/group-overview-reader.integration.spec.ts)、HTTP経由の実PGは#361の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
-- Web Client（#362）: `/groups/[groupId]`のServer Componentが[`group-overview-server.ts`](../../apps/web/src/features/groups/graphql/group-overview-server.ts)（`server-only`）からServer間で送り、初期表示にする。コード入力（#340）のdialogを開いたとき、取消・コード入力の成功・`CONFLICT`・`NOT_FOUND`・結果不明の後、結果不明のまま操作をやめたとき、取り直しに失敗してコード入力のdialogで「もう一度確認する」を押したとき、取消・コード入力の後に「戻る」やbfcacheからの復帰で表示し直したときは、Browserが[`group-overview-client.ts`](../../apps/web/src/features/groups/graphql/group-overview-client.ts)から同一Originの`/graphql`へ送って取り直す。Pollingはしない。`NOT_FOUND`と`INVALID_INPUT`は同じ案内にする
+- Web Client（#362）: `/groups/[groupId]`のServer Componentが[`group-overview-server.ts`](../../apps/web/src/features/groups/graphql/group-overview-server.ts)（`server-only`）からServer間で送り、初期表示にする。コード入力（#340）のdialogを開いたとき、取消・コード入力の成功・`CONFLICT`・`NOT_FOUND`・結果不明の後、結果不明のまま操作をやめたとき、取り直しに失敗してコード入力のdialogで「もう一度確認する」を押したとき、取消・コード入力の後に「戻る」やbfcacheからの復帰で表示し直したときは、Browserが[`group-overview-client.ts`](../../apps/web/src/features/groups/graphql/group-overview-client.ts)から同一Originの`/graphql`へ送って取り直す。Pollingはしない。`NOT_FOUND`と`INVALID_INPUT`は同じ案内にする。支出の一覧画面（#390）は、状態と`activeParticipants`だけをServer間で読む（[`Query.groupExpenses`](#querygroupexpenses)）。支出の登録画面（#391）は、同じ項目を、開いたときはServer間で、送る直前と`CONFLICT`の後はBrowserから読む（[`Mutation.registerExpense`](#mutationregisterexpense)）
 
 ## Mutation.cancelInvitation
 
@@ -213,6 +213,44 @@ Knowledge Stateは次の3値だけを使う。
 - Test: [`owner-invitation-graphql.spec.ts`](../../apps/api/src/group-management/presentation/graphql/owner-invitation-graphql.spec.ts)、[`use-case-inputs.spec.ts`](../../apps/api/src/group-management/application/use-case-inputs.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseと実PGの取消は#359の[`owner-invitation-cancellation.integration.spec.ts`](../../apps/api/test/owner-invitation-cancellation.integration.spec.ts)、HTTP経由の実PGは#361の[`recipient-invitation-local-runtime.integration.spec.ts`](../../apps/api/test/recipient-invitation-local-runtime.integration.spec.ts)
 - Web Client（#362）: BrowserのClient Componentが`Query.group`と同じClientから送る。CSRF Tokenは`/auth/session`から得る。対象と`expectedVersion`は確認dialogを開いたときの値に固定し、結果不明の再試行でも変えない。操作IDの破棄と取り直しの時機は[`owner-invitation-controller.ts`](../../apps/web/src/features/groups/owner-invitation-controller.ts)、表示の状態遷移は[`owner-invitation-state.ts`](../../apps/web/src/features/groups/owner-invitation-state.ts)が決める。Browserでの検証は[`group-overview.e2e.ts`](../../apps/web/e2e-auth/group-overview.e2e.ts)。Server Actionsは使わない
 
+## Mutation.registerExpense
+
+- Knowledge State: Confirmed
+- Context: Expense Recording（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §4・§5、#384・#385・#388）
+- Use Case: GroupのActive参加者が、手入力の支出を登録する（`RegisterManualExpenseService.register`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ。Inputに登録者を持たせない
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、一致Origin必須、canonical形式の`X-CSRF-Token`、lease内のSession束縛CSRF照合）を通った本人。ActiveなGroupのActive参加者であることは、Use Caseが保存と同じTransactionで確かめる
+- Input: `RegisterExpenseInput`。`groupId`・`operationId`は小文字canonicalのUUIDv4、`occurredOn`は実在するYYYY-MM-DDでAsia/Tokyoの今日まで、`amount`は1〜2,147,483,647円、`description`は任意（省略と`null`は内容なし、空文字は拒否）でcode point 1〜50、`allocations`は0%を含むActive参加者全員で合計100%。検査は本人性とCSRFを確かめた後にUse Caseが行い、違反は項目を区別せず`INVALID_INPUT`。`participantId`は形式を検査せず、確認した参加者と照合する。`Int`の範囲外は入口の`INVALID_REQUEST`
+- Result: `RegisterExpenseResult`（`expenseId`）だけ
+- Error: `INVALID_INPUT`、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（不在、非在籍、退出済み、Active以外のGroup。区別しない）、`CONFLICT`（割合の対象が、確認時点のActive参加者の全員と違う）、`OPERATION_MISMATCH`、`SERVICE_UNAVAILABLE`（障害、業務commit後の認証commit失敗を含む結果不明、想定外例外、能力未注入）。写像は[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)
+- Rate: 掛けない（ADR §5）。Production Gateで決める
+- Idempotency: 同じGroup・同じ本人・同じ`operationId`・同じ内容の再送は、現在の在籍を問わず最初と同じ`expenseId`を返す。内容が違えば`OPERATION_MISMATCH`。割合の並び順は内容の違いとみなさない
+- Concurrency / Retry: Clientは登録の意図ごとに`crypto.randomUUID()`で`operationId`を作る。結果不明の再試行は、入力を変えず同じ`operationId`で送る（ADR §6）
+- Compatibility: 訂正・取消は未提供。Field名・型の変更はSDL変更としてReviewする
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`register-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.ts)。能力は`createApp`の`expenseRecording`へ一覧と1組で注入する。注入するのは開発Compositionだけ（#389）で、通常mainは未注入で封鎖する
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`register-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/register-manual-expense.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#389）
+- Web Client（#391）: `/groups/[groupId]/expenses/new`のBrowserが[`register-expense-client.ts`](../../apps/web/src/features/expenses/graphql/register-expense-client.ts)から同一Originの`/graphql`へ、`X-CSRF-Token`付きで送る。入力は[`expense-input.ts`](../../apps/web/src/features/expenses/schemas/expense-input.ts)で先に検査する。`SERVICE_UNAVAILABLE`と通信断は結果不明として入力を固定し、同じ`operationId`で再試行する。`CONFLICT`では参加者を取り直す。Browserでの検証は[`expense-registration.e2e.ts`](../../apps/web/e2e-auth/expense-registration.e2e.ts)
+
+## Query.groupExpenses
+
+- Knowledge State: Confirmed
+- Context: Expense Recording（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §4・§5・§8、#386・#388）
+- Use Case: ログインした本人が、参照できるGroupの支出を登録の新しい順に確認する（`ListGroupExpensesService.list`）
+- Actor: 認証lease（`activity`）の`actorSubject`だけ
+- Authorization: 業務GraphQLの共通境界（`X-Kakei-Request`、Originは存在すれば一致、CSRF不要）を通った本人。対象者は`Query.group`と同じ（Active参加者は参加前の分も含む全支出、ArchivedはownerAtArchiveだけ）。閲覧の可否は、支出と`after`を調べる前に確かめる
+- Input: 引数`groupId`と任意の`after`（前のページの最後の`expenseId`）。小文字canonicalのUUIDv4以外は、本人性を確かめた後に`INVALID_INPUT`
+- Result: `GroupExpenseList`。登録の新しい順（同時刻は`expenseId`昇順）に最大20件と`hasMore`。`payer`と`allocations`（参加順）の参加者は、支出に保存した登録時の値から作る。`registeredAt`はRFC 3339 UTC（ミリ秒）。登録者は返さない
+- Error: `INVALID_INPUT`（形式の違反、`after`がそのGroupの支出でない。別のGroupの支出と不在を区別しない）、`REQUEST_REJECTED`、`AUTHENTICATION_REQUIRED`、`NOT_FOUND`（閲覧できないGroup。理由も`after`の正否も区別しない）、`SERVICE_UNAVAILABLE`（障害、1件でも読めない支出、`Int`の範囲外の値、想定外例外、能力未注入。一部だけは返さない）。写像は登録と同じ
+- Rate: 掛けない（ADR §5）。扱いは`Mutation.registerExpense`と同じ
+- Idempotency: 状態を変更しないQuery。認証leaseのidle延長だけが起こる
+- Concurrency / Retry: 同じQueryを再実行できる。続きを読む間に登録された支出は、続きに出ないことがある（ADRの残Risk）
+- Compatibility: 件数の指定、絞込みは未提供。Field名・型の変更はSDL変更としてReviewする。件数が20件に固定で、`allocations`は最大4件、追加のI/Oがないので、Cost分析は不要とした（ADR §8）
+- Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
+- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`list-group-expenses.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.ts)。注入は`Mutation.registerExpense`と同じ
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`list-group-expenses.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#389）
+- Web Client（#390）: `/groups/[groupId]/expenses`のServer Componentが[`group-expenses-server.ts`](../../apps/web/src/features/expenses/graphql/group-expenses-server.ts)（`server-only`）からServer間で送る。Browserからは送らない。続きの位置はURLの`after`に持つ。支出を読めた後に`Query.group`で状態とActive参加者を読み、番号へ「あなた」「オーナー」「退出済み」を添える。どちらかを読めなければ一覧を出さない。`INVALID_INPUT`は、`after`を送っていて`groupId`がUUIDv4なら位置の誤り、それ以外は`NOT_FOUND`と同じ案内にする。Browserでの検証は[`expenses.e2e.ts`](../../apps/web/e2e-auth/expenses.e2e.ts)
+
 ## 入口制限
 
 - Knowledge State: Confirmed（[Accepted ADR](../adr/graphql-entry-hardening.md)、#293・#316）
@@ -227,9 +265,9 @@ Knowledge Stateは次の3値だけを使う。
 
 ## Open Questions / Gate
 
-- Group Managementのその他のOperation（Membership等）、Expense Recording、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
-- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
-- Pagination、N+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335、一覧・受諾への適用は#337）
+- Group Managementのその他のOperation（Membership等）、Expense Recordingのその他のOperation（Receipt、訂正等）、Settlementの公開Operationは、対応Use Case、本人性、認証認可、公開Error契約がReadyになったTaskで追加する
+- 業務Operationの本人性（Operation単位の認証lease）、Origin・CSRF、公開Error code 9種（`RATE_LIMITED`は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7で追加。#332）、存在非開示の公開形（`NOT_FOUND`の同一化）、no-storeは[業務GraphQLの認証境界ADR](../adr/business-graphql-authentication-boundary.md)でAcceptedとなり、共通境界は#317で実装済み。`Mutation.createGroup`と`Query.myGroups`（#312）、招待コード3操作（#335）、コード入力・本人Pending一覧・受諾（#337）、Group概要・招待取消（#360）、支出の登録・一覧（#388）で`Confirmed`とした。後続の業務Operationも各公開Taskで`Confirmed`にする
+- Paginationは支出一覧の`after`（#388）だけを決めた。その他のOperationのPaginationとN+1は未決または別Taskの対象である。Complexityは[入口制限](#入口制限)のReview Triggerで判定する。招待6操作以外のRate limitはProduction Gate（同ADR Decision 6）。招待6操作は[招待の公開契約ADR](../adr/recipient-invitation-public-contract.md)§7のRateを掛ける（予約は#332、`AuthenticatedOperation`の予約呼出しと公開写像は#335、一覧・受諾への適用は#337）
 - 未決事項をこのcatalogだけでAcceptedにせず、必要なDecisionと実装Evidenceが揃うまで`Confirmed`にしない
 
 関連Task: [#142](https://github.com/takeshi-arihori/kakei_app/issues/142)

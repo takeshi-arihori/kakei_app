@@ -12,13 +12,15 @@ Codecは暗号化回数が`2^31`に達するとRotationを要求し、`2^32`以�
 
 Group Managementの不変履歴は、Membership変更、Invitation変更、Group終了で異なるAADのRecord種別を使います。Group終了履歴は、RandomなGroup ID、論理Record ID、Aggregate Versionに束縛され、Close Intent・Receipt・Actorの各値は暗号化されたまま保持されます。
 
+Expense Recordingの支出は、`contextName: expense-recording`、Record種別`expense`、支出IDを論理Record IDとするAADを使います。鍵はGroup Managementと共有せず、同じGroupでもContextごとに分けます。
+
 ## 失敗とAlertの境界
 
 不正または非CanonicalなAAD、Metadataの不一致、鍵の利用不能、Nonce／Tag長の不正、認証失敗は、すべて同じ汎用Errorである`ProtectedRecordUnavailable`を返します。任意のAlert Callbackへ渡すのは操作種別と固定Codeだけです。ID、Payload、Ciphertext、Nonce、Tag、鍵は渡しません。永続的なAlert配送は後続の本番Gateです。
 
 ## 配置と利用箇所
 
-暗号処理は`apps/api/src/shared/infrastructure/protected-record`へ配置します。Group ManagementのPostgreSQL保存・読取・アクセス判定Adapterと、その結合Testが利用します。WebやWorkerの利用者はなく、複数Applicationで共有する独立Packageは不要なため廃止しました。暗号化・復号と既存Testは維持します。
+暗号処理は`apps/api/src/shared/infrastructure/protected-record`へ配置します。Group ManagementのPostgreSQL保存・読取・アクセス判定Adapterと、Expense Recordingの支出の暗号化・復号、それらの結合Testが利用します。WebやWorkerの利用者はなく、複数Applicationで共有する独立Packageは不要なため廃止しました。暗号化・復号と既存Testは維持します。
 
 用途別Digestの型とPortは`../../application/purpose-separated-digest.ts`へ分離します。Group Management Applicationはこの契約だけを直接参照し、Node.js暗号実装へ依存しません。共有Infrastructureは共有Applicationへ依存できますが、各Contextの内部へ依存しません。Domain・Presentationから共有技術基盤への依存も許可しません。
 

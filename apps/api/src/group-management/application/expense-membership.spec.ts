@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  ActorSubject,
+  CloseIntentId,
+  Group,
+  GroupId,
+  InvitationId,
+  ParticipantId,
+  UtcInstant,
+  type GroupCloseContext,
+} from '../domain/group.js';
+import {
+  judgeExpenseRegistration,
+  judgeExpenseViewing,
+} from './expense-membership.js';
+
+const owner = ActorSubject.from('expense-383-owner');
+const member = ActorSubject.from('expense-383-member');
+const invited = ActorSubject.from('expense-383-invited');
+const stranger = ActorSubject.from('expense-383-stranger');
+const uuid = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const at = (day: number) => UtcInstant.from(new Date(Date.UTC(2026, 11, day)));
+const closeIntentId = CloseIntentId.from(uuid(900));
+
+const join = (group: Group, subject: ActorSubject, n: number): Group =>
+  group
+    .inviteParticipant({
+      actorSubject: owner,
+      targetSubject: subject,
+      invitationId: InvitationId.from(uuid(100 + n)),
+      createdAt: at(1),
+    })
+    .group.acceptInvitation({
+      actorSubject: subject,
+      invitationId: InvitationId.from(uuid(100 + n)),
+      participantId: ParticipantId.from(uuid(n)),
+      acceptedAt: at(2),
+    }).group;
+
+const alone = Group.create({
+  id: GroupId.from(uuid(500)),
+  creatorSubject: owner,
+  initialParticipantId: ParticipantId.from(uuid(1)),
+  createdAt: at(1),
+});
+const active = join(alone, member, 2).inviteParticipant({
+  actorSubject: owner,
+  targetSubject: invited,
+  invitationId: InvitationId.from(uuid(199)),
+  createdAt: at(2),
+}).group;
+const left = active.leave({
+  actorSubject: member,
+  participantId: ParticipantId.from(uuid(2)),
+  leftAt: at(3),
+}).group;
+const closing = active.startClosing({
+  actorSubject: owner,
+  closeIntentId,
+  cutoff: at(3),
+}).group;
+const canceling = closing.reserveClosingCancellation({
+  actorSubject: owner,
+  closeIntentId,
+}).group;
+const archived = (['ExpenseRecording', 'Settlement'] as GroupCloseContext[])
+  .reduce(
+    (group, context) =>
+      group.recordCloseFenceReceipt({
+        kind: 'CloseFenceInstalled',
+        groupId: group.id,
+        closeIntentId,
+        context,
+        cutoff: at(3),
+        fenceVersion: 1,
+        eligible: true,
+        completedAt: at(3),
+      }).group,
+    closing,
+  )
+  .archive({ actorSubject: owner, closeIntentId, archivedAt: at(4) }).group;
+
+const notAvailable = { kind: 'NotAvailable' };
+
+describe('judgeExpenseRegistration', () => {
+  it('ActiveなGroupのActive参加者には、全員の参照と参加順だけを参加順に返す', () => {
+    const expected = {
+      kind: 'Confirmed',
+      participants: [
+        { participantId: uuid(1), joinOrder: 1 },
+        { participantId: uuid(2), joinOrder: 2 },
+      ],
+    };
+
+    expect(judgeExpenseRegistration(active, owner)).toEqual(expected);
+    expect(judgeExpenseRegistration(active, member)).toEqual(expected);
+  });
+
+  it('1人のGroupと上限の4人のGroupでも全員を返す', () => {
+    const full = [3, 4].reduce(
+      (group, n) => join(group, ActorSubject.from(`expense-383-${n}`), n),
+      join(alone, member, 2),
+    );
+
+    expect(judgeExpenseRegistration(alone, owner)).toEqual({
+      kind: 'Confirmed',
+      participants: [{ participantId: uuid(1), joinOrder: 1 }],
+    });
+    expect(judgeExpenseRegistration(full, member)).toEqual({
+      kind: 'Confirmed',
+      participants: [1, 2, 3, 4].map((n) => ({
+        participantId: uuid(n),
+        joinOrder: n,
+      })),
+    });
+  });
+
+  it('退出した参加者を含めず、再参加した人は新しい参照と参加順で返す', () => {
+    expect(judgeExpenseRegistration(left, owner)).toEqual({
+      kind: 'Confirmed',
+      participants: [{ participantId: uuid(1), joinOrder: 1 }],
+    });
+    expect(judgeExpenseRegistration(join(left, member, 7), member)).toEqual({
+      kind: 'Confirmed',
+      participants: [
+        { participantId: uuid(1), joinOrder: 1 },
+        { participantId: uuid(7), joinOrder: 3 },
+      ],
+    });
+  });
+
+  it.each([
+    ['参加していない人', active, stranger],
+    ['招待中の人', active, invited],
+    ['退出した人', left, member],
+    ['Closing中のOwner', closing, owner],
+    ['Closing中の参加者', closing, member],
+    ['終了の取消中のOwner', canceling, owner],
+    ['ArchivedのownerAtArchive', archived, owner],
+    ['Archivedの元参加者', archived, member],
+  ])('%sは、理由を持たないNotAvailableにする', (_, group, actor) => {
+    expect(judgeExpenseRegistration(group, actor)).toEqual(notAvailable);
+  });
+});
+
+describe('judgeExpenseViewing', () => {
+  it.each([
+    ['ActiveのOwner', active, owner],
+    ['Activeの参加者', active, member],
+    ['Closing中の参加者', closing, member],
+    ['終了の取消中の参加者', canceling, member],
+    ['ArchivedのownerAtArchive', archived, owner],
+  ])('%sには、閲覧できる事実だけを返す', (_, group, actor) => {
+    expect(judgeExpenseViewing(group, actor)).toEqual({ kind: 'Confirmed' });
+  });
+
+  it.each([
+    ['参加していない人', active, stranger],
+    ['招待中の人', active, invited],
+    ['退出した人', left, member],
+    ['Archivedの元参加者', archived, member],
+  ])('%sは、理由を持たないNotAvailableにする', (_, group, actor) => {
+    expect(judgeExpenseViewing(group, actor)).toEqual(notAvailable);
+  });
+});

@@ -6,7 +6,7 @@
 
 Expense Recordingが`GroupExpense`の現在Snapshot、`initialSnapshot`、版、全`corrections`を所有する。初回版は1、訂正成功ごとに+1。`snapshot()`は現在版の不変事実を返し、初回と過去の額は初回事実と訂正履歴へ保持する。各記録は変更したstable Actor、操作UTC、元理由、訂正前後の全事実、旧新版、対象Caseの参照・読取版・Lifecycleを保持する。全面Event Sourcingや独立履歴Rootは採用しない。
 
-Expense ID／Group／Source Owner／購入日／登録時Participant集合・joinOrder・割合／payerは維持する。参加・脱退・再参加でこれらを置換しない。新金額と負担額だけを新Snapshotとして生成し、既存登録の整数配賦を共用する。0%は0円、最大剰余の同率はpayer、対象外なら登録参加順を優先し、負担合計を新金額に保つ。型・ID・safe integerは内部制約で公開ScalarやProduct上限ではない。
+Expense ID／Group／Source Owner／購入日／登録時Participant集合・joinOrder・割合／payer／内容（#381）は維持する。参加・脱退・再参加でこれらを置換しない。新金額と負担額だけを新Snapshotとして生成し、既存登録の整数配賦を共用する。0%は0円、最大剰余の同率はpayer、対象外なら登録参加順を優先し、負担合計を新金額に保つ。型・ID・safe integerは内部制約で公開ScalarやProduct上限ではない。
 
 ## 契約とTest Trace
 

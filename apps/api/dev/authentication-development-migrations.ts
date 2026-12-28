@@ -6,7 +6,7 @@ import { readAuthenticationDevelopmentConfig } from './authentication-developmen
 /**
  * 使い捨て開発DBへ適用するMigration（#307 Decision 2、ADR development-composition-recipient-invitation Decision 3）。
  * 版の順に並べる。招待コード（認証8・9・11）、招待enlist（GM 0010）、宛先索引（GM 0013）、
- * 招待Rate（認証14）を含む。Groupのある既存DBでは0013が中断し、未適用の版をまとめてrollbackする。
+ * 招待Rate（認証14）、支出（15。#389）を含む。Groupのある既存DBでは0013が中断し、未適用の版をまとめてrollbackする。
  */
 export const developmentMigrationFiles = Object.freeze([
   { directory: 'group-management', name: '0001_group_management_storage' },
@@ -35,10 +35,11 @@ export const developmentMigrationFiles = Object.freeze([
     name: '0013_group_invitation_recipient_index',
   },
   { directory: 'authentication', name: '0014_invitation_rate' },
+  { directory: 'expense-recording', name: '0015_expense_recording_storage' },
 ]);
 
 /**
- * Operatorの明示操作で専用開発DBに認証とGroup ManagementのMigrationを追加する。resetは行わない。
+ * Operatorの明示操作で専用開発DBに認証・Group Management・Expense RecordingのMigrationを追加する。resetは行わない。
  * @param env 専用loopback DB/Client設定。通常DB_URLからfallbackしない。
  * @throws 接続/所有名/PG17/稼働lease/Checksum/DDL障害では固定文言で拒否する。
  */

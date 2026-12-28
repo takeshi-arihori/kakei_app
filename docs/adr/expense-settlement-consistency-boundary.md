@@ -6,6 +6,7 @@
 - Approval evidence: [ADR 152](https://github.com/takeshi-arihori/kakei_app/issues/152)
 - Implementation: [Task 154](https://github.com/takeshi-arihori/kakei_app/issues/154)、[Epic 153](https://github.com/takeshi-arihori/kakei_app/issues/153)
 - Amends: [ADR #24](shared-expense-domain-boundaries.md)の未決だった個別Aggregate／予約整合性境界。3 Context、Modular Monolith、State model＋不変業務履歴を維持する
+- Supplemented By: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（#380、2026-12-25。手入力支出の登録と参照について、具体Port、Lock順、Transactionの範囲、冪等契約、保護Recordを決めた。精算の予約の分は未決のまま）
 - Preserves: [ADR #55](snapshot-revision-security-and-retention.md)、[ADR #73](group-close-consistency-and-retention-boundary.md)
 
 ## Context

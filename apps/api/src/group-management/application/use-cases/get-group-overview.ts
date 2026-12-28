@@ -3,6 +3,7 @@ import type {
   Group,
   GroupId,
   InvitationId,
+  ParticipantId,
   ParticipantSnapshot,
   UtcInstant,
 } from '../../domain/group.js';
@@ -22,6 +23,21 @@ import {
  * §2）。続きの取得は提供しない。
  */
 export const GROUP_OVERVIEW_PENDING_INVITATION_LIMIT = 20;
+
+/**
+ * Active参加者の1件（ADR `manual-expense-public-contract` §2）。支出の実支払者と割合の対象を
+ * 選ぶために使う。Actorの識別子、参加・退出の時刻、表示名は持たない。
+ */
+export type GroupOverviewParticipant = Readonly<{
+  /** 支出の入力で参加者を指す識別子。再参加した人は新しい値になる。 */
+  participantId: ParticipantId;
+  /** 参加した順の番号（「参加者N」）。退出で欠番ができる。 */
+  joinOrder: number;
+  /** 閲覧者本人か。 */
+  isMe: boolean;
+  /** 現在Ownerか。Archivedでは終了した時点のOwner（`ownerAtArchive`）か。 */
+  isOwner: boolean;
+}>;
 
 /** Owner向けPending招待の1件（ADR §2）。宛先・発行者・状態は返さない（INV-3）。 */
 export type GroupOverviewPendingInvitation = Readonly<{
@@ -43,15 +59,20 @@ export type GroupOverviewPendingInvitationList = Readonly<{
 
 /**
  * Group概要（ADR §1・§2）。7項目の意味と導出は`myGroups`の1行と同じ（`group-viewer-summary.ts`）。
- * 参加者一覧、履歴、Close進捗、表示属性は持たない。
+ * 退出した参加者、履歴、Close進捗、表示属性は持たない。
  */
 export type GroupOverview = GroupViewerSummary &
   Readonly<{
     /**
-     * 読取PortがLockで固定したGroupの版。取消・コード入力の期待版に使う。Pending一覧と
-     * 同じ固定版から作る（GO-INV-2）。
+     * 読取PortがLockで固定したGroupの版。取消・コード入力の期待版に使う。参加者一覧と
+     * Pending一覧も同じ固定版から作る（GO-INV-2）。
      */
     version: number;
+    /**
+     * Active参加者（最大4件）を`joinOrder`の昇順に並べた一覧。概要を見られる人には、役割と
+     * 段階によらず返す。Archivedでは終了した時点のActive参加者になる。
+     */
+    activeParticipants: readonly GroupOverviewParticipant[];
     /** GroupがActiveで、閲覧者が現在Ownerのときだけ値を持つ。それ以外はnull。 */
     pendingInvitations: GroupOverviewPendingInvitationList | null;
   }>;
@@ -108,6 +129,31 @@ const isCurrentOwnerOfActive = (
   );
 };
 
+/** 閲覧者は再認可を通った参加者なので、`isMe`は必ず1件だけtrueになる。 */
+const activeParticipantsOf = (
+  group: Group,
+  viewer: ParticipantSnapshot,
+): readonly GroupOverviewParticipant[] => {
+  // 終了したGroupは現在Ownerを持たない。`myRole`と同じく終了時のOwnerをOwnerとする。
+  const ownerId =
+    group.status === 'Archived'
+      ? group.ownerAtArchiveParticipantId
+      : group.ownerParticipantId;
+  return Object.freeze(
+    group.participants
+      .filter(({ status }) => status === 'Active')
+      .map(({ id, joinOrder }): GroupOverviewParticipant =>
+        Object.freeze({
+          participantId: id,
+          joinOrder,
+          isMe: id.equals(viewer.id),
+          isOwner: ownerId !== null && id.equals(ownerId),
+        }),
+      )
+      .sort((left, right) => left.joinOrder - right.joinOrder),
+  );
+};
+
 const newestFirst = (
   left: GroupOverviewPendingInvitation,
   right: GroupOverviewPendingInvitation,
@@ -152,8 +198,8 @@ const pendingInvitationsOf = (
 /**
  * Group概要のQuery Use Case（#358、ADR `group-overview-and-owner-invitation-cancel-contract`
  * §1〜§3、契約ID GO）。読取Portが`group_actor_access_index`で事前認可し固定版で返した
- * Groupを、`myGroups`と同じ対象者の述語で再認可して要約へ写し、Activeかつ現在Ownerの
- * ときだけ期限前のPending招待を付ける。
+ * Groupを、`myGroups`と同じ対象者の述語で再認可して要約とActive参加者の一覧（#387）へ写し、
+ * Activeかつ現在Ownerのときだけ期限前のPending招待を付ける。
  *
  * 索引のmissとLock後の索引の消滅は黙って`NOT_FOUND`、索引行が残るのに再認可が否なら
  * `groupId`だけを通知して同じ`NOT_FOUND`にする。障害と契約違反は一部だけ返さず全体を
@@ -176,7 +222,7 @@ export class GroupOverviewQueryService {
 
   /**
    * @param query 閲覧者と読むGroup。
-   * @returns 固定版の要約、`version`、Owner向けPending招待一覧（対象外ならnull）。
+   * @returns 固定版の要約、`version`、Active参加者の一覧、Owner向けPending招待一覧（対象外ならnull）。
    * @throws GroupOverviewApplicationError 対象者でない（`NOT_FOUND`）、または読取・Clock・
    *   通知の障害、Portの契約違反（`UNAVAILABLE`）。元の例外は原因として保持しない。
    */
@@ -222,6 +268,7 @@ export class GroupOverviewQueryService {
     return Object.freeze({
       ...summary,
       version,
+      activeParticipants: activeParticipantsOf(group, viewer),
       pendingInvitations: isCurrentOwnerOfActive(group, viewer)
         ? pendingInvitationsOf(group, now)
         : null,

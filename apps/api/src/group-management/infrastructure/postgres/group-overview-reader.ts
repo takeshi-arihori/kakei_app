@@ -2,7 +2,7 @@ import type {
   ProtectedRecordCodec,
   ProtectedRecordHeader,
 } from '../../../shared/infrastructure/protected-record/index.js';
-import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import type { Pool } from 'pg';
 
 import type {
   GroupOverviewReadPort,
@@ -11,22 +11,12 @@ import type {
 import type { GroupPolicyDigestPort } from '../../application/group-policy-digest.js';
 import type { LoadedGroup } from '../../application/group-repository.js';
 import { ActorSubject, GroupId } from '../../domain/group.js';
+import { readAccessIndexedGroup } from './access-indexed-group-read.js';
+import { runIndexReadTransaction } from './context-index-candidate-read.js';
 import {
-  ContextIndexReadFailure,
-  runIndexReadTransaction,
-  storedVersion,
-} from './context-index-candidate-read.js';
-import {
-  isGroupActorAccessIndexed,
   prepareGroupActorAccessIndexLookup,
   type GroupActorAccessIndexLookup,
 } from './group-actor-access-index.js';
-import { PostgresGroupReadRepository } from './group-read-repository.js';
-
-type LockedGroupRow = QueryResultRow & {
-  aggregate_version: string;
-  access_policy_version: string;
-};
 
 /**
  * Group概要のGroupを、`group_actor_access_index`で事前認可してから固定版で読む（#358、ADR
@@ -41,7 +31,8 @@ type LockedGroupRow = QueryResultRow & {
  *    復号せず`NotIndexed`。Alertはしない
  * 4. 既存の共通Readerで復号し、固定した版・Policy版と一致することを確かめる
  *
- * 対象者の再認可、不整合のAlert、Clock、要約はApplicationが行う。digestは接続を取る前に
+ * 1〜4は、支出のための在籍確認（#383）と共通の[`readAccessIndexedGroup`](access-indexed-group-read.ts)が
+ * 行う。対象者の再認可、不整合のAlert、Clock、要約はApplicationが行う。digestは接続を取る前に
  * 求め、鍵Providerの待機中に業務接続を占有しない。障害は`Unavailable`にまとめ、原因・入力・
  * digestを返さない。Lock timeout等のTransaction設定はPoolを作るCompositionが持つ。
  */
@@ -95,42 +86,8 @@ export class PostgresGroupOverviewReader implements GroupOverviewReadPort {
 
     const read = await runIndexReadTransaction(
       this.options.pool,
-      async (client): Promise<LoadedGroup | null> => {
-        if (!(await isGroupActorAccessIndexed(client, lookup))) {
-          return null;
-        }
-        const locked = await client.query<LockedGroupRow>(
-          `SELECT aggregate_version, access_policy_version
-             FROM group_aggregate_record
-            WHERE group_id = $1
-            FOR SHARE`,
-          [groupId.value],
-        );
-        if (locked.rows.length === 0) {
-          // Lock待ちの間にRetention等で削除された。索引行もcascadeで消えている。
-          return null;
-        }
-        const fixed = locked.rows[0];
-        if (locked.rows.length !== 1 || fixed === undefined) {
-          throw new ContextIndexReadFailure();
-        }
-        const version = storedVersion(fixed.aggregate_version);
-        const accessPolicyVersion = storedVersion(fixed.access_policy_version);
-        if (!(await isGroupActorAccessIndexed(client, lookup))) {
-          // 並行の変更との正常な競合。復号せず、Alertもしない。
-          return null;
-        }
-        const loaded = await this.reader(client).load(groupId);
-        if (
-          loaded === null ||
-          !loaded.group.id.equals(groupId) ||
-          loaded.version !== version ||
-          loaded.group.accessPolicyVersion !== accessPolicyVersion
-        ) {
-          throw new ContextIndexReadFailure();
-        }
-        return loaded;
-      },
+      (client): Promise<LoadedGroup | null> =>
+        readAccessIndexedGroup(client, groupId, lookup, this.options),
     );
     if (!read.ok) {
       return this.unavailable();
@@ -142,19 +99,6 @@ export class PostgresGroupOverviewReader implements GroupOverviewReadPort {
       kind: 'Read',
       group: read.value.group,
       version: read.value.version,
-    });
-  }
-
-  /** operation locatorは読まないので、locatorの鍵は誤って使えば失敗させる。 */
-  private reader(client: PoolClient): PostgresGroupReadRepository {
-    return new PostgresGroupReadRepository({
-      database: client,
-      codec: this.options.codec,
-      encodeAad: this.options.encodeAad,
-      locatorKeys: {
-        currentDigest: () => Promise.reject(new ContextIndexReadFailure()),
-        candidateDigests: () => Promise.reject(new ContextIndexReadFailure()),
-      },
     });
   }
 

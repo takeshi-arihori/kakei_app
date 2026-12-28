@@ -8,6 +8,7 @@
 - Amends:
   - [Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305 §5）
   - [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246 §2の「コード入力の結果」の項の文「Ownerの画面は成功後に`myGroups`を取り直す」、§4の第2項、§9、§11の第2項、Implementationの#340の依存）。#331本文のDecision節は対象を「§2の最後の文」としていたが、参照位置の誤りなので、Owner指定によりこの文に直した
+- Amended By: [手入力支出の登録と一覧の公開契約](manual-expense-public-contract.md)（#380、2026-12-25。§1・GO-INV-3: Group概要でActive参加者の一覧を返す）
 - Supplements: #305 §4（1件のGroup読取への適用）、#246 §6・§11の第1項・残Risk・Open Question、[Group Commandの本人性・認可・競合と再試行](group-management-command-authorization.md)（#36の版照合）、[招待コードのLifecycle・保護保存・原子的消費](invitation-code-lifecycle-and-protected-storage.md)（#233 R5の適用範囲）
 - Related: [招待・再参加](group-invitation-and-rejoin.md)（#52。取消の業務Ruleは変えない）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55 §4・§5）、[GraphQL入口の制限](graphql-entry-hardening.md)（#293）、[業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304）、[Actor単位のGroup索引と存在非開示](group-actor-membership-index.md)（#306）、[Webの画面実装パターンと共通化の時機](web-screen-implementation-patterns.md)（#342。Review Triggerを§14で見直す。規約は変えない）、[使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338）
 - 実装: [#358](https://github.com/takeshi-arihori/kakei_app/issues/358)（このADRを同梱。Group概要のQuery Use Caseと読取Adapter）、後続は[Implementation](#implementation)の#359〜#362。Epic [#202](https://github.com/takeshi-arihori/kakei_app/issues/202)

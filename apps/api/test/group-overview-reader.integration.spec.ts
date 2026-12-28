@@ -360,6 +360,13 @@ describe('PostgresGroupOverviewReader（#358）', () => {
     alerts: string[] = [],
   ) => serviceWith(alerts).getGroupOverview({ actorSubject, groupId });
 
+  /** 参加者一覧を比較できる値へ写す。 */
+  const participantsOf = (overview: Awaited<ReturnType<typeof overviewOf>>) =>
+    overview.activeParticipants.map(({ participantId, ...rest }) => ({
+      participantId: participantId.value,
+      ...rest,
+    }));
+
   const failureOf = (promise: Promise<unknown>) =>
     promise.then(
       () => {
@@ -614,6 +621,47 @@ describe('PostgresGroupOverviewReader（#358）', () => {
         version: 1,
       });
       expect(overview.joinedAt.value).toBe(at(3).value);
+      expect(participantsOf(overview)).toEqual([
+        {
+          participantId: participantOf(10).value,
+          joinOrder: 1,
+          isMe: false,
+          isOwner: true,
+        },
+        {
+          participantId: participantOf(11).value,
+          joinOrder: 2,
+          isMe: true,
+          isOwner: false,
+        },
+      ]);
+    });
+
+    it('退出後に再参加した人は、保存したGroupから新しい参加者として1件だけ返す', async () => {
+      const left = joinedGroupOf(1).leave({
+        actorSubject: me,
+        participantId: participantOf(11),
+        leftAt: at(3),
+      }).group;
+      await save(accept(invite(left, me, 12, 3), me, 12, 12, 4));
+
+      const overview = await overviewOf(owner, groupIdOf(1));
+
+      expect(overview.activeParticipantCount).toBe(2);
+      expect(participantsOf(overview)).toEqual([
+        {
+          participantId: participantOf(10).value,
+          joinOrder: 1,
+          isMe: true,
+          isOwner: true,
+        },
+        {
+          participantId: participantOf(12).value,
+          joinOrder: 3,
+          isMe: false,
+          isOwner: false,
+        },
+      ]);
     });
 
     it('Closing中は現在Ownerにも一覧を返さない', async () => {
@@ -649,6 +697,20 @@ describe('PostgresGroupOverviewReader（#358）', () => {
       expect(overview.deleteEligibleAt?.value).toBe(
         archived.deleteEligibleAt?.value,
       );
+      expect(participantsOf(overview)).toEqual([
+        {
+          participantId: participantOf(10).value,
+          joinOrder: 1,
+          isMe: true,
+          isOwner: true,
+        },
+        {
+          participantId: participantOf(11).value,
+          joinOrder: 2,
+          isMe: false,
+          isOwner: false,
+        },
+      ]);
       await expect(
         failureOf(overviewOf(me, groupIdOf(1))),
       ).resolves.toMatchObject({ code: 'NOT_FOUND' });

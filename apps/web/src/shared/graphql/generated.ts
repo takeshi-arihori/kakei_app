@@ -27,6 +27,11 @@ export type CreateInvitationFromRecipientCodeInput = {
   operationId: string | number;
 };
 
+export type ExpenseAllocationInput = {
+  participantId: string | number;
+  percentage: number;
+};
+
 export type GroupLifecycle =
   | 'ACTIVE'
   | 'ARCHIVED'
@@ -48,9 +53,41 @@ export type RecipientCodeState =
   | 'REPLACED'
   | 'REVOKED';
 
+export type RegisterExpenseInput = {
+  allocations: Array<ExpenseAllocationInput>;
+  amount: number;
+  description?: string | null | undefined;
+  groupId: string | number;
+  occurredOn: string;
+  operationId: string | number;
+  payerParticipantId: string | number;
+};
+
 export type RevokeRecipientCodeInput = {
   codeId: string | number;
 };
+
+export type GroupExpensesQueryVariables = Exact<{
+  groupId: string | number;
+  after?: string | number | null | undefined;
+}>;
+
+
+export type GroupExpensesQuery = { groupExpenses: { hasMore: boolean, items: Array<{ expenseId: string, occurredOn: string, registeredAt: string, amount: number, description: string | null, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }> } };
+
+export type ExpenseGroupQueryVariables = Exact<{
+  groupId: string | number;
+}>;
+
+
+export type ExpenseGroupQuery = { group: { lifecycle: GroupLifecycle, activeParticipants: Array<{ participantId: string, joinOrder: number, isMe: boolean, isOwner: boolean }> } };
+
+export type RegisterExpenseMutationVariables = Exact<{
+  input: RegisterExpenseInput;
+}>;
+
+
+export type RegisterExpenseMutation = { registerExpense: { expenseId: string } };
 
 export type MyGroupsQueryVariables = Exact<{ [key: string]: never; }>;
 

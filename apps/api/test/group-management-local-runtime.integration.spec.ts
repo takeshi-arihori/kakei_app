@@ -274,10 +274,10 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
     ).toBe('key-lost');
   };
 
-  it('Migrationは認証5〜9・11・14とGM 0001〜0004・0010・0012・0013を版の順に適用し、再実行で差分がない（#338）', async () => {
+  it('Migrationは認証5〜9・11・14とGM 0001〜0004・0010・0012・0013と支出15を版の順に適用し、再実行で差分がない（#338）', async () => {
     await migrateAuthenticationDevelopmentDatabase(env());
     expect(await migrationVersions()).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
     ]);
     const present = (
       await database!.query<Record<string, string | null>>(
@@ -299,7 +299,7 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
   it('空DB検査の対象はGM Migrationが作る業務表のすべてで、鍵状態だけを別に検査する', async () => {
     const tables = (
       await database!.query<{ table_name: string }>(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT IN ('app_schema_migrations','group_operation_locator_key_state','group_recipient_code_proof_key_state') ORDER BY table_name",
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT LIKE 'expense%' AND table_name NOT IN ('app_schema_migrations','group_operation_locator_key_state','group_recipient_code_proof_key_state') ORDER BY table_name",
       )
     ).rows.map((row) => row.table_name);
     expect([...groupManagementDevelopmentTables].sort()).toEqual(tables);
