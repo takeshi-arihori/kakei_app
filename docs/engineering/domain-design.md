@@ -13,9 +13,10 @@ DDDは、共有割り勘の業務RuleをDB、GraphQL、Honoの都合ではなく
 - Accepted Group Management: [ADR #35](../adr/group-management-consistency-boundary.md)と[ADR #36](../adr/group-management-command-authorization.md)の最初のData Owner、Group Aggregate、Repository Port、内部Command認可。[ADR #52](../adr/group-invitation-and-rejoin.md)のInvitation lifecycle、受諾原子性、新Participantによる再参加
 - Accepted Expense / Settlement: [ADR #152](../adr/expense-settlement-consistency-boundary.md)のER個別Group Expense Root、Settlement Case Rootと不変Revision、予約／精算更新の同期原子的commit。実Adapter／認可／公開Use Caseの完成を意味しない。
 - Accepted Expense Registration: [ADR 支出登録の整合性と保護保存](../adr/expense-registration-consistency-and-protection.md)の手入力支出の登録と参照に使う在籍確認Port、Lock順、Transactionの範囲、冪等契約、保護Record。実Adapterの完成を意味しない。
+- Accepted Expense Correction / Cancellation: [ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)の、精算前の手入力支出を訂正・取消できる人、対象、履歴、競合と再送、保護Record。Domain以外の実装の完成を意味しない。
 - Accepted Receipt / Category: [ADR #170](../adr/receipt-category-consistency-boundary.md)のER Receipt Root、個別Category Root（System標準／Group専用を区別）、1Bundle・対応Expense登録の共通原子的commit。具体契約・実Adapter／認可の完成を意味しない。
 - Accepted Bundle Product Rule: [ADR #179](../adr/receipt-bundle-edit-and-snapshot-lock.md)のUploader専用編集、Snapshot初選択後の所属／payer／割合永久固定、Rejected後のItem訂正維持。Receipt Rootと個別Expense Rootの所有を維持し、実保存・競合・認可・Projectionは別Gate。
-- Pending Decision: Suggestion所有／保存、手入力支出の登録と参照を除く具体Context間Port・lock順・冪等結果契約・保護Record種別、Persistence実装、本番本人性・配送、非同期Projection。保存保護・Retentionの条件C1は充足済みだが、S0〜S3が完了するまで依存Persistence実装Ready不可
+- Pending Decision: Suggestion所有／保存、手入力支出の登録・参照・精算前の訂正と取消を除く具体Context間Port・lock順・冪等結果契約・保護Record種別、Persistence実装、本番本人性・配送、非同期Projection。保存保護・Retentionの条件C1は充足済みだが、S0〜S3が完了するまで依存Persistence実装Ready不可
 - Deprecated: 個人用Household、Account、収入Transaction、日付境界Archive、2人限定の単一Payer／Payeeモデル
 
 Pending Decisionを採用済みとみなしてDirectory、Schema、Event、Repositoryを作らない。関連ADRがAcceptedとなり、仕様とRepository実装が整合するまで実装Readyへ進めない。
@@ -57,11 +58,12 @@ Pending Decisionを採用済みとみなしてDirectory、Schema、Event、Repos
 - ActiveなGroupは1〜4人で、Ownerを常に1人だけ持つ。
 - Group ExpenseのSplit Allocationは10%単位、0%可、合計100%とする。
 - JPY負担額は最大剰余方式で配賦し、同率時は実支払者、対象外ならGroup参加順で一意に決める。
-- Group Expense登録時のParticipant、実支払者、Split Allocation、負担額を過去事実として保持する。途中参加・脱退で書き換えない。
+- Group Expense登録時のParticipant、実支払者、Split Allocation、負担額を過去事実として保持する。途中参加・脱退で書き換えない。精算前の訂正では、参加者の集合と参加順を保ったまま、新しい版として内容を置き換える。
+- 精算に一度も選んでいない手入力のGroup Expenseは、Source Owner（登録者）または現在のGroup Ownerが、履歴付きで訂正・取消できる。取り消したExpenseは二度と変えない（[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)）。
 - Settlement Caseの対象Expense ID集合は初回申請で固定し、新Revisionで追加・除外しない。
 - Snapshot Revisionは変更・削除しない。必要承認者全員の承認前にPayment Instructionを有効化しない。
 - 必要承認者は選択Expenseの実支払者またはSplit Allocationが0%より大きいParticipantからRevision作成時に導出して固定し、Awaiting Approval中に選び直さない。
-- Rejected時だけ、Source OwnerまたはGroup Ownerが同じExpense IDを変更履歴付きで訂正できる。旧Revisionは訂正前の値を保持する。
+- 精算に選択した後は、Rejected時か、Caseの全件解放後だけ、Source OwnerまたはGroup Ownerが同じExpense IDを変更履歴付きで訂正できる。旧Revisionは訂正前の値を保持する。
 - 新Revisionは元申請者またはGroup Ownerだけが申請し、必要承認者全員が改めて承認する。
 - Awaiting ApprovalまたはRejected Caseの取り下げは元申請者またはGroup Ownerが理由付きでCase全体へ行う。Withdrawは承認成立を意味せず、Payment Instructionを有効化しない。Withdrawn後は同じCaseを再開・再申請せず、Expense全件を別Caseへ解放する。
 - 訂正と再申請は期待するCase／Expenseの版が一致する場合だけ成立させ、先に成立した操作を優先し、後続操作を部分反映しない。
@@ -72,7 +74,7 @@ Pending Decisionを採用済みとみなしてDirectory、Schema、Event、Repos
 - Receipt Draftは最終編集から30日後、またはGroup終了後の次回Batchで、Draft、OCR結果、Item候補、画像を冪等に削除する。閲覧だけでは期限を延長しない。
 - 月別Category集計はAsia/Tokyoの`occurredOn`、Settlement Archiveの所属月はAsia/Tokyoの`archivedAt`で判定する。
 
-Issue #9のDomain Ruleは2026-08-24に確定し、Awaiting ApprovalからのWithdraw Ruleは2026-08-29に追加確認した。3 Contextと保存の基本方針はADR #24、Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可はADR #35／#36、Invitation lifecycleと再参加Participant寿命はADR #52、保存保護・Retentionの条件C1はADR #55で採用した。C1は2026-09-20に充足した。ERの個別Group ExpenseとSettlement CaseのData Owner／Aggregateおよび予約／精算更新の原子性はADR #152で採用した。Receipt／CategoryのOwner／Rootと1Bundle・Expense登録原子性はADR #170で採用した。手入力支出の登録と参照に使う具体Port、Context間認可、保護Recordは[ADR 支出登録の整合性と保護保存](../adr/expense-registration-consistency-and-protection.md)で採用した。それ以外の具体PortとContext間認可、PersistenceとProjection実装、本番本人性・配送は[設計Gate](../product/design-gates.md)で追跡し、S0〜S3を含む必要条件が揃うまで依存実装Readyへ進めない。
+Issue #9のDomain Ruleは2026-08-24に確定し、Awaiting ApprovalからのWithdraw Ruleは2026-08-29に追加確認した。3 Contextと保存の基本方針はADR #24、Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可はADR #35／#36、Invitation lifecycleと再参加Participant寿命はADR #52、保存保護・Retentionの条件C1はADR #55で採用した。C1は2026-09-20に充足した。ERの個別Group ExpenseとSettlement CaseのData Owner／Aggregateおよび予約／精算更新の原子性はADR #152で採用した。Receipt／CategoryのOwner／Rootと1Bundle・Expense登録原子性はADR #170で採用した。手入力支出の登録と参照に使う具体Port、Context間認可、保護Recordは[ADR 支出登録の整合性と保護保存](../adr/expense-registration-consistency-and-protection.md)で採用した。その精算前の訂正と取消の分は[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)で採用した。それ以外の具体PortとContext間認可、PersistenceとProjection実装、本番本人性・配送は[設計Gate](../product/design-gates.md)で追跡し、S0〜S3を含む必要条件が揃うまで依存実装Readyへ進めない。
 
 ## Modelの選択
 
@@ -117,7 +119,7 @@ Aggregateは同一TransactionでInvariantを守る必要がある最小境界と
 - 1つのEntity／Value Objectへ自然に属さないStatelessなDomain RuleだけをDomain Service候補とする。
 - Aggregateを跨ぐRule、認可、Read Model導出、Application Coordinationを1つのDomain Serviceへ集約しない。
 - Group全体の相殺とPayment Instruction導出は、具体例、決定性、計算量、整合性境界を確認して配置を決める。
-- Group ManagementはGroupをRootとして現在のParticipantとOwner Roleを所有する。ERはGroup Expenseの登録時Participant／payer／Split／負担とSource Ownerを固定する。Settlementは固定Case集合と不変Revisionを所有する。現在Membershipの判定と過去事実を混同しない。Receiptと個別CategoryのRootはADR #170に従う。手入力支出の登録と参照に使うParticipant照会／認可Portは[ADR 支出登録の整合性と保護保存](../adr/expense-registration-consistency-and-protection.md)に従う。それ以外は未確定であり、Application層へ仮置きして既成事実化しない。
+- Group ManagementはGroupをRootとして現在のParticipantとOwner Roleを所有する。ERはGroup Expenseの登録時Participant／payer／Split／負担とSource Ownerを固定する。Settlementは固定Case集合と不変Revisionを所有する。現在Membershipの判定と過去事実を混同しない。Receiptと個別CategoryのRootはADR #170に従う。手入力支出の登録と参照に使うParticipant照会／認可Portは[ADR 支出登録の整合性と保護保存](../adr/expense-registration-consistency-and-protection.md)に、精算前の訂正と取消の分は[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)に従う。それ以外は未確定であり、Application層へ仮置きして既成事実化しない。
 
 ## Eventと永続化
 
