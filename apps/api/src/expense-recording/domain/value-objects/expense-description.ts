@@ -1,9 +1,5 @@
 import { ExpenseInvariantViolation } from '../expense-invariant-violation.js';
-
-const MAX_CODE_POINTS = 50;
-
-// Cc: 制御文字（改行・Tabを含む）、Zl／Zp: 行・段落区切り、Cs: 対になっていないサロゲート。
-const FORBIDDEN_CHARACTER = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
+import { isExpenseText } from './expense-text.js';
 
 /** 手入力支出の「内容」。家計の情報なのでLogやError messageへ出さない。 */
 export class ExpenseDescription {
@@ -21,13 +17,7 @@ export class ExpenseDescription {
    * @throws ExpenseInvariantViolation 条件に合わない場合。codeは`DESCRIPTION_INVALID`で、理由を区別しない。
    */
   static from(value: string): ExpenseDescription {
-    if (
-      typeof value !== 'string' ||
-      value.length === 0 ||
-      [...value].length > MAX_CODE_POINTS ||
-      value.trim() !== value ||
-      FORBIDDEN_CHARACTER.test(value)
-    ) {
+    if (!isExpenseText(value)) {
       throw new ExpenseInvariantViolation(
         'DESCRIPTION_INVALID',
         'Expense description must be 1 to 50 characters without surrounding spaces or control characters',
