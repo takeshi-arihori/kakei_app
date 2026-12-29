@@ -1,7 +1,11 @@
 import {
   EXPENSE_MEMBERSHIP_NOT_AVAILABLE,
+  judgeExpenseChange,
+  judgeExpenseDetailViewing,
   judgeExpenseRegistration,
   judgeExpenseViewing,
+  type ExpenseChangeMembershipResult,
+  type ExpenseDetailViewingMembershipResult,
   type ExpenseRegistrationMembershipResult,
   type ExpenseViewingMembershipResult,
 } from '../../application/expense-membership.js';
@@ -34,7 +38,7 @@ export class ExpenseMembershipUnavailable extends Error {
   }
 }
 
-/** 登録用と参照用の在籍確認が共有する依存。PoolとTransactionの制御を受け取らない。 */
+/** 全用途の在籍確認が共有する依存。PoolとTransactionの制御を受け取らない。 */
 export type ExpenseMembershipDependencies = AccessIndexedGroupDecryption &
   Readonly<{
     /**
@@ -171,5 +175,54 @@ export class PostgresExpenseViewingMembership {
     input: ExpenseMembershipInput,
   ): Promise<PreparedExpenseMembership<ExpenseViewingMembershipResult>> {
     return prepareConfirmation(this.dependencies, input, judgeExpenseViewing);
+  }
+}
+
+/**
+ * 支出の変更（訂正・取消）へ進めるかを、借りたTransactionで確かめるAdapter（#426）。順序と
+ * Transactionの扱いは登録用と同じ。確認の後は、呼出し側のTransactionが終わるまで、退出・
+ * Group終了の開始・Ownerの交代は確定しない。支出の行は、呼出し側がこの確認の後にLockする。
+ */
+export class PostgresExpenseChangeMembership {
+  /**
+   * @param dependencies 復号、索引の用途鍵、不整合の通知先。
+   */
+  constructor(private readonly dependencies: ExpenseMembershipDependencies) {}
+
+  /**
+   * @param input 対象のGroupと操作者。不在のGroupも障害にしない。
+   * @returns 本人の参照・参加順と現在のOwnerかを返す、変更用の在籍確認。
+   * @throws ExpenseMembershipUnavailable 入力の形、鍵、digestの障害。
+   */
+  prepare(
+    input: ExpenseMembershipInput,
+  ): Promise<PreparedExpenseMembership<ExpenseChangeMembershipResult>> {
+    return prepareConfirmation(this.dependencies, input, judgeExpenseChange);
+  }
+}
+
+/**
+ * 支出1件の詳細を見てよいかを、借りたTransactionで確かめるAdapter（#426）。対象者は参照用と同じで、
+ * 現在のOwnerかとGroupがActiveかを足して返す。順序とTransactionの扱いは登録用と同じ。
+ */
+export class PostgresExpenseDetailViewingMembership {
+  /**
+   * @param dependencies 復号、索引の用途鍵、不整合の通知先。
+   */
+  constructor(private readonly dependencies: ExpenseMembershipDependencies) {}
+
+  /**
+   * @param input 対象のGroupと閲覧者。不在のGroupも障害にしない。
+   * @returns 閲覧の可否と、現在のOwnerか・GroupがActiveかを返す、詳細用の在籍確認。
+   * @throws ExpenseMembershipUnavailable 入力の形、鍵、digestの障害。
+   */
+  prepare(
+    input: ExpenseMembershipInput,
+  ): Promise<PreparedExpenseMembership<ExpenseDetailViewingMembershipResult>> {
+    return prepareConfirmation(
+      this.dependencies,
+      input,
+      judgeExpenseDetailViewing,
+    );
   }
 }

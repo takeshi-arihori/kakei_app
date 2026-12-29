@@ -30,6 +30,8 @@ import {
 } from '../src/group-management/domain/group.js';
 import {
   ExpenseMembershipUnavailable,
+  PostgresExpenseChangeMembership,
+  PostgresExpenseDetailViewingMembership,
   PostgresExpenseRegistrationMembership,
   PostgresExpenseViewingMembership,
   type ExpenseMembershipIntegritySignal,
@@ -116,6 +118,11 @@ const left = joined.leave({
   participantId: ParticipantId.from(uuid(12)),
   leftAt: at(3),
 }).group;
+/** Ownerがownerからmeへ交代したGroup。 */
+const transferred = joined.transferOwnership({
+  actorSubject: owner,
+  targetParticipantId: ParticipantId.from(uuid(12)),
+}).group;
 const closing = joined.startClosing({
   actorSubject: owner,
   closeIntentId,
@@ -148,11 +155,21 @@ const both = {
 };
 const viewable = { kind: 'Confirmed' };
 const notAvailable = { kind: 'NotAvailable' };
+const changeable = (joinOrder: number, isCurrentOwner: boolean) => ({
+  kind: 'Confirmed',
+  ...participant(joinOrder),
+  isCurrentOwner,
+});
+const detailed = (isCurrentOwner: boolean, isGroupActive: boolean) => ({
+  kind: 'Confirmed',
+  isCurrentOwner,
+  isGroupActive,
+});
 
-type Purpose = 'registration' | 'viewing';
-const purposes: Purpose[] = ['registration', 'viewing'];
+type Purpose = 'registration' | 'viewing' | 'change' | 'detail';
+const purposes: Purpose[] = ['registration', 'viewing', 'change', 'detail'];
 
-describe('支出のための在籍確認（#383）', () => {
+describe('支出のための在籍確認（#383・#426）', () => {
   const admin = new Pool({ connectionString: TEST_DATABASE_URL });
   let sequence = 0;
   let schemaName = '';
@@ -161,6 +178,8 @@ describe('支出のための在籍確認（#383）', () => {
   // Expense RecordingのPortとしてそのまま使えることを、型検査と実行の両方で確かめる。
   let registration: ExpenseRegistrationMembershipPort<GroupSqlQuery>;
   let viewing: PostgresExpenseViewingMembership;
+  let change: PostgresExpenseChangeMembership;
+  let detail: PostgresExpenseDetailViewingMembership;
   let decryptions = 0;
   let keyLost = false;
   let signals: ExpenseMembershipIntegritySignal[] = [];
@@ -235,6 +254,8 @@ describe('支出のための在籍確認（#383）', () => {
     };
     registration = new PostgresExpenseRegistrationMembership(dependencies);
     viewing = new PostgresExpenseViewingMembership(dependencies);
+    change = new PostgresExpenseChangeMembership(dependencies);
+    detail = new PostgresExpenseDetailViewingMembership(dependencies);
   });
 
   afterEach(async () => {
@@ -294,7 +315,7 @@ describe('支出のための在籍確認（#383）', () => {
     actor: ActorSubject,
     statements: string[] = [],
   ): Promise<unknown> => {
-    const port = purpose === 'registration' ? registration : viewing;
+    const port = { registration, viewing, change, detail }[purpose];
     const prepared = await port.prepare({
       groupId: groupId.value,
       actorSubject: actor.value,
@@ -388,6 +409,58 @@ describe('支出のための在籍確認（#383）', () => {
         expect(signals).toEqual([]);
       },
     );
+
+    it.each<[string, Group[], ActorSubject, unknown, unknown, number]>([
+      [
+        'ActiveのOwner',
+        [joined],
+        owner,
+        changeable(1, true),
+        detailed(true, true),
+        2,
+      ],
+      [
+        'Activeの参加者',
+        [joined],
+        me,
+        changeable(2, false),
+        detailed(false, true),
+        2,
+      ],
+      [
+        'Closing中のOwner',
+        [joined, closing],
+        owner,
+        notAvailable,
+        detailed(true, false),
+        2,
+      ],
+      [
+        'ArchivedのownerAtArchive',
+        [joined, archived],
+        owner,
+        notAvailable,
+        detailed(false, false),
+        2,
+      ],
+      ['退出した人', [joined, left], me, notAvailable, notAvailable, 0],
+      ['招待中の人', [joined], other, notAvailable, notAvailable, 0],
+      ['参加していない人', [alone], me, notAvailable, notAvailable, 0],
+      ['不在のGroup', [], me, notAvailable, notAvailable, 0],
+    ])(
+      '%sの変更・詳細の結果と、復号の有無',
+      async (_, groups, actor, changed, viewed, expectedDecryptions) => {
+        for (const [index, group] of groups.entries()) {
+          await save(group, index === 0 ? 'Absent' : index);
+        }
+        decryptions = 0;
+
+        expect(await confirm('change', actor)).toEqual(changed);
+        expect(await confirm('detail', actor)).toEqual(viewed);
+        expect(decryptions).toBe(expectedDecryptions);
+        expect(signals).toEqual([]);
+      },
+    );
   });
 
   describe('Lockの競合', () => {
@@ -463,6 +536,55 @@ describe('支出のための在籍確認（#383）', () => {
       });
     });
 
+    it.each<[string, Purpose, Group, unknown]>([
+      ['Closing開始', 'change', closing, notAvailable],
+      ['Closing開始', 'detail', closing, detailed(false, false)],
+      ['Owner移譲', 'change', transferred, changeable(2, true)],
+      ['Owner移譲', 'detail', transferred, detailed(true, true)],
+    ])(
+      '先に確定した%sを、結果へ反映する（%s）',
+      async (_, purpose, changed, expected) => {
+        await save(joined);
+
+        await expect(
+          confirmAfterWaiting(purpose, me, (client) =>
+            persistWith(client, changed, 1),
+          ),
+        ).resolves.toEqual(expected);
+        expect(signals).toEqual([]);
+      },
+    );
+
+    it.each<[string, Group, unknown]>([
+      ['退出', left, notAvailable],
+      ['Closing開始', closing, notAvailable],
+      ['Owner移譲', transferred, changeable(2, true)],
+    ])(
+      '変更の確認の後に始めた%sは、呼出し側のcommitまで待つ',
+      async (_, changed, after) => {
+        await save(joined);
+
+        await inTransaction(async (borrower) => {
+          const pid = await pidOf(borrower);
+          await expect(confirmWith(borrower, 'change', me)).resolves.toEqual(
+            changeable(2, false),
+          );
+          let settled = false;
+          const changing = save(changed, 1).finally(() => {
+            settled = true;
+          });
+          changing.catch(() => undefined);
+          await waitUntilBlockedBy(pid);
+          expect(settled).toBe(false);
+
+          await borrower.query('COMMIT');
+          await changing;
+        });
+
+        await expect(confirm('change', me)).resolves.toEqual(after);
+      },
+    );
+
     it.each([
       ['退出', left],
       ['Closing開始', closing],
@@ -498,6 +620,12 @@ describe('支出のための在籍確認（#383）', () => {
         );
         await expect(confirm('registration', owner)).resolves.toEqual(both);
         await expect(confirm('viewing', me)).resolves.toEqual(viewable);
+        await expect(confirm('change', me)).resolves.toEqual(
+          changeable(2, false),
+        );
+        await expect(confirm('detail', me)).resolves.toEqual(
+          detailed(false, true),
+        );
       });
     }, 5_000);
   });
