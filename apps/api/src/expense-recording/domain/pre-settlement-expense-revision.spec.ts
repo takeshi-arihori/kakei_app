@@ -6,6 +6,7 @@ import type {
   CancelExpenseBeforeSettlement,
   CorrectExpenseBeforeSettlement,
 } from './pre-settlement-expense-revision.js';
+import { Receipt } from './receipt.js';
 
 const groupId = '00000000-0000-0000-0000-000000000001';
 
@@ -125,6 +126,141 @@ const afterRejection = (expense: GroupExpense) =>
     reason: '却下への対応',
     correctedAt: new Date('2026-10-05T00:00:00Z'),
   });
+
+/** Receipt由来の4種類の変更を、それぞれ1回だけ反映した支出（版2）。 */
+const changedByReceipt = () => {
+  const at = new Date('2026-10-02T00:00:00Z');
+  const uploader = { actorSubject: 'source' };
+  const content = {
+    occurredOn: '2026-10-01',
+    declaredTotal: 260,
+    items: [
+      { id: 'i1', name: 'Tea', amount: 100, categoryId: 'food' },
+      { id: 'i2', name: 'Cup', amount: 50, categoryId: 'food' },
+      { id: 'i3', name: 'Milk', amount: 100, categoryId: 'food' },
+    ],
+    adjustments: [
+      {
+        kind: 'Tax' as const,
+        amount: 10,
+        target: { scope: 'Item' as const, itemId: 'i3' },
+      },
+    ],
+  };
+  const bundleExpense = (id: string, amount: number) =>
+    GroupExpense.register({
+      id,
+      groupId,
+      sourceOwnerSubject: 'source',
+      occurredOn: '2026-10-01',
+      amount,
+      payerParticipantId: 'a',
+      participants: [
+        { participantId: 'a', joinOrder: 1, percentage: 50 },
+        { participantId: 'b', joinOrder: 7, percentage: 50 },
+      ],
+    });
+  const first = bundleExpense('expense-1', 150);
+  const second = bundleExpense('expense-2', 110);
+  const receipt = Receipt.createDraft({
+    id: 'receipt',
+    uploaderSubject: 'source',
+    ...content,
+  })
+    .confirm({ ...uploader, expectedVersion: 1, confirmedAt: at, ...content })
+    .registerBundle({
+      ...uploader,
+      expectedVersion: 2,
+      registeredAt: at,
+      bundleId: 'bundle-1',
+      itemIds: ['i1', 'i2'],
+      expense: first,
+    })
+    .registerBundle({
+      ...uploader,
+      expectedVersion: 3,
+      registeredAt: at,
+      bundleId: 'bundle-2',
+      itemIds: ['i3'],
+      expense: second,
+    });
+  const fact = (from: Receipt) =>
+    from.bundleEditingFacts({
+      ...uploader,
+      expectedVersion: from.version,
+      bundleId: 'bundle-1',
+    });
+  const moved = receipt.moveBundleItems({
+    ...uploader,
+    expectedVersion: 4,
+    movedAt: at,
+    fromBundleId: 'bundle-1',
+    toBundleId: 'bundle-2',
+    itemIds: ['i2'],
+  });
+  const correctedBy = (bundleId: string) => ({
+    ...uploader,
+    expectedVersion: 4,
+    currentOwnerSubject: 'owner',
+    groupId,
+    correctedAt: at,
+    reason: '読取りの誤り',
+    affectedCaseFacts: [
+      { bundleId, expectedCaseVersion: null, caseFact: null },
+    ],
+  });
+  const itemChange = receipt
+    .correctItemAmount({
+      ...correctedBy('bundle-1'),
+      itemId: 'i1',
+      amount: 200,
+      declaredTotal: 360,
+    })
+    .changes.at(-1);
+  const adjustmentChange = receipt
+    .correctAdjustmentAmount({
+      ...correctedBy('bundle-2'),
+      adjustmentIndex: 0,
+      amount: 20,
+      declaredTotal: 270,
+    })
+    .changes.at(-1);
+  if (
+    itemChange?.action !== 'ItemAmountCorrected' ||
+    adjustmentChange?.action !== 'AdjustmentAmountCorrected'
+  )
+    throw new Error('Receipt correction expected');
+  const versions = { expectedExpenseVersion: 1, expectedReceiptVersion: 4 };
+  return {
+    bundleSplitChanges: first.changeBundleSplit({
+      ...uploader,
+      ...versions,
+      changedAt: at,
+      bundleFact: fact(receipt),
+      payerParticipantId: 'b',
+      percentages: [
+        { participantId: 'a', percentage: 50 },
+        { participantId: 'b', percentage: 50 },
+      ],
+    }),
+    bundleItemMovements: first.reflectBundleItemMovement({
+      ...uploader,
+      ...versions,
+      changedAt: at,
+      beforeBundleFact: fact(receipt),
+      afterBundleFact: fact(moved),
+    }),
+    receiptItemAmountCorrections: first.reflectReceiptItemAmountCorrection({
+      ...versions,
+      change: itemChange,
+    }),
+    receiptAdjustmentAmountCorrections:
+      second.reflectReceiptAdjustmentAmountCorrection({
+        ...versions,
+        change: adjustmentChange,
+      }),
+  };
+};
 
 describe('PR-POST-1: 精算前の訂正', () => {
   it('全項目を一度に直し、登録時の参加者のまま負担額を計算し直す', () => {
@@ -371,6 +507,22 @@ describe('PR-FAIL-2: 版・状態・上限', () => {
     expect(cancelled.version).toBe(2);
   });
 
+  it('取消済みであることを、理由や内容の違反より先に知らせる', () => {
+    const cancelled = registered().cancelBeforeSettlement(cancellation());
+    expectBothRejected(
+      cancelled,
+      { expectedVersion: 2, reason: '' },
+      'EXPENSE_CANCELLED',
+    );
+    expectRejected(
+      () =>
+        cancelled.correctBeforeSettlement(
+          correction({ expectedVersion: 2, amount: -1 }),
+        ),
+      'EXPENSE_CANCELLED',
+    );
+  });
+
   it('取消済みの支出は、却下後の金額訂正もできない', () => {
     const cancelled = registered().cancelBeforeSettlement(cancellation());
     expectRejected(() => afterRejection(cancelled), 'EXPENSE_CANCELLED');
@@ -495,6 +647,24 @@ describe('PR-INV-2: 既存の操作との関係', () => {
       'EXPENSE_NOT_CORRECTABLE',
     );
   });
+
+  it.each([
+    'bundleSplitChanges',
+    'bundleItemMovements',
+    'receiptItemAmountCorrections',
+    'receiptAdjustmentAmountCorrections',
+  ] as const)(
+    'Receipt由来の変更の履歴%sがある支出は、精算前の操作を拒否する',
+    (history) => {
+      const expense = changedByReceipt()[history];
+      expect(expense[history]).toHaveLength(1);
+      expectBothRejected(
+        expense,
+        { expectedVersion: 2 },
+        'EXPENSE_NOT_CORRECTABLE',
+      );
+    },
+  );
 
   it.each([
     ['訂正済み', () => correctedTimes(1)],
