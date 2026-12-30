@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { Client, Pool } from 'pg';
 import {
@@ -90,11 +91,27 @@ type Actor = { cookie: string; csrfToken: string };
 type Participant = { participantId: string; joinOrder: number; isMe: boolean };
 type Allocation = { participantId: string; percentage: number };
 type Expense = { expenseId: string } & Record<string, unknown>;
+type Detail = {
+  expense: Expense;
+  version: number;
+  viewerCanCorrect: boolean;
+  viewerCanCancel: boolean;
+  revisions: Record<string, unknown>[];
+};
+
+const content =
+  'occurredOn amount description payer { participantId joinOrder } allocations { participant { participantId joinOrder } percentage burden }';
+const item = `expenseId registeredAt status isCorrected ${content}`;
 
 const operations = {
   register:
     'mutation Register($input: RegisterExpenseInput!) { registerExpense(input: $input) { expenseId } }',
-  list: 'query List($groupId: ID!, $after: ID) { groupExpenses(groupId: $groupId, after: $after) { items { expenseId occurredOn registeredAt amount description payer { participantId joinOrder } allocations { participant { participantId joinOrder } percentage burden } } hasMore } }',
+  list: `query List($groupId: ID!, $after: ID) { groupExpenses(groupId: $groupId, after: $after) { items { ${item} } hasMore } }`,
+  detail: `query Detail($groupId: ID!, $expenseId: ID!) { groupExpense(groupId: $groupId, expenseId: $expenseId) { expense { ${item} } version viewerCanCorrect viewerCanCancel revisions { version kind at actor { participantId joinOrder } reason ${content} } } }`,
+  correct:
+    'mutation Correct($input: CorrectExpenseInput!) { correctExpense(input: $input) { expenseId } }',
+  cancel:
+    'mutation Cancel($input: CancelExpenseInput!) { cancelExpense(input: $input) { expenseId } }',
   createGroup:
     'mutation Create($input: CreateGroupInput!) { createGroup(input: $input) { groupId } }',
   overview:
@@ -106,7 +123,7 @@ const operations = {
     'mutation Accept($input: AcceptInvitationInput!) { acceptInvitation(input: $input) { groupId } }',
 } as const;
 
-describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graphql経由）', () => {
+describe('開発Compositionの支出（#389・#433、実PG17・/graphql経由）', () => {
   const observer = new Client({ connectionString: url });
   let databaseName = '';
   let connectionString = '';
@@ -243,13 +260,13 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
   const post = async (
     base: string,
     query: string,
-    actor: Partial<Actor>,
+    actor: Partial<Actor & { origin: string }>,
     variables?: object,
   ): Promise<Body> => {
     const response = await fetch(base + '/graphql', {
       method: 'POST',
       headers: {
-        Origin: origin,
+        Origin: actor.origin ?? origin,
         'X-Kakei-Request': '1',
         'Content-Type': 'application/json',
         ...(actor.cookie ? { Cookie: actor.cookie } : {}),
@@ -400,6 +417,25 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
       await list(base, actor, groupId, after),
       'groupExpenses',
     );
+  const detail = (
+    base: string,
+    actor: Partial<Actor>,
+    groupId: string,
+    expenseId: string,
+  ) => post(base, operations.detail, actor, { groupId, expenseId });
+  const detailed = async (...args: Parameters<typeof detail>) =>
+    data<Detail>(await detail(...args), 'groupExpense');
+  type Caller = Parameters<typeof post>[2];
+  const correct = (base: string, actor: Caller, input: object) =>
+    post(base, operations.correct, actor, { input });
+  const cancel = (base: string, actor: Caller, input: object) =>
+    post(base, operations.cancel, actor, { input });
+  /** 取消の入力。訂正は、登録と同じ形の入力へ重ねる。 */
+  const targeting = (
+    groupId: string,
+    expenseId: string,
+    expectedVersion = 1,
+  ) => ({ groupId, expenseId, operationId: randomUUID(), expectedVersion });
   /** Owner1人のGroupと、そのOwnerの参加者ID。 */
   const soloGroup = async (base: string, owner: Actor) => {
     const groupId = await createGroup(base, owner);
@@ -476,6 +512,8 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
             registeredAt: expect.stringMatching(
               /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
             ) as string,
+            status: 'REGISTERED',
+            isCorrected: false,
             amount: 1001,
             description: '合成の買い物',
             payer: { participantId: ids[1], joinOrder: 2 },
@@ -721,11 +759,17 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
     30_000,
   );
 
-  it('GroupのLockを待つ登録と一覧は業務PoolのLock timeoutで終わり、支出を保存せず、同じ操作で再試行できる', async () => {
+  it('GroupのLockを待つ操作は業務PoolのLock timeoutで終わり、何も保存せず、同じ操作で再試行できる', async () => {
     await withServer(async (base) => {
       const owner = await login(base, 'owner');
       const { groupId, participantId } = await soloGroup(base, owner);
       const input = inputFor(groupId, [participantId]);
+      const target = await registered(
+        base,
+        owner,
+        inputFor(groupId, [participantId]),
+      );
+      const cancellation = targeting(groupId, target);
       await whileLocked(
         'SELECT 1 FROM group_aggregate_record WHERE group_id=$1 FOR UPDATE',
         [groupId],
@@ -736,6 +780,14 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
               'EXPENSE_REGISTRATION_UNAVAILABLE',
             ],
             [() => list(base, owner, groupId), 'EXPENSE_LIST_UNAVAILABLE'],
+            [
+              () => detail(base, owner, groupId, target),
+              'EXPENSE_DETAIL_UNAVAILABLE',
+            ],
+            [
+              () => cancel(base, owner, cancellation),
+              'EXPENSE_CHANGE_UNAVAILABLE',
+            ],
           ] as const) {
             logs = [];
             const started = performance.now();
@@ -752,12 +804,395 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
           }
         },
       );
-      expect(await count('expense_aggregate_record')).toBe(0);
+      expect(await count('expense_aggregate_record')).toBe(1);
+      expect(await count('expense_operation_locator')).toBe(1);
       const expenseId = await registered(base, owner, input);
-      expect((await listed(base, owner, groupId)).items[0].expenseId).toBe(
+      data(await cancel(base, owner, cancellation), 'cancelExpense');
+      expect((await listed(base, owner, groupId)).items).toMatchObject([
+        { expenseId, status: 'REGISTERED' },
+        { expenseId: target, status: 'CANCELLED' },
+      ]);
+    });
+  }, 30_000);
+
+  it('登録から訂正・取消までが、詳細の履歴と一覧の状態に残り、安定識別子を応答とLogへ出さない', async () => {
+    await withServer(async (base) => {
+      const owner = await login(base, 'owner');
+      const member = await login(base, 'member');
+      const { groupId, ids } = await sharedGroup(base, owner, member);
+      const [ownerRef, memberRef] = ids.map((participantId, index) => ({
+        participantId,
+        joinOrder: index + 1,
+      }));
+      const input = inputFor(groupId, ids);
+      const expenseId = await registered(base, member, input);
+      const later = await registered(base, owner, inputFor(groupId, ids));
+      const time = expect.stringMatching(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      ) as string;
+      const before = {
+        occurredOn: '2026-12-01',
+        amount: 1001,
+        description: '合成の買い物',
+        payer: ownerRef,
+        allocations: [
+          { participant: ownerRef, percentage: 70, burden: 701 },
+          { participant: memberRef, percentage: 30, burden: 300 },
+        ],
+      };
+      const after = {
+        occurredOn: '2026-12-02',
+        amount: 2000,
+        description: null,
+        payer: memberRef,
+        allocations: [
+          { participant: ownerRef, percentage: 100, burden: 2000 },
+          { participant: memberRef, percentage: 0, burden: 0 },
+        ],
+      };
+      const first = {
+        ...before,
+        version: 1,
+        kind: 'REGISTERED',
+        at: time,
+        actor: null,
+        reason: null,
+      };
+      const opened = await detailed(base, member, groupId, expenseId);
+      expect(opened).toEqual({
+        expense: {
+          ...before,
+          expenseId,
+          registeredAt: time,
+          status: 'REGISTERED',
+          isCorrected: false,
+        },
+        version: 1,
+        viewerCanCorrect: true,
+        viewerCanCancel: true,
+        revisions: [first],
+      });
+      const { registeredAt } = opened.expense;
+      expect(opened.revisions[0].at).toBe(registeredAt);
+
+      // 登録者でない現在のOwnerが、全項目を直す。
+      const corrected = await correct(base, owner, {
+        ...targeting(groupId, expenseId),
+        occurredOn: after.occurredOn,
+        amount: after.amount,
+        description: after.description,
+        payerParticipantId: memberRef.participantId,
+        allocations: [
+          { participantId: ownerRef.participantId, percentage: 100 },
+          { participantId: memberRef.participantId, percentage: 0 },
+        ],
+        reason: '合成の理由',
+      });
+      expect(data(corrected, 'correctExpense')).toEqual({ expenseId });
+      const second = {
+        ...after,
+        version: 2,
+        kind: 'CORRECTED',
+        at: time,
+        actor: ownerRef,
+        reason: '合成の理由',
+      };
+      const current = {
+        ...after,
         expenseId,
+        registeredAt,
+        status: 'REGISTERED',
+        isCorrected: true,
+      };
+      for (const actor of [owner, member])
+        expect(await detailed(base, actor, groupId, expenseId)).toEqual({
+          expense: current,
+          version: 2,
+          viewerCanCorrect: true,
+          viewerCanCancel: true,
+          revisions: [first, second],
+        });
+      expect((await listed(base, member, groupId)).items[1]).toEqual(current);
+
+      // 登録者が取り消す。一覧の元の位置と、取り消す前の内容が残る。
+      const cancelled = await cancel(
+        base,
+        member,
+        targeting(groupId, expenseId, 2),
+      );
+      expect(data(cancelled, 'cancelExpense')).toEqual({ expenseId });
+      const ended = await detailed(base, owner, groupId, expenseId);
+      expect(ended).toEqual({
+        expense: { ...current, status: 'CANCELLED' },
+        version: 3,
+        viewerCanCorrect: false,
+        viewerCanCancel: false,
+        revisions: [
+          first,
+          second,
+          {
+            ...after,
+            version: 3,
+            kind: 'CANCELLED',
+            at: time,
+            actor: memberRef,
+            reason: null,
+          },
+        ],
+      });
+      const page = await listed(base, member, groupId);
+      expect(page.items).toMatchObject([
+        { expenseId: later, status: 'REGISTERED', isCorrected: false },
+        { ...current, status: 'CANCELLED' },
+      ]);
+      expect(
+        code(await cancel(base, owner, targeting(groupId, expenseId, 3))),
+      ).toBe('CONFLICT');
+
+      const actors = await database.query<{ actor_id: string }>(
+        'SELECT actor_id FROM authentication.actor',
+      );
+      expect(actors.rows).toHaveLength(2);
+      const stored = await database.query<{ row: string }>(
+        "SELECT to_jsonb(e)::text || encode(e.ciphertext, 'escape') AS row FROM expense_aggregate_record e",
+      );
+      const text = JSON.stringify([opened, corrected, cancelled, ended, page]);
+      for (const { actor_id } of actors.rows) {
+        expect(text).not.toContain(actor_id);
+        expect(JSON.stringify(stored.rows)).not.toContain(actor_id);
+      }
+      expect(JSON.stringify(stored.rows)).not.toContain('合成の理由');
+      expect(logs).toEqual([]);
+    });
+  }, 30_000);
+
+  it('訂正・取消は登録者と現在のOwnerだけができ、できない理由を応答で区別させず、本人性・CSRF・Originの不一致では保存しない', async () => {
+    await withServer(async (base) => {
+      const owner = await login(base, 'owner');
+      const member = await login(base, 'member');
+      const stranger = await login(base, 'stranger');
+      const { groupId, version, ids } = await sharedGroup(base, owner, member);
+      const input = inputFor(groupId, ids);
+      const ofOwner = await registered(base, owner, input);
+      const ofMember = await registered(base, member, inputFor(groupId, ids));
+      const foreign = await soloGroup(base, stranger);
+      const elsewhere = await registered(
+        base,
+        stranger,
+        inputFor(foreign.groupId, [foreign.participantId]),
+      );
+      const both = (actor: Caller, expenseId: string) => {
+        const target = targeting(groupId, expenseId);
+        return [
+          () => correct(base, actor, { ...input, ...target, amount: 2002 }),
+          () => cancel(base, actor, target),
+        ];
+      };
+
+      for (const [actor, expected] of [
+        [{ csrfToken: owner.csrfToken }, 'AUTHENTICATION_REQUIRED'],
+        [{ ...owner, csrfToken: member.csrfToken }, 'REQUEST_REJECTED'],
+        [{ ...owner, origin: 'http://localhost:3002' }, 'REQUEST_REJECTED'],
+      ] as const)
+        for (const work of both(actor, ofOwner))
+          expect(code(await work())).toBe(expected);
+      expect(code(await detail(base, {}, groupId, ofOwner))).toBe(
+        'AUTHENTICATION_REQUIRED',
+      );
+
+      // 権限のない参加者も詳細は読める。
+      expect(await detailed(base, member, groupId, ofOwner)).toMatchObject({
+        viewerCanCorrect: false,
+        viewerCanCancel: false,
+      });
+      const missing = shape(
+        await detail(base, stranger, randomUUID(), ofOwner),
+      );
+      expect(missing.errors?.map((error) => error.code)).toEqual(['NOT_FOUND']);
+      const refused = async (actor: Actor, expenseId: string) => {
+        for (const work of both(actor, expenseId))
+          expect(shape(await work())).toEqual(missing);
+      };
+      await refused(member, ofOwner);
+      await refused(stranger, ofOwner);
+      await refused(owner, randomUUID());
+      await refused(owner, elsewhere);
+      for (const [actor, expenseId] of [
+        [stranger, ofOwner],
+        [owner, elsewhere],
+      ] as const)
+        expect(shape(await detail(base, actor, groupId, expenseId))).toEqual(
+          missing,
+        );
+      expect(await count('expense_operation_locator')).toBe(3);
+
+      // 登録者も、退出した後は操作できない。退出した人を含む支出を、Ownerは直せる。
+      await leave(groupId, ids[1], version);
+      await refused(member, ofMember);
+      expect(shape(await detail(base, member, groupId, ofMember))).toEqual(
+        missing,
+      );
+      const [correctAsOwner] = both(owner, ofMember);
+      data(await correctAsOwner(), 'correctExpense');
+      expect(await detailed(base, owner, groupId, ofMember)).toMatchObject({
+        version: 2,
+        expense: { amount: 2002 },
+      });
+      expect(logs).toEqual([]);
+    });
+  }, 30_000);
+
+  it('訂正・取消の再送は版を増やさず、違う内容・操作・支出への使い回しと古い版を拒否し、同じ版への同時の操作は1つだけ確定する', async () => {
+    await withServer(async (base) => {
+      const owner = await login(base, 'owner');
+      const member = await login(base, 'member');
+      const { groupId, ids } = await sharedGroup(base, owner, member);
+      const input = inputFor(groupId, ids);
+      const expenseId = await registered(base, member, input);
+      const other = await registered(base, member, inputFor(groupId, ids));
+      const target = targeting(groupId, expenseId);
+      const correction = { ...input, ...target, amount: 2002 };
+
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect(
+          data(await correct(base, member, correction), 'correctExpense'),
+        ).toEqual({ expenseId });
+      for (const body of [
+        await correct(base, member, { ...correction, amount: 3003 }),
+        await correct(base, member, { ...correction, expenseId: other }),
+        await cancel(base, member, target),
+        // 登録に使った操作IDも、別の操作へ使い回せない。
+        await cancel(base, member, {
+          ...targeting(groupId, expenseId, 2),
+          operationId: input.operationId,
+        }),
+      ])
+        expect(code(body)).toBe('OPERATION_MISMATCH');
+      expect(
+        code(await cancel(base, member, targeting(groupId, expenseId))),
+      ).toBe('CONFLICT');
+      expect(await detailed(base, member, groupId, expenseId)).toMatchObject({
+        version: 2,
+        expense: { amount: 2002, status: 'REGISTERED' },
+      });
+
+      // 登録者の訂正とOwnerの取消を、どちらも支出の行を待たせてから同時に進める。
+      const bodies = await whileLocked(
+        'SELECT 1 FROM expense_aggregate_record WHERE expense_id=$1 FOR UPDATE',
+        [expenseId],
+        async (release) => {
+          const pending = Promise.all([
+            correct(base, member, {
+              ...input,
+              ...targeting(groupId, expenseId, 2),
+            }),
+            cancel(base, owner, targeting(groupId, expenseId, 2)),
+          ]);
+          await vi.waitFor(async () => expect(await waitingForLock()).toBe(2));
+          await release();
+          return pending;
+        },
+      );
+      expect(bodies.map(code).filter((value) => value !== undefined)).toEqual([
+        'CONFLICT',
+      ]);
+      const settled = await detailed(base, member, groupId, expenseId);
+      expect(settled.version).toBe(3);
+      expect(settled.revisions).toHaveLength(3);
+      expect(await count('expense_operation_locator')).toBe(4);
+      expect(logs).toEqual([]);
+    });
+  }, 30_000);
+
+  it('訂正が暗号化の途中で止まっても、同じ支出の操作はLock timeoutで終わり、無通信の上限で行が空いた後に再試行できる', async () => {
+    await withServer(async (base) => {
+      const owner = await login(base, 'owner');
+      const member = await login(base, 'member');
+      const { groupId, ids } = await sharedGroup(base, owner, member);
+      const input = inputFor(groupId, ids);
+      const expenseId = await registered(base, member, input);
+      const { recordKeys } = created.expenseKeys.at(-1)!;
+      const allocate = recordKeys.allocateForSeal.bind(recordKeys);
+      let resume = () => {};
+      const stopped = new Promise<void>((resolve) => (resume = resolve));
+      const sealing = vi
+        .spyOn(recordKeys, 'allocateForSeal')
+        .mockImplementationOnce(async (scope) => {
+          await stopped;
+          return allocate(scope);
+        });
+      const stuck = correct(base, owner, {
+        ...input,
+        ...targeting(groupId, expenseId),
+        amount: 2002,
+      });
+      try {
+        await vi.waitFor(() => expect(sealing).toHaveBeenCalledTimes(1));
+        const started = performance.now();
+        const cancellation = targeting(groupId, expenseId);
+        expect(code(await cancel(base, member, cancellation))).toBe(
+          'SERVICE_UNAVAILABLE',
+        );
+        expect(performance.now() - started).toBeLessThan(
+          businessPoolSettings.statementTimeoutMillis,
+        );
+        // 行をLockしない詳細は、待たずに読める。
+        expect(await detailed(base, member, groupId, expenseId)).toMatchObject({
+          version: 1,
+        });
+        await vi.waitFor(
+          async () =>
+            data(await cancel(base, member, cancellation), 'cancelExpense'),
+          { timeout: 10_000 },
+        );
+      } finally {
+        resume();
+      }
+      // 行を手放した後に暗号化が終わっても、先に確定した取消を上書きしない。
+      expect(code(await stuck)).toBe('SERVICE_UNAVAILABLE');
+      expect(await detailed(base, member, groupId, expenseId)).toMatchObject({
+        version: 2,
+        expense: { amount: 1001, status: 'CANCELLED' },
+      });
+      expect(new Set(logs.flat())).toEqual(
+        new Set(['EXPENSE_CHANGE_UNAVAILABLE']),
       );
     });
+  }, 30_000);
+
+  it('0015まで適用済みで支出が残る開発DBへ、支出を変えずに0016を適用し、再実行しても変えない', async () => {
+    await withServer(async (base) => {
+      const owner = await login(base, 'owner');
+      const { groupId, participantId } = await soloGroup(base, owner);
+      await registered(base, owner, inputFor(groupId, [participantId]));
+    });
+    const state = async () =>
+      (
+        await database.query<{ row: string }>(
+          'SELECT to_jsonb(e)::text AS row FROM expense_aggregate_record e UNION ALL SELECT to_jsonb(l)::text FROM expense_operation_locator l UNION ALL SELECT to_jsonb(m)::text FROM app_schema_migrations m ORDER BY 1',
+        )
+      ).rows.map(({ row }) => row.replace(/"applied_at": "[^"]+"/, ''));
+    const applied = await state();
+    // 0015の定義へ戻すことは、Migrationの結合Testが確かめる。
+    await database.query(
+      await readFile(
+        new URL(
+          '../migrations/expense-recording/0016_expense_operation_records.down.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    );
+    expect(await state()).toHaveLength(applied.length - 1);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await migrateAuthenticationDevelopmentDatabase(env());
+      expect(await state()).toEqual(applied);
+    }
+    // 1つの支出に、2つ目の操作を記録できる。
+    await database.query(
+      "INSERT INTO expense_operation_locator SELECT group_id,decode(repeat('00',32),'hex'),request_fingerprint,digest_key_version,expense_id FROM expense_operation_locator",
+    );
+    expect(await count('expense_operation_locator')).toBe(2);
   }, 30_000);
 
   it('待機中の業務接続が切れてもProcessは落ちず、次の登録と一覧が成功する', async () => {
@@ -783,7 +1218,16 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
     await withServer(async (base) => {
       const owner = await login(base, 'owner');
       const { groupId, participantId } = await soloGroup(base, owner);
-      await registered(base, owner, inputFor(groupId, [participantId]));
+      const expenseId = await registered(
+        base,
+        owner,
+        inputFor(groupId, [participantId]),
+      );
+      const change = (target: string) => ({
+        ...inputFor(target, [participantId], { amount: 2002 }),
+        expenseId,
+        expectedVersion: 1,
+      });
 
       await database.query(
         "UPDATE expense_aggregate_record SET created_at = created_at - interval '1 second'",
@@ -791,7 +1235,17 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
       expect(code(await list(base, owner, groupId))).toBe(
         'SERVICE_UNAVAILABLE',
       );
-      expect(logs).toEqual([['EXPENSE_RECORD_UNAVAILABLE']]);
+      expect(code(await detail(base, owner, groupId, expenseId))).toBe(
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(code(await correct(base, owner, change(groupId)))).toBe(
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(logs).toEqual([
+        ['EXPENSE_RECORD_UNAVAILABLE'],
+        ['EXPENSE_RECORD_UNAVAILABLE'],
+        ['EXPENSE_CHANGE_UNAVAILABLE'],
+      ]);
 
       // 在籍確認の鍵の障害は、Groupの有無によらず同じ結果と通知になる。
       const digest = vi
@@ -802,16 +1256,17 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
         const bodies = [
           await register(base, owner, inputFor(target, [participantId])),
           await list(base, owner, target),
+          await detail(base, owner, target, expenseId),
+          await correct(base, owner, change(target)),
+          await cancel(base, owner, targeting(target, expenseId)),
         ];
-        expect(bodies.map(code)).toEqual([
-          'SERVICE_UNAVAILABLE',
-          'SERVICE_UNAVAILABLE',
-        ]);
+        expect(bodies.map(code)).toEqual(
+          bodies.map(() => 'SERVICE_UNAVAILABLE'),
+        );
         expect(JSON.stringify(bodies)).not.toContain('synthetic');
-        expect(logs).toEqual([
-          ['EXPENSE_MEMBERSHIP_UNAVAILABLE'],
-          ['EXPENSE_MEMBERSHIP_UNAVAILABLE'],
-        ]);
+        expect(logs).toEqual(
+          bodies.map(() => ['EXPENSE_MEMBERSHIP_UNAVAILABLE']),
+        );
       }
       digest.mockRestore();
 
@@ -845,10 +1300,15 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
         ),
       ).toBe('NOT_FOUND');
       expect(code(await list(base, stranger, groupId))).toBe('NOT_FOUND');
-      expect(logs).toEqual([
-        ['EXPENSE_MEMBERSHIP_INTEGRITY_ALERT', groupId],
-        ['EXPENSE_MEMBERSHIP_INTEGRITY_ALERT', groupId],
-      ]);
+      expect(code(await detail(base, stranger, groupId, expenseId))).toBe(
+        'NOT_FOUND',
+      );
+      expect(code(await correct(base, stranger, change(groupId)))).toBe(
+        'NOT_FOUND',
+      );
+      expect(logs).toEqual(
+        Array(4).fill(['EXPENSE_MEMBERSHIP_INTEGRITY_ALERT', groupId]),
+      );
     });
   }, 30_000);
 
@@ -900,12 +1360,13 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
     ).toBe('key-lost');
   };
 
-  it('lease喪失で支出の鍵を破棄して登録と一覧を封鎖し、同じDBでの再起動を拒否する', async () => {
+  it('lease喪失で支出の鍵を破棄して支出の全操作を封鎖し、同じDBでの再起動を拒否する', async () => {
     const lost = vi.fn();
     await withServer(async (base) => {
       const owner = await login(base, 'owner');
       const { groupId, participantId } = await soloGroup(base, owner);
-      await registered(base, owner, inputFor(groupId, [participantId]));
+      const input = inputFor(groupId, [participantId]);
+      const expenseId = await registered(base, owner, input);
       await observer.query(
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND application_name='kakei-auth-development-lease'",
         [databaseName],
@@ -913,20 +1374,23 @@ describe('開発Compositionの支出の登録と一覧（#389、実PG17・/graph
       await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(1));
       // 終了を待たず、喪失の時点で破棄する。
       await expectExpenseKeysDisposed();
-      expect(
-        code(await register(base, owner, inputFor(groupId, [participantId]))),
-      ).toBe('SERVICE_UNAVAILABLE');
-      expect(code(await list(base, owner, groupId))).toBe(
-        'SERVICE_UNAVAILABLE',
-      );
-      expect(await count('expense_aggregate_record')).toBe(1);
+      const target = targeting(groupId, expenseId);
+      for (const body of [
+        await register(base, owner, { ...input, operationId: randomUUID() }),
+        await list(base, owner, groupId),
+        await detail(base, owner, groupId, expenseId),
+        await correct(base, owner, { ...input, ...target, amount: 2002 }),
+        await cancel(base, owner, target),
+      ])
+        expect(code(body)).toBe('SERVICE_UNAVAILABLE');
+      expect(await count('expense_operation_locator')).toBe(1);
     }, lost);
     await expect(
       openAuthenticationDevelopmentRuntime(env(), vi.fn()),
     ).rejects.toThrow('開発認証を起動できません');
   }, 30_000);
 
-  it('終了で支出の鍵を破棄し、空の確認の対象はMigration 0015が作る表のすべてにする', async () => {
+  it('終了で支出の鍵を破棄し、空の確認の対象はMigrationが作る支出の表のすべてにする', async () => {
     const runtime = await openAuthenticationDevelopmentRuntime(env(), vi.fn());
     await runtime.close();
     await expectExpenseKeysDisposed();

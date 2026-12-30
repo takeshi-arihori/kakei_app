@@ -28,7 +28,7 @@ import { toPublicExpenseError } from './expense-public-error.js';
 /**
  * 精算前の訂正・取消と、その履歴を読む詳細のUse Case（ADR
  * manual-expense-correction-and-cancellation §6）。訂正・取消に要る版は詳細だけが返すので、
- * 1組で注入する。開発Compositionへの接続は#433で、それまではどのCompositionも注入しない。
+ * 1組で注入する。使い捨て開発Compositionだけが注入する（#433）。通常mainは未注入で封鎖する。
  */
 export interface ExpenseRevisionGraphQLUseCases {
   /** 支出1件の内訳と履歴。閲覧の可否を支出の照合より先に確かめる。 */
