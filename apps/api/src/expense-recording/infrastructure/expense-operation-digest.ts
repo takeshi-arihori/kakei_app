@@ -55,7 +55,8 @@ export type ExpenseOperationKeyedDigests = Readonly<{
 export interface ExpenseOperationDigestKeyPort {
   /**
    * 発行済みの鍵でDigestを作る。鍵を発行しない。
-   * @param request `expenseOperationDigestRequest`が作った入力。変更せずに使う。
+   * @param request `expenseOperationDigestRequest`または`expenseChangeDigestRequest`が作った
+   *   入力。変更せずに使う。
    * @returns Digest。鍵を一度も発行していないGroup（不在のGroupを含む）は`null`。
    * @throws Error 発行済みの鍵の喪失、版の不一致、Provider障害。`null`にすると再送を
    *   見落として重複登録になるので、区別する。
