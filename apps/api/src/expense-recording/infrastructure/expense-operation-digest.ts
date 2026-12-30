@@ -2,6 +2,7 @@ import {
   importPurposeSeparatedDigest,
   type PurposeSeparatedDigest,
 } from '../../shared/application/purpose-separated-digest.js';
+import type { ExpenseChangeOperation } from '../application/expense-change-store.js';
 import type {
   ExpenseRegistrationContent,
   ExpenseRegistrationOperation,
@@ -121,19 +122,26 @@ const allocationsField = (
   return field(tag, concat(encoded));
 };
 
-/**
- * 登録操作から、用途鍵へ渡す入力を作る。値は正規化しない。内容なしはTagごと省き、
- * 内容ありと区別する。byte列の形を変えると保存済みの記録と照合できなくなる。
- * @param operation Use Caseが検査した登録操作。
- * @returns 用途を固定した入力。
- * @throws TypeError 空の値、対になっていないサロゲート、昇順でないか重複する割合。入力値を含めない。
- */
-export const expenseOperationDigestRequest = ({
-  groupId,
-  actorSubject,
-  operationId,
-  content,
-}: ExpenseRegistrationOperation): ExpenseOperationDigestRequest => {
+const contentFields = (content: ExpenseRegistrationContent): Uint8Array[] => [
+  field(4, content.occurredOn),
+  field(5, String(content.amount)),
+  ...(content.description === null ? [] : [field(6, content.description)]),
+  field(7, content.payerParticipantId),
+  allocationsField(8, content.allocations),
+];
+
+/** 登録と変更で同じlocatorと、共通の先頭の後に`details`を続けたfingerprintの入力を作る。 */
+const digestRequest = (
+  {
+    groupId,
+    actorSubject,
+    operationId,
+  }: Pick<
+    ExpenseRegistrationOperation,
+    'groupId' | 'actorSubject' | 'operationId'
+  >,
+  details: readonly Uint8Array[],
+): ExpenseOperationDigestRequest => {
   if (groupId.length === 0) return rejectInput();
   const operationFields = [field(2, actorSubject), field(3, operationId)];
   return Object.freeze({
@@ -150,16 +158,43 @@ export const expenseOperationDigestRequest = ({
       canonicalInput: concat([
         field(1, 'expense-operation-fingerprint/v1'),
         ...operationFields,
-        field(4, content.occurredOn),
-        field(5, String(content.amount)),
-        ...(content.description === null
-          ? []
-          : [field(6, content.description)]),
-        field(7, content.payerParticipantId),
-        allocationsField(8, content.allocations),
+        ...details,
       ]),
     }),
   });
+};
+
+/**
+ * 登録操作から、用途鍵へ渡す入力を作る。値は正規化しない。内容なしはTagごと省き、
+ * 内容ありと区別する。byte列の形を変えると保存済みの記録と照合できなくなる。
+ * @param operation Use Caseが検査した登録操作。
+ * @returns 用途を固定した入力。
+ * @throws TypeError 空の値、対になっていないサロゲート、昇順でないか重複する割合。入力値を含めない。
+ */
+export const expenseOperationDigestRequest = (
+  operation: ExpenseRegistrationOperation,
+): ExpenseOperationDigestRequest =>
+  digestRequest(operation, contentFields(operation.content));
+
+/**
+ * 訂正・取消の操作から、用途鍵へ渡す入力を作る。locatorは登録と同じになる。fingerprintは、登録が
+ * 発生日（Tag 4）を置く位置に種別（Tag 9）を置くので、登録とは一致しない。理由なしと内容なしは
+ * Tagごと省く。byte列の形を変えると保存済みの記録と照合できなくなる。
+ * @param operation Use Caseが検査した訂正・取消の操作。
+ * @returns 用途を固定した入力。
+ * @throws TypeError 空の値、対になっていないサロゲート、昇順でないか重複する割合。入力値を含めない。
+ */
+export const expenseChangeDigestRequest = (
+  operation: ExpenseChangeOperation,
+): ExpenseOperationDigestRequest => {
+  const { expenseId, change } = operation;
+  return digestRequest(operation, [
+    field(9, change.kind),
+    field(10, expenseId),
+    field(11, String(change.expectedVersion)),
+    ...(change.reason === null ? [] : [field(12, change.reason)]),
+    ...(change.kind === 'Correct' ? contentFields(change.content) : []),
+  ]);
 };
 
 const verifyDigests = (
@@ -191,6 +226,24 @@ export const findExpenseOperationDigests = async (
   operation: ExpenseRegistrationOperation,
 ): Promise<ExpenseOperationDigests | null> => {
   const keyed = await keys.find(expenseOperationDigestRequest(operation));
+  return keyed === null ? null : verifyDigests(keyed);
+};
+
+/**
+ * 訂正・取消の照合と成功記録の保存に使うDigestを、鍵を発行せずに求める。支出があれば登録のときに
+ * 鍵を発行済みなので、発行する操作は設けない。
+ * @param keys Group単位の再送照合用鍵のPort。
+ * @param operation Use Caseが検査した訂正・取消の操作。
+ * @returns 検査済みのDigest。鍵を一度も発行していないGroup（不在のGroupを含む）は`null`で、
+ *   成功記録も支出もない。
+ * @throws TypeError 操作の値が不正な場合。
+ * @throws Error 鍵の障害、知らない鍵版、長さの不正なDigest。
+ */
+export const findExpenseChangeDigests = async (
+  keys: ExpenseOperationDigestKeyPort,
+  operation: ExpenseChangeOperation,
+): Promise<ExpenseOperationDigests | null> => {
+  const keyed = await keys.find(expenseChangeDigestRequest(operation));
   return keyed === null ? null : verifyDigests(keyed);
 };
 
