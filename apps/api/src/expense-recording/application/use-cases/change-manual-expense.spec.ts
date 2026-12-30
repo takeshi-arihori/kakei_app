@@ -660,6 +660,7 @@ describe('ChangeManualExpenseService', () => {
       ['在籍を確認できなくなった', { membership: notAvailable }],
       ['支出の版が進んだ', { expense: correctedTimes(1) }],
       ['支出が取り消された', { expense: cancelled() }],
+      ['そのGroupに支出がない', { expense: null }],
       ['支出を復号できない', { restoreFails: true }],
     ])(
       'Lockを待つ間に同じ操作が確定し、%s場合も、確定した結果を返す',
