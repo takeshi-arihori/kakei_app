@@ -3,6 +3,10 @@ import {
   type PublicGraphQLErrorCode,
 } from '../../../presentation/graphql/public-graphql-error.js';
 import {
+  ChangeManualExpenseApplicationError,
+  type ChangeManualExpenseApplicationErrorCode,
+} from '../../application/use-cases/change-manual-expense.js';
+import {
   GetGroupExpenseApplicationError,
   type GetGroupExpenseApplicationErrorCode,
 } from '../../application/use-cases/get-group-expense.js';
@@ -19,12 +23,14 @@ const publicCodes: Readonly<
   Record<
     | RegisterManualExpenseApplicationErrorCode
     | ListGroupExpensesApplicationErrorCode
-    | GetGroupExpenseApplicationErrorCode,
+    | GetGroupExpenseApplicationErrorCode
+    | ChangeManualExpenseApplicationErrorCode,
     PublicGraphQLErrorCode
   >
 > = Object.freeze({
   INVALID_INPUT: 'INVALID_INPUT',
-  // 不在、非在籍、退出済み、対象外の状態のGroupと、そのGroupにない支出。Use Caseの時点で区別がない。
+  // 不在、非在籍、退出済み、対象外の状態のGroup、そのGroupにない支出、変更の権限がない人。
+  // Use Caseの時点で区別がない。
   NOT_FOUND: 'NOT_FOUND',
   CONFLICT: 'CONFLICT',
   OPERATION_MISMATCH: 'OPERATION_MISMATCH',
@@ -41,7 +47,8 @@ export const toPublicExpenseError = (error: unknown): PublicGraphQLError =>
   new PublicGraphQLError(
     (error instanceof RegisterManualExpenseApplicationError ||
       error instanceof ListGroupExpensesApplicationError ||
-      error instanceof GetGroupExpenseApplicationError) &&
+      error instanceof GetGroupExpenseApplicationError ||
+      error instanceof ChangeManualExpenseApplicationError) &&
       Object.hasOwn(publicCodes, error.code)
       ? publicCodes[error.code]
       : 'SERVICE_UNAVAILABLE',

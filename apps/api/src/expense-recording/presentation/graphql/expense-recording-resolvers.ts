@@ -10,6 +10,7 @@ import {
   type QueryResolvers,
 } from '../../../presentation/graphql/generated/resolvers.js';
 import { PublicGraphQLError } from '../../../presentation/graphql/public-graphql-error.js';
+import type { ChangeManualExpenseService } from '../../application/use-cases/change-manual-expense.js';
 import type {
   GetGroupExpenseService,
   GroupExpenseDetail,
@@ -25,11 +26,18 @@ import type { RegisterManualExpenseService } from '../../application/use-cases/r
 import { toPublicExpenseError } from './expense-public-error.js';
 
 /**
- * 支出の変更に関わるUse Case（ADR manual-expense-correction-and-cancellation §6）。
+ * 精算前の訂正・取消と、その履歴を読む詳細のUse Case（ADR
+ * manual-expense-correction-and-cancellation §6）。訂正・取消に要る版は詳細だけが返すので、
+ * 1組で注入する。開発Compositionへの接続は#433で、それまではどのCompositionも注入しない。
  */
 export interface ExpenseRevisionGraphQLUseCases {
   /** 支出1件の内訳と履歴。閲覧の可否を支出の照合より先に確かめる。 */
   readonly details: Pick<GetGroupExpenseService<unknown>, 'get'>;
+  /** 訂正と取消。入力検査、在籍と権限の確認、版の照合、再送の収束はUse Caseが行う。 */
+  readonly changes: Pick<
+    ChangeManualExpenseService<unknown>,
+    'correct' | 'cancel'
+  >;
 }
 
 /** Compositionが注入する、GraphQLで公開する支出のUse Case。 */
@@ -41,7 +49,7 @@ export interface ExpenseRecordingGraphQLUseCases {
   >;
   /** Groupの支出一覧。閲覧の可否を`after`の照合より先に確かめる。 */
   readonly lists: Pick<ListGroupExpensesService<unknown>, 'list'>;
-  /** 支出の変更に関わる組。未注入なら、その組のfieldだけを認証leaseを開かずに封鎖する。 */
+  /** 訂正・取消と詳細の組。未注入なら、その3 fieldだけを認証leaseを開かずに封鎖する。 */
   readonly revisions?: ExpenseRevisionGraphQLUseCases;
 }
 
@@ -51,9 +59,12 @@ export interface ExpenseRecordingResolvers {
   readonly Query: Required<
     Pick<QueryResolvers<GraphQLContext>, 'groupExpenses' | 'groupExpense'>
   >;
-  /** `registerExpense`（認証lease内でCSRF照合、予約なし）。 */
+  /** `registerExpense`・`correctExpense`・`cancelExpense`（認証lease内でCSRF照合、予約なし）。 */
   readonly Mutation: Required<
-    Pick<MutationResolvers<GraphQLContext>, 'registerExpense'>
+    Pick<
+      MutationResolvers<GraphQLContext>,
+      'registerExpense' | 'correctExpense' | 'cancelExpense'
+    >
   >;
 }
 
@@ -190,6 +201,43 @@ export const createExpenseRecordingResolvers = (
             description: input.description,
             payerParticipantId: input.payerParticipantId,
             allocations: input.allocations,
+          });
+          return { expenseId };
+        }),
+      );
+    },
+    correctExpense: (_parent, { input }, context, info) => {
+      const { changes } = injected(useCases?.revisions);
+      return context.authenticated.run(info, ({ actorSubject }) =>
+        guarded(async () => {
+          const { expenseId } = await changes.correct({
+            actorSubject,
+            groupId: input.groupId,
+            expenseId: input.expenseId,
+            operationId: input.operationId,
+            expectedVersion: input.expectedVersion,
+            occurredOn: input.occurredOn,
+            amount: input.amount,
+            description: input.description,
+            payerParticipantId: input.payerParticipantId,
+            allocations: input.allocations,
+            reason: input.reason,
+          });
+          return { expenseId };
+        }),
+      );
+    },
+    cancelExpense: (_parent, { input }, context, info) => {
+      const { changes } = injected(useCases?.revisions);
+      return context.authenticated.run(info, ({ actorSubject }) =>
+        guarded(async () => {
+          const { expenseId } = await changes.cancel({
+            actorSubject,
+            groupId: input.groupId,
+            expenseId: input.expenseId,
+            operationId: input.operationId,
+            expectedVersion: input.expectedVersion,
+            reason: input.reason,
           });
           return { expenseId };
         }),

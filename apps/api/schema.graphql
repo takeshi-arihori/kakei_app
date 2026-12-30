@@ -18,6 +18,8 @@ type Mutation {
   acceptInvitation(input: AcceptInvitationInput!): AcceptInvitationResult!
   cancelInvitation(input: CancelInvitationInput!): CancelInvitationResult!
   registerExpense(input: RegisterExpenseInput!): RegisterExpenseResult!
+  correctExpense(input: CorrectExpenseInput!): CorrectExpenseResult!
+  cancelExpense(input: CancelExpenseInput!): CancelExpenseResult!
 }
 
 type ApiStatus {
@@ -189,6 +191,35 @@ input ExpenseAllocationInput {
 }
 
 type RegisterExpenseResult {
+  expenseId: ID!
+}
+
+input CorrectExpenseInput {
+  groupId: ID!
+  expenseId: ID!
+  operationId: ID!
+  expectedVersion: Int!
+  occurredOn: String! # YYYY-MM-DD
+  amount: Int! # 円
+  description: String
+  payerParticipantId: ID!
+  allocations: [ExpenseAllocationInput!]!
+  reason: String
+}
+
+type CorrectExpenseResult {
+  expenseId: ID!
+}
+
+input CancelExpenseInput {
+  groupId: ID!
+  expenseId: ID!
+  operationId: ID!
+  expectedVersion: Int!
+  reason: String
+}
+
+type CancelExpenseResult {
   expenseId: ID!
 }
 

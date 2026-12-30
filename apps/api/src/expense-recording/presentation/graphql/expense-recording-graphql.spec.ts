@@ -11,6 +11,11 @@ import type { AuthenticatedActor } from '../../../shared/application/authenticat
 import type { InvitationRate } from '../../../shared/application/authentication/invitation-rate-ports.js';
 import { createAuthenticationTransactionScopes } from '../../../shared/infrastructure/authentication/postgres/authentication-transaction-scopes.js';
 import {
+  ChangeManualExpenseApplicationError,
+  ChangeManualExpenseService,
+  type ChangeManualExpenseApplicationErrorCode,
+} from '../../application/use-cases/change-manual-expense.js';
+import {
   GetGroupExpenseApplicationError,
   GetGroupExpenseService,
   type GetGroupExpenseApplicationErrorCode,
@@ -48,10 +53,12 @@ type Revisions = NonNullable<UseCases['revisions']>;
 const register = vi.fn<UseCases['registrations']['register']>();
 const list = vi.fn<UseCases['lists']['list']>();
 const get = vi.fn<Revisions['details']['get']>();
+const correct = vi.fn<Revisions['changes']['correct']>();
+const cancel = vi.fn<Revisions['changes']['cancel']>();
 const stubs: UseCases = {
   registrations: { register },
   lists: { list },
-  revisions: { details: { get } },
+  revisions: { details: { get }, changes: { correct, cancel } },
 };
 
 const setup = (
@@ -137,6 +144,32 @@ const registering = (
     'mutation M($input: RegisterExpenseInput!) { registerExpense(input: $input) { expenseId } }',
     headers,
     { input: { ...input, ...overrides } },
+  );
+const cancelInput = {
+  groupId,
+  expenseId,
+  operationId,
+  expectedVersion: 2,
+  reason: '架空の理由',
+};
+const correctInput = { ...input, ...cancelInput };
+const correcting = (
+  overrides: Record<string, unknown> = {},
+  headers: Record<string, string> = mutationHeaders,
+) =>
+  post(
+    'mutation M($input: CorrectExpenseInput!) { correctExpense(input: $input) { expenseId } }',
+    headers,
+    { input: { ...correctInput, ...overrides } },
+  );
+const cancelling = (
+  overrides: Record<string, unknown> = {},
+  headers: Record<string, string> = mutationHeaders,
+) =>
+  post(
+    'mutation M($input: CancelExpenseInput!) { cancelExpense(input: $input) { expenseId } }',
+    headers,
+    { input: { ...cancelInput, ...overrides } },
   );
 /** 支出1件で選べる項目のすべて。一覧と詳細で同じ。 */
 const itemFragment = /* GraphQL */ `
@@ -329,6 +362,8 @@ afterEach(() => {
   register.mockReset();
   list.mockReset();
   get.mockReset();
+  correct.mockReset();
+  cancel.mockReset();
 });
 
 describe('Mutation.registerExpense（ADR manual-expense-public-contract §4・§5）', () => {
@@ -430,6 +465,131 @@ describe('Mutation.registerExpense（ADR manual-expense-public-contract §4・§
     );
     expect(register).toHaveBeenCalledOnce();
   });
+});
+
+describe.each([
+  {
+    field: 'correctExpense',
+    request: correcting,
+    change: correct,
+    other: cancel,
+    input: correctInput,
+  },
+  {
+    field: 'cancelExpense',
+    request: cancelling,
+    change: cancel,
+    other: correct,
+    input: cancelInput,
+  },
+])(
+  'Mutation.$field（ADR manual-expense-correction-and-cancellation §5・§6）',
+  ({ field, request, change, other, input: expected }) => {
+    it('認証leaseの操作者と入力だけを渡し、expenseIdだけを返す。招待Rateは予約しない', async () => {
+      change.mockResolvedValue({ expenseId });
+      const { handler, lease, reserve } = setup();
+
+      const response = await handler(request());
+
+      expect(await bodyOf(response)).toStrictEqual({
+        data: { [field]: { expenseId } },
+      });
+      expect(lease).toHaveBeenCalledExactlyOnceWith('activity');
+      expect(change.mock.calls).toStrictEqual([
+        [{ actorSubject: actor.actorSubject, ...expected }],
+      ]);
+      expect(other).not.toHaveBeenCalled();
+      expect(reserve).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['省略', undefined],
+      ['null', null],
+    ])('理由の%sは理由なしとして渡す', async (_label, reason) => {
+      change.mockResolvedValue({ expenseId });
+
+      await setup().handler(request({ reason }));
+
+      expect(change).toHaveBeenCalledOnce();
+      expect(change.mock.calls[0][0].reason ?? null).toBeNull();
+    });
+
+    it.each([
+      ['操作者の申告', { actorSubject: 'someone-else' }],
+      ['版の省略', { expectedVersion: undefined }],
+      ['Intを超える版', { expectedVersion: 2 ** 31 }],
+    ])('%sは実行前にINVALID_REQUESTで拒否する', async (_label, overrides) => {
+      const { handler, lease } = setup();
+
+      await expectPublicError(
+        await handler(request(overrides)),
+        'INVALID_REQUEST',
+        400,
+      );
+      expect(lease).not.toHaveBeenCalled();
+      expect(change).not.toHaveBeenCalled();
+    });
+
+    it('SessionがなければAUTHENTICATION_REQUIRED、CSRFが違えばREQUEST_REJECTEDで、Use Caseを呼ばない', async () => {
+      const { handler } = setup();
+
+      await expectPublicError(
+        await handler(request({}, { origin, 'x-csrf-token': secret(5) })),
+        'AUTHENTICATION_REQUIRED',
+      );
+      await expectPublicError(
+        await handler(
+          request({}, { ...mutationHeaders, 'x-csrf-token': secret(6) }),
+        ),
+        'REQUEST_REJECTED',
+      );
+      expect(change).not.toHaveBeenCalled();
+    });
+
+    it.each<[ChangeManualExpenseApplicationErrorCode, PublicCode]>([
+      ['INVALID_INPUT', 'INVALID_INPUT'],
+      ['NOT_FOUND', 'NOT_FOUND'],
+      ['CONFLICT', 'CONFLICT'],
+      ['OPERATION_MISMATCH', 'OPERATION_MISMATCH'],
+      ['UNAVAILABLE', 'SERVICE_UNAVAILABLE'],
+    ])('%sは%sへ写像する', async (code, publicCode) => {
+      change.mockRejectedValue(new ChangeManualExpenseApplicationError(code));
+
+      await expectPublicError(await setup().handler(request()), publicCode);
+    });
+
+    it('想定外の例外は、公開codeを名乗っていてもSERVICE_UNAVAILABLEにする', async () => {
+      change.mockRejectedValue(
+        Object.assign(new Error('actor-secret 架空の理由'), {
+          code: 'CONFLICT',
+        }),
+      );
+
+      await expectPublicError(
+        await setup().handler(request()),
+        'SERVICE_UNAVAILABLE',
+      );
+    });
+
+    it('変更の後に認証のcommitが失敗したら、結果不明としてexpenseIdを返さない', async () => {
+      change.mockResolvedValue({ expenseId });
+
+      await expectPublicError(
+        await setup({ authCommit: 'fail' }).handler(request()),
+        'SERVICE_UNAVAILABLE',
+      );
+      expect(change).toHaveBeenCalledOnce();
+    });
+  },
+);
+
+it('訂正でIntを超える金額は、実行前にINVALID_REQUESTで拒否する', async () => {
+  await expectPublicError(
+    await setup().handler(correcting({ amount: 2 ** 31 })),
+    'INVALID_REQUEST',
+    400,
+  );
+  expect(correct).not.toHaveBeenCalled();
 });
 
 describe('Query.groupExpenses（ADR manual-expense-public-contract §4・§5）', () => {
@@ -695,6 +855,22 @@ describe('実際のUse Caseとの組合せ', () => {
           },
           { prepare },
         ),
+        changes: new ChangeManualExpenseService<null>(
+          {
+            transact: async (_operation, decide) => {
+              const decision = await decide({
+                query: null,
+                findReplay: () => Promise.resolve({ kind: 'Missing' }),
+                lockExpense: unused,
+              });
+              return decision.kind === 'Rollback'
+                ? { kind: 'Completed', result: decision.result }
+                : unused();
+            },
+          },
+          { prepare },
+          { now: () => new Date('2026-12-27T00:00:00Z') },
+        ),
       },
     };
     return { ...setup({ useCases }), prepare };
@@ -735,6 +911,19 @@ describe('実際のUse Caseとの組合せ', () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['訂正のexpenseIdの形式', correcting({ expenseId: 'expense-1' })],
+    ['訂正の0円', correcting({ amount: 0 })],
+    ['訂正の空の理由', correcting({ reason: '' })],
+    ['取消のoperationIdの形式', cancelling({ operationId: 'operation-1' })],
+    ['取消の0の版', cancelling({ expectedVersion: 0 })],
+  ])('%sの違反は、I/Oの前にINVALID_INPUTになる', async (_label, request) => {
+    const { handler, prepare } = wired();
+
+    await expectPublicError(await handler(request), 'INVALID_INPUT');
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
   it('在籍を確認できなければ、どの操作も同じ形のNOT_FOUNDになる', async () => {
     const { handler, prepare } = wired();
 
@@ -743,9 +932,11 @@ describe('実際のUse Caseとの組合せ', () => {
       listing(),
       listing({ groupId, after: expenseId }),
       detailing(),
+      correcting(),
+      cancelling(),
     ])
       await expectPublicError(await handler(request), 'NOT_FOUND');
-    expect(prepare).toHaveBeenCalledTimes(4);
+    expect(prepare).toHaveBeenCalledTimes(6);
   });
 });
 
@@ -753,19 +944,26 @@ describe('Expense Recordingの能力が未注入の構成', () => {
   it('どの操作も、認証leaseを開かずSERVICE_UNAVAILABLEにする', async () => {
     const { handler, lease } = setup({ useCases: null });
 
-    for (const request of [registering(), listing(), detailing()])
+    for (const request of [
+      registering(),
+      listing(),
+      detailing(),
+      correcting(),
+      cancelling(),
+    ])
       await expectPublicError(await handler(request), 'SERVICE_UNAVAILABLE');
     expect(lease).not.toHaveBeenCalled();
   });
 
-  it('詳細の組だけが未注入なら、その組だけを封鎖し、登録と一覧は動く', async () => {
+  it('詳細・訂正・取消の組だけが未注入なら、その組だけを封鎖し、登録と一覧は動く', async () => {
     register.mockResolvedValue({ expenseId });
     list.mockResolvedValue({ items: [], hasMore: false });
     const { handler, lease } = setup({
       useCases: { ...stubs, revisions: undefined },
     });
 
-    await expectPublicError(await handler(detailing()), 'SERVICE_UNAVAILABLE');
+    for (const request of [detailing(), correcting(), cancelling()])
+      await expectPublicError(await handler(request), 'SERVICE_UNAVAILABLE');
     expect(lease).not.toHaveBeenCalled();
     for (const request of [registering(), listing()])
       expect(await bodyOf(await handler(request))).toHaveProperty('data');

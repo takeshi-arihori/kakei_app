@@ -28,6 +28,19 @@ export type ApiStatus = {
   status: Scalars['String']['output'];
 };
 
+export type CancelExpenseInput = {
+  expectedVersion: Scalars['Int']['input'];
+  expenseId: Scalars['ID']['input'];
+  groupId: Scalars['ID']['input'];
+  operationId: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type CancelExpenseResult = {
+  __typename?: 'CancelExpenseResult';
+  expenseId: Scalars['ID']['output'];
+};
+
 export type CancelInvitationInput = {
   expectedVersion: Scalars['Int']['input'];
   groupId: Scalars['ID']['input'];
@@ -39,6 +52,24 @@ export type CancelInvitationResult = {
   __typename?: 'CancelInvitationResult';
   groupId: Scalars['ID']['output'];
   invitationId: Scalars['ID']['output'];
+};
+
+export type CorrectExpenseInput = {
+  allocations: Array<ExpenseAllocationInput>;
+  amount: Scalars['Int']['input'];
+  description?: InputMaybe<Scalars['String']['input']>;
+  expectedVersion: Scalars['Int']['input'];
+  expenseId: Scalars['ID']['input'];
+  groupId: Scalars['ID']['input'];
+  occurredOn: Scalars['String']['input'];
+  operationId: Scalars['ID']['input'];
+  payerParticipantId: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type CorrectExpenseResult = {
+  __typename?: 'CorrectExpenseResult';
+  expenseId: Scalars['ID']['output'];
 };
 
 export type CreateGroupInput = {
@@ -191,7 +222,9 @@ export type IssueRecipientCodeResult = {
 export type Mutation = {
   __typename?: 'Mutation';
   acceptInvitation: AcceptInvitationResult;
+  cancelExpense: CancelExpenseResult;
   cancelInvitation: CancelInvitationResult;
+  correctExpense: CorrectExpenseResult;
   createGroup: CreateGroupResult;
   createInvitationFromRecipientCode: CreateInvitationFromRecipientCodeResult;
   issueRecipientCode: IssueRecipientCodeResult;
@@ -205,8 +238,18 @@ export type MutationAcceptInvitationArgs = {
 };
 
 
+export type MutationCancelExpenseArgs = {
+  input: CancelExpenseInput;
+};
+
+
 export type MutationCancelInvitationArgs = {
   input: CancelInvitationInput;
+};
+
+
+export type MutationCorrectExpenseArgs = {
+  input: CorrectExpenseInput;
 };
 
 
@@ -412,8 +455,12 @@ export type ResolversTypes = {
   AcceptInvitationResult: ResolverTypeWrapper<AcceptInvitationResult>;
   ApiStatus: ResolverTypeWrapper<ApiStatus>;
   Boolean: ResolverTypeWrapper<Scalars['Boolean']['output']>;
+  CancelExpenseInput: CancelExpenseInput;
+  CancelExpenseResult: ResolverTypeWrapper<CancelExpenseResult>;
   CancelInvitationInput: CancelInvitationInput;
   CancelInvitationResult: ResolverTypeWrapper<CancelInvitationResult>;
+  CorrectExpenseInput: CorrectExpenseInput;
+  CorrectExpenseResult: ResolverTypeWrapper<CorrectExpenseResult>;
   CreateGroupInput: CreateGroupInput;
   CreateGroupResult: ResolverTypeWrapper<CreateGroupResult>;
   CreateInvitationFromRecipientCodeInput: CreateInvitationFromRecipientCodeInput;
@@ -458,8 +505,12 @@ export type ResolversParentTypes = {
   AcceptInvitationResult: AcceptInvitationResult;
   ApiStatus: ApiStatus;
   Boolean: Scalars['Boolean']['output'];
+  CancelExpenseInput: CancelExpenseInput;
+  CancelExpenseResult: CancelExpenseResult;
   CancelInvitationInput: CancelInvitationInput;
   CancelInvitationResult: CancelInvitationResult;
+  CorrectExpenseInput: CorrectExpenseInput;
+  CorrectExpenseResult: CorrectExpenseResult;
   CreateGroupInput: CreateGroupInput;
   CreateGroupResult: CreateGroupResult;
   CreateInvitationFromRecipientCodeInput: CreateInvitationFromRecipientCodeInput;
@@ -500,9 +551,17 @@ export type ApiStatusResolvers<ContextType = any, ParentType extends ResolversPa
   status?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 };
 
+export type CancelExpenseResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CancelExpenseResult'] = ResolversParentTypes['CancelExpenseResult']> = {
+  expenseId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
 export type CancelInvitationResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CancelInvitationResult'] = ResolversParentTypes['CancelInvitationResult']> = {
   groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   invitationId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
+export type CorrectExpenseResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CorrectExpenseResult'] = ResolversParentTypes['CorrectExpenseResult']> = {
+  expenseId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
 export type CreateGroupResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CreateGroupResult'] = ResolversParentTypes['CreateGroupResult']> = {
@@ -602,7 +661,9 @@ export type IssueRecipientCodeResultResolvers<ContextType = any, ParentType exte
 
 export type MutationResolvers<ContextType = any, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
   acceptInvitation?: Resolver<ResolversTypes['AcceptInvitationResult'], ParentType, ContextType, RequireFields<MutationAcceptInvitationArgs, 'input'>>;
+  cancelExpense?: Resolver<ResolversTypes['CancelExpenseResult'], ParentType, ContextType, RequireFields<MutationCancelExpenseArgs, 'input'>>;
   cancelInvitation?: Resolver<ResolversTypes['CancelInvitationResult'], ParentType, ContextType, RequireFields<MutationCancelInvitationArgs, 'input'>>;
+  correctExpense?: Resolver<ResolversTypes['CorrectExpenseResult'], ParentType, ContextType, RequireFields<MutationCorrectExpenseArgs, 'input'>>;
   createGroup?: Resolver<ResolversTypes['CreateGroupResult'], ParentType, ContextType, RequireFields<MutationCreateGroupArgs, 'input'>>;
   createInvitationFromRecipientCode?: Resolver<ResolversTypes['CreateInvitationFromRecipientCodeResult'], ParentType, ContextType, RequireFields<MutationCreateInvitationFromRecipientCodeArgs, 'input'>>;
   issueRecipientCode?: Resolver<ResolversTypes['IssueRecipientCodeResult'], ParentType, ContextType>;
@@ -667,7 +728,9 @@ export type RevokeRecipientCodeResultResolvers<ContextType = any, ParentType ext
 export type Resolvers<ContextType = any> = {
   AcceptInvitationResult?: AcceptInvitationResultResolvers<ContextType>;
   ApiStatus?: ApiStatusResolvers<ContextType>;
+  CancelExpenseResult?: CancelExpenseResultResolvers<ContextType>;
   CancelInvitationResult?: CancelInvitationResultResolvers<ContextType>;
+  CorrectExpenseResult?: CorrectExpenseResultResolvers<ContextType>;
   CreateGroupResult?: CreateGroupResultResolvers<ContextType>;
   CreateInvitationFromRecipientCodeResult?: CreateInvitationFromRecipientCodeResultResolvers<ContextType>;
   ExpenseAllocation?: ExpenseAllocationResolvers<ContextType>;
