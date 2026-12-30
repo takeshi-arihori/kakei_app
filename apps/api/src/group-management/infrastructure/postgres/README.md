@@ -144,7 +144,7 @@ Unitは旧byte互換、新形式/未知field/版/用途/結果binding、Audit独
 
 索引行が残るのに操作者が閲覧の対象者でなければ、固定の種別`ExpenseMembershipDeniedIndexHit`と`groupId`だけを通知し、`NotAvailable`を返す。Closing中のActive参加者は索引に載るのが正しいので、登録と変更を断っても通知しない。通知はTransactionとLockの中で待つので、通知先は短時間で終えること。通知先の失敗は障害にする。通知先の接続は#389のCompositionが行う。
 
-`test/expense-membership-confirmation.integration.spec.ts`は実PostgreSQLで、状態ごとの4用途の結果と復号の有無、missがLockを待たないこと、2接続での競合（先に確定した退出・削除・Closing開始・参加者の増加・Owner移譲の反映、確認の後の退出・Closing開始・Owner移譲が呼出し側のcommitまで待つこと、確認どうしが並行すること）、SELECTだけを発行しTransactionとLockを呼出し側に残すこと、索引の不整合の通知、各障害を検証する。支出の保存と合わせた原子性は、登録を#385で検証した。変更は#430で検証する。`expense-membership-confirmation.spec.ts`は準備の失敗、照会の順序、段階ごとの障害と例外の内容を検証する。
+`test/expense-membership-confirmation.integration.spec.ts`は実PostgreSQLで、状態ごとの4用途の結果と復号の有無、missがLockを待たないこと、2接続での競合（先に確定した退出・削除・Closing開始・参加者の増加・Owner移譲の反映、確認の後の退出・Closing開始・Owner移譲が呼出し側のcommitまで待つこと、確認どうしが並行すること）、SELECTだけを発行しTransactionとLockを呼出し側に残すこと、索引の不整合の通知、各障害を検証する。支出の保存と合わせた原子性は、登録を#385、変更を#430で検証した。`expense-membership-confirmation.spec.ts`は準備の失敗、照会の順序、段階ごとの障害と例外の内容を検証する。
 
 
 ## 新規計画受付の契約Trace（#242）
