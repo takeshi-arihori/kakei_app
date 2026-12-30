@@ -25,11 +25,14 @@ export type ListGroupExpensesQuery = Readonly<{
   after?: string | null;
 }>;
 
-/** 支出に保存した、登録時の参加者。現在の在籍は表さない。 */
+/**
+ * 支出に保存した、ある時点の参加者。実支払者と割合では登録した時点、履歴の操作者では操作した時点を
+ * 表す。現在の在籍は表さない。
+ */
 export type GroupExpenseParticipant = Readonly<{
   /** 再参加で再利用しないParticipant参照。 */
   participantId: string;
-  /** 登録時の参加順。「参加者N」の番号になる。 */
+  /** その時点の参加順。「参加者N」の番号になる。 */
   joinOrder: number;
 }>;
 
