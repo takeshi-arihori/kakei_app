@@ -51,9 +51,9 @@ export type ExpenseRegistrationReplay =
       kind: 'Mismatch';
     }>;
 
-/** 支出と一緒に暗号化して保存する登録事実。 */
+/** 支出と一緒に暗号化して保存する登録事実。訂正・取消の後も、登録時刻は変えずに持つ。 */
 export type ExpenseRegistration = Readonly<{
-  /** 登録時の参加者・割合・負担額・登録者を固定した版1の支出。 */
+  /** 登録時の参加者・割合・負担額・登録者を固定した支出。登録では版1。 */
   expense: GroupExpense;
   /**
    * 在籍確認のLockの後に決めたUTCの登録時刻（ISO 8601、ミリ秒）。公開するのは暗号化した値だけで、
