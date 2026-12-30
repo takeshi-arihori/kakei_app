@@ -87,3 +87,5 @@
 ## Implementation
 
 [#389](https://github.com/takeshi-arihori/kakei_app/issues/389)（このADRを同梱）: Decision 1〜3と実装の具体化の全部。HTTP経由の実PG17の検証は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)、鍵Providerは[`expense-recording-development-keys.spec.ts`](../../apps/api/dev/expense-recording-development-keys.spec.ts)、隔離は`architecture-dependencies.spec.ts`で確かめる。
+
+[#433](https://github.com/takeshi-arihori/kakei_app/issues/433): 訂正・取消・詳細の接続（Decision 3の範囲内）とMigration 0016の適用（Amended By）。固定Codeへ`EXPENSE_CHANGE_UNAVAILABLE`（訂正・取消の障害、または結果不明）と`EXPENSE_DETAIL_UNAVAILABLE`（1件の詳細の障害）を足した。検証は同じ結合Test。

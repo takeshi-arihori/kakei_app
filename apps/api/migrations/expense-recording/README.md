@@ -31,7 +31,9 @@ Expense Recordingの保存構造の正本。番号は、[Group Management](../gr
 - 既存の行は書き換えず、平文の列も増やさない。ただし、支出ごとの行数から、変更の回数が分かる（ADRで受け入れた残Risk）。
 - 訂正・取消のlocatorは、登録と同じ入力と鍵で作る。そのため、登録に使った`operationId`とも衝突する。fingerprintは、種別と支出IDを含めて登録と区別する（[`expense-operation-digest.ts`](../../src/expense-recording/infrastructure/expense-operation-digest.ts)）。
 
-1つの支出に登録の記録が2件できることは、DBでは防がない。登録は新しい支出のIDで行と記録を一緒に保存し、訂正・取消のAdapter（[`postgres-expense-change-store.ts`](../../src/expense-recording/infrastructure/postgres/postgres-expense-change-store.ts)、#430）は、固定した行を直前の版の一致を条件に更新してから記録を足す。このAdapterはまだどこにも接続していない。使い捨て開発DBへの適用は#433で行う。
+1つの支出に登録の記録が2件できることは、DBでは防がない。登録は新しい支出のIDで行と記録を一緒に保存し、訂正・取消のAdapter（[`postgres-expense-change-store.ts`](../../src/expense-recording/infrastructure/postgres/postgres-expense-change-store.ts)、#430）は、固定した行を直前の版の一致を条件に更新してから記録を足す。
+
+使い捨て開発DBには、`db:auth-dev:migrate`が適用する（#433）。0015まで適用済みで支出が残るDBにも、行を変えずに適用できる。
 
 ## Rollback
 

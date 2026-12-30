@@ -266,8 +266,8 @@ Knowledge Stateは次の3値だけを使う。
 - Concurrency / Retry: 同じ版への操作は、先に確定した1件だけが成立する。`CONFLICT`では最新を読み直す。結果不明の再試行は、入力を変えず同じ`operationId`で送る。版の照合で二重に適用されないので、やめて最新を確認してもよい（ADR §5）
 - Compatibility: 精算を公開する前に、精算中の支出を変更できない条件を足す（ADR §9の必須条件）。Field名・型の変更はSDL変更としてReviewする
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
-- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`change-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.ts)。能力は`createApp`の`expenseRecording.revisions`へ、取消・詳細と1組で注入する。まだどのCompositionも注入せず、封鎖している（接続は#433）
-- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）。Use Caseは[`change-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.spec.ts)。HTTP経由の実PG17は#433
+- Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`change-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.ts)。能力は`createApp`の`expenseRecording.revisions`へ、取消・詳細と1組で注入する。注入するのは開発Compositionだけ（#433）で、通常mainは未注入で封鎖する
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）。Use Caseは[`change-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#433）
 
 ## Mutation.cancelExpense
 
@@ -285,7 +285,7 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: `Mutation.correctExpense`と同じ。取消の取消は作らない
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`change-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.ts)。注入は`Mutation.correctExpense`と同じ
-- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`change-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.spec.ts)
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`change-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.spec.ts)。HTTP経由の実PG17は`Mutation.correctExpense`と同じ
 
 ## Query.groupExpense
 
@@ -303,7 +303,7 @@ Knowledge Stateは次の3値だけを使う。
 - Compatibility: Field名・型の変更はSDL変更としてReviewする。復号する支出は1件、履歴は最大52版、選択の深さは上限と同じ5なので、Cost分析は不要とした（ADR §6）
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`get-group-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.ts)。注入は`Mutation.correctExpense`と同じ
-- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）。Use Caseは[`get-group-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.spec.ts)。HTTP経由の実PG17は#433
+- Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）。Use Caseは[`get-group-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#433）
 
 ## 入口制限
 
