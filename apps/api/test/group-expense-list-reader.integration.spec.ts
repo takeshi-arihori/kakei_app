@@ -13,15 +13,28 @@ import {
   it,
 } from 'vitest';
 
+import type { ExpenseDetailViewingMembershipPort } from '../src/expense-recording/application/expense-detail-viewing-membership-port.js';
 import type { ExpenseViewingMembershipPort } from '../src/expense-recording/application/expense-viewing-membership-port.js';
+import {
+  GetGroupExpenseApplicationError,
+  GetGroupExpenseService,
+} from '../src/expense-recording/application/use-cases/get-group-expense.js';
 import {
   ListGroupExpensesApplicationError,
   ListGroupExpensesService,
   type GroupExpenseList,
 } from '../src/expense-recording/application/use-cases/list-group-expenses.js';
 import { GroupExpense } from '../src/expense-recording/domain/group-expense.js';
-import { sealExpenseRecord } from '../src/expense-recording/infrastructure/expense-record-protection.js';
+import {
+  sealExpenseRecord,
+  sealRevisedExpenseRecord,
+  type ProtectedExpenseRecord,
+} from '../src/expense-recording/infrastructure/expense-record-protection.js';
 import type { ExpenseSqlQuery } from '../src/expense-recording/infrastructure/postgres/expense-viewing-transaction.js';
+import {
+  PostgresGroupExpenseDetailReader,
+  type GroupExpenseDetailUnavailableSignal,
+} from '../src/expense-recording/infrastructure/postgres/postgres-group-expense-detail-reader.js';
 import {
   PostgresGroupExpenseListReader,
   type GroupExpenseListUnavailableSignal,
@@ -37,7 +50,10 @@ import {
   UtcInstant,
   type GroupCloseContext,
 } from '../src/group-management/domain/group.js';
-import { PostgresExpenseViewingMembership } from '../src/group-management/infrastructure/postgres/expense-membership-confirmation.js';
+import {
+  PostgresExpenseDetailViewingMembership,
+  PostgresExpenseViewingMembership,
+} from '../src/group-management/infrastructure/postgres/expense-membership-confirmation.js';
 import { PostgresGroupStateWriter } from '../src/group-management/infrastructure/postgres/group-state-writer.js';
 import { applySqlMigrations } from '../src/group-management/infrastructure/postgres/sql-migration.js';
 import {
@@ -152,7 +168,7 @@ const newestFirst = (list: readonly Seed[]): string[] =>
 const idsOf = (list: GroupExpenseList) =>
   list.items.map(({ expenseId }) => expenseId);
 
-describe('Groupの支出一覧の読取（#386）', () => {
+describe('Groupの支出の一覧（#386）と1件の詳細（#431）の読取', () => {
   const admin = new Pool({ connectionString: TEST_DATABASE_URL });
   let sequence = 0;
   let schemaName = '';
@@ -163,9 +179,12 @@ describe('Groupの支出一覧の読取（#386）', () => {
   // Expense RecordingのPortとしてそのまま使えることを、型検査と実行の両方で確かめる。
   let membership: ExpenseViewingMembershipPort<ExpenseSqlQuery>;
   let service: ListGroupExpensesService<ExpenseSqlQuery>;
+  let detailMembership: ExpenseDetailViewingMembershipPort<ExpenseSqlQuery>;
   /** 読取の間に起きたことの順序。SQLは先頭の語と対象の表で表す。 */
   let events: string[] = [];
-  let signals: GroupExpenseListUnavailableSignal[] = [];
+  let signals: (
+    GroupExpenseListUnavailableSignal | GroupExpenseDetailUnavailableSignal
+  )[] = [];
   let groupKeyLost = false;
   let notificationFails = false;
   /** SQLを実行する前に失敗させる。 */
@@ -251,14 +270,16 @@ describe('Groupの支出一覧の読取（#386）', () => {
     },
   };
 
-  const reader = new PostgresGroupExpenseListReader({
+  const readerOptions = {
     pool: observedPool,
     codec: expenseCodec,
-    onUnavailable: (signal) => {
+    onUnavailable: (signal: (typeof signals)[number]) => {
       signals.push(signal);
       if (notificationFails) throw new Error('notification failure');
     },
-  });
+  };
+  const reader = new PostgresGroupExpenseListReader(readerOptions);
+  const detailReader = new PostgresGroupExpenseDetailReader(readerOptions);
 
   beforeAll(async () => {
     await admin.query('SELECT 1');
@@ -296,14 +317,18 @@ describe('Groupの支出一覧の読取（#386）', () => {
       now: () => new Date('2026-12-02T00:00:00.000Z'),
       nextRecordId: () => uuid((recordId += 1)),
     });
-    membership = new PostgresExpenseViewingMembership({
+    const membershipDependencies = {
       codec: groupCodec,
       encodeAad: encodeCanonicalAad,
       accessIndexDigests: accessDigests,
       onDeniedIndexHit: () => {
         throw new Error('unexpected denied index hit');
       },
-    });
+    };
+    membership = new PostgresExpenseViewingMembership(membershipDependencies);
+    detailMembership = new PostgresExpenseDetailViewingMembership(
+      membershipDependencies,
+    );
     service = new ListGroupExpensesService(reader, membership);
     signals = [];
     groupKeyLost = false;
@@ -364,47 +389,91 @@ describe('Groupの支出一覧の読取（#386）', () => {
     }
   };
 
+  const insert = (record: ProtectedExpenseRecord) =>
+    pool.query(
+      `INSERT INTO expense_aggregate_record (
+         expense_id, group_id, aggregate_version, envelope_version,
+         algorithm_id, schema_version, key_version, ciphertext, nonce,
+         authentication_tag, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        record.expenseId,
+        record.groupId,
+        record.aggregateVersion,
+        record.envelopeVersion,
+        record.algorithmId,
+        record.schemaVersion,
+        record.keyVersion,
+        record.ciphertext,
+        record.nonce,
+        record.authenticationTag,
+        record.createdAt,
+      ],
+    );
+
   /** 参加者は現在のGroupと無関係な登録時の値にし、保存した値から作ることを確かめる。 */
-  const saveExpenses = async (list: readonly Seed[]) => {
-    for (const { n, registeredAt, group } of list) {
-      const record = await sealExpenseRecord(expenseCodec, {
-        expense: GroupExpense.register({
-          id: expenseIdOf(n),
-          groupId: group ?? groupId.value,
-          sourceOwnerSubject: owner.value,
-          occurredOn: '2026-11-30',
-          amount: 1_000 + n,
-          description: `test-description-${n}`,
-          payerParticipantId: uuid(24),
-          participants: [
-            { participantId: uuid(24), joinOrder: 4, percentage: 70 },
-            { participantId: uuid(21), joinOrder: 1, percentage: 30 },
-          ],
+  const expenseOf = ({ n, group }: Seed, registrant = owner) =>
+    GroupExpense.register({
+      id: expenseIdOf(n),
+      groupId: group ?? groupId.value,
+      sourceOwnerSubject: registrant.value,
+      occurredOn: '2026-11-30',
+      amount: 1_000 + n,
+      description: `test-description-${n}`,
+      payerParticipantId: uuid(24),
+      participants: [
+        { participantId: uuid(24), joinOrder: 4, percentage: 70 },
+        { participantId: uuid(21), joinOrder: 1, percentage: 30 },
+      ],
+    });
+
+  const saveExpenses = async (list: readonly Seed[], registrant = owner) => {
+    for (const seed of list) {
+      await insert(
+        await sealExpenseRecord(expenseCodec, {
+          expense: expenseOf(seed, registrant),
+          registeredAt: seed.registeredAt,
         }),
-        registeredAt,
-      });
-      await pool.query(
-        `INSERT INTO expense_aggregate_record (
-           expense_id, group_id, aggregate_version, envelope_version,
-           algorithm_id, schema_version, key_version, ciphertext, nonce,
-           authentication_tag, created_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          record.expenseId,
-          record.groupId,
-          record.aggregateVersion,
-          record.envelopeVersion,
-          record.algorithmId,
-          record.schemaVersion,
-          record.keyVersion,
-          record.ciphertext,
-          record.nonce,
-          record.authenticationTag,
-          record.createdAt,
-        ],
       );
     }
   };
+
+  const change = (expense: GroupExpense, day: number) => ({
+    actor: {
+      subject: owner.value,
+      participantId: uuid(11),
+      joinOrder: 1,
+      isCurrentOwner: true,
+    },
+    at: new Date(Date.UTC(2026, 11, day)),
+    expectedVersion: expense.version,
+    reason: `test-reason-${expense.version}`,
+  });
+  const corrected = (expense: GroupExpense) =>
+    expense.correctBeforeSettlement({
+      ...change(expense, 2),
+      occurredOn: '2026-11-29',
+      amount: 5_000,
+      description: null,
+      payerParticipantId: uuid(21),
+      percentages: [
+        { participantId: uuid(21), percentage: 50 },
+        { participantId: uuid(24), percentage: 50 },
+      ],
+    });
+  const cancelled = (expense: GroupExpense) =>
+    expense.cancelBeforeSettlement(change(expense, 3));
+  /** 保存Adapter（#430）を使わず、変更後の行を直接保存する。 */
+  const saveRevised = async (
+    seed: Seed,
+    revise: (expense: GroupExpense) => GroupExpense,
+  ) =>
+    insert(
+      await sealRevisedExpenseRecord(expenseCodec, {
+        expense: revise(expenseOf(seed)),
+        registeredAt: seed.registeredAt,
+      }),
+    );
 
   const list = (after?: string, actor = me) => {
     events = [];
@@ -508,10 +577,37 @@ describe('Groupの支出一覧の読取（#386）', () => {
                 burden: 701,
               },
             ],
+            status: 'Registered',
+            isCorrected: false,
           },
         ],
         hasMore: false,
       });
+    });
+
+    it('訂正・取消した支出は、登録順の位置のまま、現在の内容と状態を返す', async () => {
+      await saveGroups(joined);
+      await saveExpenses([seedAt(1, 1), seedAt(4, 4)]);
+      await saveRevised(seedAt(2, 2), corrected);
+      await saveRevised(seedAt(3, 3), (expense) =>
+        cancelled(corrected(expense)),
+      );
+
+      const { items } = await list();
+
+      expect(
+        items.map(({ expenseId, amount, status, isCorrected }) => [
+          expenseId,
+          amount,
+          status,
+          isCorrected,
+        ]),
+      ).toEqual([
+        [expenseIdOf(4), 1_004, 'Registered', false],
+        [expenseIdOf(3), 5_000, 'Cancelled', true],
+        [expenseIdOf(2), 5_000, 'Registered', true],
+        [expenseIdOf(1), 1_001, 'Registered', false],
+      ]);
     });
 
     it('別のGroupの支出も存在しない支出も、同じINVALID_INPUTにして何も復号しない', async () => {
@@ -864,6 +960,190 @@ describe('Groupの支出一覧の読取（#386）', () => {
       events = [];
       await expect(kept?.query('SELECT 1')).rejects.toThrow();
       expect(events).toEqual([]);
+    });
+  });
+
+  describe('1件の詳細（#431）', () => {
+    const get = (n = 1, actor = me) => {
+      events = [];
+      return new GetGroupExpenseService(detailReader, detailMembership).get({
+        actorSubject: actor.value,
+        groupId: groupId.value,
+        expenseId: expenseIdOf(n),
+      });
+    };
+    const detailFailureOf = async (promise: Promise<unknown>) => {
+      const error = await promise.then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      expect(error).toBeInstanceOf(GetGroupExpenseApplicationError);
+      return error as GetGroupExpenseApplicationError;
+    };
+
+    it('保存した行から、現在の内容と全履歴を返し、安定識別子を含めない', async () => {
+      await saveGroups(joined);
+      await saveRevised(seedAt(1, 1), (expense) =>
+        cancelled(corrected(expense)),
+      );
+
+      const detail = await get();
+
+      expect(detail).toMatchObject({
+        expense: {
+          expenseId: expenseIdOf(1),
+          registeredAt: '2026-12-01T00:00:01.000Z',
+          occurredOn: '2026-11-29',
+          amount: 5_000,
+          status: 'Cancelled',
+          isCorrected: true,
+        },
+        version: 3,
+        revisions: [
+          {
+            version: 1,
+            kind: 'Registered',
+            at: '2026-12-01T00:00:01.000Z',
+            actor: null,
+            reason: null,
+            occurredOn: '2026-11-30',
+            amount: 1_001,
+            description: 'test-description-1',
+            payer: { participantId: uuid(24), joinOrder: 4 },
+          },
+          {
+            version: 2,
+            kind: 'Corrected',
+            at: '2026-12-02T00:00:00.000Z',
+            actor: { participantId: uuid(11), joinOrder: 1 },
+            reason: 'test-reason-1',
+            occurredOn: '2026-11-29',
+            amount: 5_000,
+            description: null,
+            payer: { participantId: uuid(21), joinOrder: 1 },
+          },
+          {
+            version: 3,
+            kind: 'Cancelled',
+            at: '2026-12-03T00:00:00.000Z',
+            reason: 'test-reason-2',
+            amount: 5_000,
+          },
+        ],
+      });
+      expect(JSON.stringify(detail)).not.toContain(owner.value);
+    });
+
+    it.each<[string, Group[], ActorSubject, ActorSubject, boolean]>([
+      ['Active参加者の登録者', [joined], me, me, true],
+      ['登録者でない現在のOwner', [joined], me, owner, true],
+      ['登録者でもOwnerでもない参加者', [joined], owner, me, false],
+      ['Closing中の登録者', [joined, closing], me, me, false],
+      ['Closing中のOwner', [joined, closing], me, owner, false],
+      ['ArchivedのownerAtArchive', [joined, archived], owner, owner, false],
+    ])(
+      '%sは詳細を見られ、訂正・取消の可否が付く',
+      async (_, groups, registrant, actor, allowed) => {
+        await saveGroups(...groups);
+        await saveExpenses([seedAt(1, 1)], registrant);
+
+        await expect(get(1, actor)).resolves.toMatchObject({
+          version: 1,
+          viewerCanCorrect: allowed,
+          viewerCanCancel: allowed,
+        });
+      },
+    );
+
+    it.each<[string, Group[], ActorSubject]>([
+      ['不在のGroup', [], me],
+      ['参加していない人', [alone], me],
+      ['招待中の人', [joined], other],
+      ['退出した登録者', [joined, left], me],
+      ['Archivedの元参加者', [joined, archived], me],
+    ])(
+      '%sには、支出の有無によらず同じNOT_FOUNDを返し、支出の表を読まない',
+      async (_, groups, actor) => {
+        await saveGroups(...groups);
+        await saveExpenses([seedAt(1, 1)], actor);
+
+        const failures = [];
+        for (const n of [1, 99]) {
+          failures.push(await detailFailureOf(get(n, actor)));
+          expect(events).not.toContain('expense');
+          expect(events).not.toContain('decrypt');
+        }
+
+        expect(failures[0]?.code).toBe('NOT_FOUND');
+        expect(failures[1]).toEqual(failures[0]);
+        expect(signals).toEqual([]);
+      },
+    );
+
+    it('別のGroupの支出も存在しない支出も、閲覧できない場合と同じNOT_FOUNDにして復号しない', async () => {
+      await saveGroups(joined);
+      await saveExpenses([{ ...seedAt(2, 2), group: anotherGroupId }]);
+
+      const foreign = await detailFailureOf(get(2));
+      expect(events).not.toContain('decrypt');
+      const missing = await detailFailureOf(get(99));
+      const denied = await detailFailureOf(get(2, other));
+
+      expect(foreign.code).toBe('NOT_FOUND');
+      expect(missing).toEqual(foreign);
+      expect(denied).toEqual(foreign);
+      expect(signals).toEqual([]);
+    });
+
+    it('在籍確認、支出の読取、commit、接続の返却の後に、1件だけ復号する', async () => {
+      await saveGroups(joined);
+      await saveExpenses(seeds(3));
+
+      await get();
+
+      expect(events).toEqual([
+        'digest',
+        'connect',
+        'BEGIN ISOLATION LEVEL READ COMMITTED',
+        ...Array<string>(4).fill('group'),
+        'expense',
+        'COMMIT',
+        'release',
+        'decrypt',
+      ]);
+    });
+
+    it.each<[string, () => void]>([
+      ['在籍確認', () => (groupKeyLost = true)],
+      ['支出の読取', () => (failBefore = (sql) => /expense_/.test(sql))],
+      ['commit', () => (failBefore = (sql) => sql === 'COMMIT')],
+    ])('%sの障害は、1回だけ通知してUNAVAILABLEにする', async (_, breakRead) => {
+      await saveGroups(joined);
+      await saveExpenses([seedAt(1, 1)]);
+      breakRead();
+
+      const failure = await detailFailureOf(get());
+
+      expect(failure.code).toBe('UNAVAILABLE');
+      expect(failure.cause).toBeUndefined();
+      expect(events.slice(-2)).toEqual(['ROLLBACK', 'release']);
+      expect(signals).toEqual([{ kind: 'ExpenseDetailReadUnavailable' }]);
+    });
+
+    it('復号できない支出は、通知の失敗によらず、1回だけ通知してUNAVAILABLEにする', async () => {
+      await saveGroups(joined);
+      await saveRevised(seedAt(1, 1), corrected);
+      const tampered = await pool.query(
+        'UPDATE expense_aggregate_record SET aggregate_version = 3',
+      );
+      expect(tampered.rowCount).toBe(1);
+
+      for (const fails of [false, true]) {
+        notificationFails = fails;
+        signals = [];
+        expect((await detailFailureOf(get())).code).toBe('UNAVAILABLE');
+        expect(signals).toEqual([{ kind: 'ExpenseRecordUnavailable' }]);
+      }
     });
   });
 });

@@ -15,6 +15,14 @@ export type PreSettlementRevisionActor = {
   readonly isCurrentOwner: boolean;
 };
 
+/** 精算前の支出に、ある人ができる操作。版・理由・内容の条件は含まない。 */
+export type PreSettlementOptions = {
+  /** 訂正できるか。上限に達した支出では`false`。 */
+  readonly canCorrect: boolean;
+  /** 取り消せるか。 */
+  readonly canCancel: boolean;
+};
+
 /** 精算前の取消。手入力の支出で、まだ精算の対象でないことはApplicationが保証する。 */
 export type CancelExpenseBeforeSettlement = {
   /** 操作者が見ていた支出の版。 */

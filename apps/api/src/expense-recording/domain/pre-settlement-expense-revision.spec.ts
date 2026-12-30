@@ -688,3 +688,34 @@ describe('PR-INV-2: 既存の操作との関係', () => {
       expectRejected(operation, 'EXPENSE_NOT_CORRECTABLE');
   });
 });
+
+describe('preSettlementOptionsFor: できる操作の判定', () => {
+  const options = (expense: GroupExpense, actor: typeof source) =>
+    expense.preSettlementOptionsFor(actor);
+  const both = { canCorrect: true, canCancel: true };
+  const neither = { canCorrect: false, canCancel: false };
+
+  it('登録者と現在のOwnerだけに、訂正と取消を許す', () => {
+    const expense = registered();
+    const participant = { ...source, subject: 'other' };
+
+    expect(options(expense, source)).toEqual(both);
+    expect(options(expense, owner)).toEqual(both);
+    expect(options(expense, participant)).toEqual(neither);
+  });
+
+  it('訂正は50回で止まり、取消は残る', () => {
+    expect(options(correctedTimes(49), source)).toEqual(both);
+    expect(options(correctedTimes(50), source)).toEqual({
+      canCorrect: false,
+      canCancel: true,
+    });
+  });
+
+  it.each([
+    ['取消済み', () => registered().cancelBeforeSettlement(cancellation())],
+    ['精算による訂正がある', () => afterRejection(registered())],
+  ])('%s支出は、Ownerにも許さない', (_, create) => {
+    expect(options(create(), owner)).toEqual(neither);
+  });
+});

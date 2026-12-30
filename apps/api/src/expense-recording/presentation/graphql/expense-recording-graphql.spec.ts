@@ -161,9 +161,14 @@ const listing = (
     variables,
   );
 
-const item = (
-  overrides: Partial<GroupExpenseListItem> = {},
-): GroupExpenseListItem => {
+/** 公開している項目。状態の項目は、公開するまで応答へ出さない（#432）。 */
+type PublicItem = Omit<GroupExpenseListItem, 'status' | 'isCorrected'>;
+const listed = (publicItem: PublicItem): GroupExpenseListItem => ({
+  ...publicItem,
+  status: 'Cancelled',
+  isCorrected: true,
+});
+const item = (overrides: Partial<PublicItem> = {}): PublicItem => {
   const first = { participantId: 'participant-b', joinOrder: 1 };
   const second = { participantId: 'participant-a', joinOrder: 3 };
   return {
@@ -327,8 +332,11 @@ describe('Query.groupExpenses（ADR manual-expense-public-contract §4・§5）'
       amount: 2 ** 31 - 1,
     });
     // Use Caseの値に余分な項目が付いても、公開しない。
-    const extra = { ...item(), sourceOwnerSubject: 'actor-registrant' };
-    list.mockResolvedValue({ items: [extra, other], hasMore: true });
+    const extra = {
+      ...listed(item()),
+      sourceOwnerSubject: 'actor-registrant',
+    };
+    list.mockResolvedValue({ items: [extra, listed(other)], hasMore: true });
     const { handler, lease, reserve } = setup();
 
     const response = await handler(listing({ groupId, after: expenseId }));
@@ -406,7 +414,7 @@ describe('Query.groupExpenses（ADR manual-expense-public-contract §4・§5）'
 
   it('Intで表せない金額が1件でもあれば、値を出さず一覧全体を失敗にする', async () => {
     list.mockResolvedValue({
-      items: [item(), item({ amount: 2 ** 31 })],
+      items: [item(), item({ amount: 2 ** 31 })].map(listed),
       hasMore: false,
     });
 
