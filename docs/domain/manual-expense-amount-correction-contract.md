@@ -1,6 +1,6 @@
 # 手入力支出の履歴付き金額訂正と版
 
-[Task #168](https://github.com/takeshi-arihori/kakei_app/issues/168)は[現行モデル](../product/current-model.md)と[Expense Inventory E07–E10](../product/mvp-web-expense-receipt-category-inventory.md)の明示済み訂正条件を、[ADR #152](../adr/expense-settlement-consistency-boundary.md)の個別Group Expense Rootへ反映する。最初の独立Sliceとして金額だけを扱い、通常編集E06、他Field、Receipt由来支出のDecisionを追加しない。「金額など」というProduct Scopeを金額だけへ変更するものではない。
+[Task #168](https://github.com/takeshi-arihori/kakei_app/issues/168)は[現行モデル](../product/current-model.md)と[Expense Inventory E07–E10](../product/mvp-web-expense-receipt-category-inventory.md)の明示済み訂正条件を、[ADR #152](../adr/expense-settlement-consistency-boundary.md)の個別Group Expense Rootへ反映する。最初の独立Sliceとして金額だけを扱い、通常編集E06、他Field、Receipt由来支出のDecisionを追加しない。「金額など」というProduct Scopeを金額だけへ変更するものではない。精算に一度も選んでいない支出の訂正と取消（E06）は、この契約と別の操作として[精算前の手入力支出の訂正と取消の契約](manual-expense-pre-settlement-revision-contract.md)が扱う。取消済みの支出は、この契約の訂正も`EXPENSE_CANCELLED`で拒否する。
 
 ## 所有と固定事実
 
@@ -25,7 +25,7 @@ Testは`apps/api/src/expense-recording/domain/expense-amount-correction.spec.ts`
 
 `caseFact`はApplicationがSourceから同判断点で確認したprimitive内部事実で、他ContextのEntity／Domain型／Repositoryを参照しない。Group／Expense／canonicalCase参照と期待Case版一致を検証するが、この値だけで実際のCase対象所属や保存CASが成立したとは主張できない。`allTargetsReleased`もSource確認の結果で、Clientの自己申告を認可証拠として受けない。具体Port／lock／Client DTO／保護Record署名を採用した型ではない。
 
-Rejectedなら同じExpense IDで却下に対応する金額訂正を許可する。Withdrawn／Cancelledは全対象実解放を確認した場合だけ許可し、未選択の通常編集へ一般化しない。AwaitingApproval、Approved／PaymentActive、CancellationPending、Archived、未選択は拒否する。Source Ownerは手入力の登録stable Actor、現在Ownerの資格は同Group Source factへ依存する。必要承認者というだけでは訂正不可。LeftのSourceOwnerやActorと再参加Participantの寿命を混同しない。Groupが実際に更新可能かはApplicationのPREである。
+Rejectedなら同じExpense IDで却下に対応する金額訂正を許可する。Withdrawn／Cancelledは全対象実解放を確認した場合だけ許可し、未選択の通常編集へ一般化しない。AwaitingApproval、Approved／PaymentActive、CancellationPending、Archived、未選択は、この操作では拒否する。Source Ownerは手入力の登録stable Actor、現在Ownerの資格は同Group Source factへ依存する。必要承認者というだけでは訂正不可。LeftのSourceOwnerやActorと再参加Participantの寿命を混同しない。Groupが実際に更新可能かはApplicationのPREである。
 
 同額の明示訂正を新業務Ruleで禁止したり、履歴なしのno-opへ変えたりしない。理由と時刻のある訂正として版を進める。同じoperationの再送に元結果を返す契約は別責務で、旧期待Expense版の再投入はこのRootでは拒否する。日時順、理由と却下文の一致解析などの新Ruleは追加しない。
 
