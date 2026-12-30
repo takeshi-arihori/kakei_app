@@ -31,6 +31,8 @@ import {
   type CancelExpenseBeforeSettlement,
   type CorrectExpenseBeforeSettlement,
   type PreSettlementExpenseRevision,
+  type PreSettlementOptions,
+  type PreSettlementRevisionActor,
 } from './pre-settlement-expense-revision.js';
 import type {
   ChangeReceiptBundleSplit,
@@ -196,7 +198,7 @@ export class GroupExpense {
   correctBeforeSettlement(input: CorrectExpenseBeforeSettlement): GroupExpense {
     this.requirePreSettlementOperation(input);
     requirePreSettlement(
-      this.preSettlementRevisions.length < MAX_PRE_SETTLEMENT_CORRECTIONS,
+      this.isBelowCorrectionLimit(),
       'CORRECTION_LIMIT_REACHED',
     );
     this.requireRevisionRecordable(input);
@@ -249,14 +251,53 @@ export class GroupExpense {
     return this.appendPreSettlementRevision('Cancelled', input, this.state);
   }
 
+  /**
+   * 操作者が精算前の訂正・取消をできるかを、操作と同じ条件で返す。何も変えない。
+   * @param actor 本人性を確立済みの操作者と、同じ判断点で現在のOwnerか。
+   * @returns できる操作。Groupの状態と精算前であることの確認は、Applicationが担う。
+   */
+  preSettlementOptionsFor(
+    actor: Pick<PreSettlementRevisionActor, 'subject' | 'isCurrentOwner'>,
+  ): PreSettlementOptions {
+    const canCancel =
+      this.isRevisableBy(actor) &&
+      this.status !== 'Cancelled' &&
+      this.hasNoOtherHistory();
+    return Object.freeze({
+      canCorrect: canCancel && this.isBelowCorrectionLimit(),
+      canCancel,
+    });
+  }
+
+  private isRevisableBy({
+    subject,
+    isCurrentOwner,
+  }: Pick<PreSettlementRevisionActor, 'subject' | 'isCurrentOwner'>): boolean {
+    return subject === this.state.sourceOwnerSubject || isCurrentOwner === true;
+  }
+
+  private isBelowCorrectionLimit(): boolean {
+    return this.preSettlementRevisions.length < MAX_PRE_SETTLEMENT_CORRECTIONS;
+  }
+
+  /** 却下後・解放後とReceipt由来の支出の扱いは未決なので、その履歴があれば受け付けない。 */
+  private hasNoOtherHistory(): boolean {
+    return [
+      this.corrections,
+      this.bundleSplitChanges,
+      this.bundleItemMovements,
+      this.receiptItemAmountCorrections,
+      this.receiptAdjustmentAmountCorrections,
+    ].every((history) => history.length === 0);
+  }
+
   private requirePreSettlementOperation({
     actor,
     expectedVersion,
   }: CancelExpenseBeforeSettlement): void {
     requireReference(actor.subject);
     requirePreSettlement(
-      actor.subject === this.state.sourceOwnerSubject ||
-        actor.isCurrentOwner === true,
+      this.isRevisableBy(actor),
       'ACTOR_NOT_SOURCE_OWNER_OR_OWNER',
     );
     requirePreSettlement(
@@ -264,17 +305,7 @@ export class GroupExpense {
       'EXPENSE_VERSION_CONFLICT',
     );
     requirePreSettlement(this.status !== 'Cancelled', 'EXPENSE_CANCELLED');
-    // 却下後・解放後とReceipt由来の支出の扱いは未決なので、その履歴があれば受け付けない。
-    requirePreSettlement(
-      [
-        this.corrections,
-        this.bundleSplitChanges,
-        this.bundleItemMovements,
-        this.receiptItemAmountCorrections,
-        this.receiptAdjustmentAmountCorrections,
-      ].every((history) => history.length === 0),
-      'EXPENSE_NOT_CORRECTABLE',
-    );
+    requirePreSettlement(this.hasNoOtherHistory(), 'EXPENSE_NOT_CORRECTABLE');
   }
 
   private requireRevisionRecordable({

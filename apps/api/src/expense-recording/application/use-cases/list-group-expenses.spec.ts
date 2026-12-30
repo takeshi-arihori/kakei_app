@@ -144,10 +144,72 @@ describe('ListGroupExpensesService', () => {
               burden: 500,
             },
           ],
+          status: 'Registered',
+          isCorrected: false,
         },
       ],
       hasMore: true,
     });
+  });
+
+  it('訂正・取消した支出は、現在の内容と状態を返し、渡された並びを変えない', async () => {
+    const at = new Date('2026-12-26T00:00:00.000Z');
+    const actor = {
+      subject: 'actor-registrant',
+      participantId: 'participant-b',
+      joinOrder: 1,
+      isCurrentOwner: false,
+    };
+    const { expense, registeredAt } = registration();
+    const corrected = expense.correctBeforeSettlement({
+      actor,
+      at,
+      expectedVersion: 1,
+      reason: null,
+      occurredOn: '2026-12-24',
+      amount: 2000,
+      description: null,
+      payerParticipantId: 'participant-b',
+      percentages: [
+        { participantId: 'participant-a', percentage: 50 },
+        { participantId: 'participant-b', percentage: 50 },
+        { participantId: 'participant-c', percentage: 0 },
+      ],
+    });
+    const cancel = (target: GroupExpense) =>
+      target.cancelBeforeSettlement({
+        actor,
+        at,
+        expectedVersion: target.version,
+        reason: null,
+      });
+    const { service } = setup({
+      page: {
+        kind: 'Read',
+        registrations: [
+          cancel(corrected),
+          expense,
+          cancel(expense),
+          corrected,
+        ].map((each) => ({ expense: each, registeredAt })),
+        hasMore: false,
+      },
+    });
+
+    const { items } = await service.list({ actorSubject, groupId });
+
+    expect(
+      items.map(({ amount, status, isCorrected }) => ({
+        amount,
+        status,
+        isCorrected,
+      })),
+    ).toEqual([
+      { amount: 2000, status: 'Cancelled', isCorrected: true },
+      { amount: 1001, status: 'Registered', isCorrected: false },
+      { amount: 1001, status: 'Cancelled', isCorrected: false },
+      { amount: 2000, status: 'Registered', isCorrected: true },
+    ]);
   });
 
   it('内容のない支出はnullで返す', async () => {

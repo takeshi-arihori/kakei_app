@@ -1,4 +1,4 @@
-import type { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import type { ProtectedRecordCodec } from '../../../shared/infrastructure/protected-record/index.js';
 import type { ExpenseRegistration } from '../../application/expense-registration-store.js';
@@ -12,20 +12,15 @@ import {
   openExpenseRecord,
   type ProtectedExpenseRecord,
 } from '../expense-record-protection.js';
-
-/** 在籍確認へ貸すquery能力。`SELECT`1文だけを通し、確認が終わると使えなくなる。 */
-export interface ExpenseSqlQuery {
-  /**
-   * @param sql 貸した先が所有する表への、`;`を含まない`SELECT`1文。
-   * @param values SQL本文へ連結しないbind値。
-   * @returns 読んだ行。
-   * @throws Error `SELECT`1文でないSQL、確認が終わった後の利用、またはDBの障害。
-   */
-  query<Row extends QueryResultRow = QueryResultRow>(
-    sql: string,
-    values?: readonly unknown[],
-  ): Promise<QueryResult<Row>>;
-}
+import {
+  EXPENSE_RECORD_COLUMNS,
+  expenseRecordOf,
+  type ExpenseRecordRow,
+} from './expense-record-row.js';
+import {
+  readAfterViewingConfirmed,
+  type ExpenseSqlQuery,
+} from './expense-viewing-transaction.js';
 
 /** 一覧を読めなかったことの通知。Group、閲覧者、支出、元の例外は含めない。 */
 export type GroupExpenseListUnavailableSignal = Readonly<{
@@ -45,20 +40,6 @@ export class GroupExpenseListUnavailable extends Error {
   }
 }
 
-type ExpenseRow = QueryResultRow & {
-  expense_id: string;
-  group_id: string;
-  aggregate_version: string;
-  envelope_version: number;
-  algorithm_id: string;
-  schema_version: string;
-  key_version: string;
-  ciphertext: Buffer;
-  nonce: Buffer;
-  authentication_tag: Buffer;
-  created_at: Date;
-};
-
 /** 復号する前のページ。 */
 type ProtectedPage =
   | Readonly<{
@@ -66,46 +47,7 @@ type ProtectedPage =
       records: readonly ProtectedExpenseRecord[];
       hasMore: boolean;
     }>
-  | Exclude<GroupExpenseListReadResult, { kind: 'Read' }>;
-
-const recordOf = (row: ExpenseRow): ProtectedExpenseRecord => ({
-  expenseId: row.expense_id,
-  groupId: row.group_id,
-  aggregateVersion: BigInt(row.aggregate_version),
-  envelopeVersion: BigInt(row.envelope_version),
-  algorithmId: row.algorithm_id,
-  schemaVersion: BigInt(row.schema_version),
-  keyVersion: row.key_version,
-  ciphertext: row.ciphertext,
-  nonce: row.nonce,
-  authenticationTag: row.authentication_tag,
-  createdAt: row.created_at,
-});
-
-/** 能力を1回の確認の間だけ貸す。 */
-const lendWhile = async <T>(
-  client: PoolClient,
-  use: (query: ExpenseSqlQuery) => Promise<T>,
-): Promise<T> => {
-  let lent = true;
-  try {
-    return await use(
-      Object.freeze({
-        query: async <Row extends QueryResultRow>(
-          sql: string,
-          values?: readonly unknown[],
-        ) => {
-          if (!lent || !/^\s*SELECT\b[^;]*$/.test(sql)) {
-            throw new GroupExpenseListUnavailable();
-          }
-          return client.query<Row>(sql, values && [...values]);
-        },
-      }),
-    );
-  } finally {
-    lent = false;
-  }
-};
+  | Extract<GroupExpenseListReadResult, { kind: 'AfterNotFound' }>;
 
 /**
  * 支出一覧の1ページをPostgreSQLから読むAdapter（#386）。ADR
@@ -118,8 +60,7 @@ const lendWhile = async <T>(
  * 4. commitして接続を返してから、返す分だけを復号する。鍵の処理を待つ間に、接続とGroupの行の
  *    Lockを占有しない
  *
- * 在籍確認が`FOR SHARE`を使うので、Transactionを`READ ONLY`にはできない。Lock timeout等の設定は
- * Poolを作るCompositionが持つ。
+ * Transactionの扱いは`readAfterViewingConfirmed`が持つ。
  */
 export class PostgresGroupExpenseListReader implements GroupExpenseListReadPort<ExpenseSqlQuery> {
   /**
@@ -152,18 +93,18 @@ export class PostgresGroupExpenseListReader implements GroupExpenseListReadPort<
       query: ExpenseSqlQuery,
     ) => Promise<ExpenseViewingMembership>,
   ): Promise<GroupExpenseListReadResult> {
-    let page: ProtectedPage;
+    let page: ProtectedPage | null;
     try {
-      page = await this.inTransaction(async (client) => {
-        const { kind } = await lendWhile(client, confirmViewing);
-        return kind === 'Confirmed'
-          ? readPage(client, request)
-          : { kind: 'NotViewable' };
-      });
+      page = await readAfterViewingConfirmed(
+        this.options.pool,
+        confirmViewing,
+        (client) => readPage(client, request),
+      );
     } catch {
       this.notify('ExpenseListReadUnavailable');
       throw new GroupExpenseListUnavailable();
     }
+    if (page === null) return Object.freeze({ kind: 'NotViewable' });
     if (page.kind !== 'Read') return Object.freeze(page);
     return Object.freeze({
       kind: 'Read',
@@ -189,33 +130,6 @@ export class PostgresGroupExpenseListReader implements GroupExpenseListReadPort<
       }
     }
     return registrations;
-  }
-
-  /** rollbackできなかった接続は、Transactionが残りうるのでPoolへ戻さず破棄する。 */
-  private async inTransaction<T>(
-    work: (client: PoolClient) => Promise<T>,
-  ): Promise<T> {
-    const client = await this.options.pool.connect();
-    // 貸出し中の接続が切れるとerror Eventが届く。監視がなければProcessが落ちる。
-    // 失敗は次のqueryの例外で分かるので、ここでは何もしない。
-    const ignoreConnectionError = () => undefined;
-    client.on('error', ignoreConnectionError);
-    let discard = false;
-    try {
-      await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => {
-        discard = true;
-      });
-      throw error;
-    } finally {
-      client.release(discard);
-      // 破棄する接続では、閉じ終わるまで監視を残す。
-      if (!discard) client.off('error', ignoreConnectionError);
-    }
   }
 
   private notify(kind: GroupExpenseListUnavailableSignal['kind']): void {
@@ -259,10 +173,8 @@ const readPage = async (
   const position =
     after === null ? START : await positionAfter(client, groupId, after);
   if (position === null) return { kind: 'AfterNotFound' };
-  const { rows } = await client.query<ExpenseRow>(
-    `SELECT expense_id, group_id, aggregate_version, envelope_version,
-            algorithm_id, schema_version, key_version, ciphertext, nonce,
-            authentication_tag, created_at
+  const { rows } = await client.query<ExpenseRecordRow>(
+    `SELECT ${EXPENSE_RECORD_COLUMNS}
        FROM expense_aggregate_record
       WHERE group_id = $1
         AND created_at <= $2::timestamptz
@@ -273,7 +185,7 @@ const readPage = async (
   );
   return {
     kind: 'Read',
-    records: rows.slice(0, limit).map(recordOf),
+    records: rows.slice(0, limit).map(expenseRecordOf),
     hasMore: rows.length > limit,
   };
 };
