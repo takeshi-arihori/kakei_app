@@ -915,12 +915,12 @@ describe('開発Compositionの支出（#389・#433、実PG17・/graphql経由）
       expect((await listed(base, member, groupId)).items[1]).toEqual(current);
 
       // 登録者が取り消す。一覧の元の位置と、取り消す前の内容が残る。
-      const cancelled = await cancel(
-        base,
-        member,
-        targeting(groupId, expenseId, 2),
-      );
+      const cancellation = targeting(groupId, expenseId, 2);
+      const cancelled = await cancel(base, member, cancellation);
       expect(data(cancelled, 'cancelExpense')).toEqual({ expenseId });
+      // 確定した取消の再送は、同じ結果を返し、版と記録を増やさない。
+      expect(await cancel(base, member, cancellation)).toEqual(cancelled);
+      expect(await count('expense_operation_locator')).toBe(4);
       const ended = await detailed(base, owner, groupId, expenseId);
       expect(ended).toEqual({
         expense: { ...current, status: 'CANCELLED' },
