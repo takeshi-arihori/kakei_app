@@ -34,6 +34,11 @@ const loadMigration = async (): Promise<SqlMigration> => ({
   name: 'expense-recording-storage',
   sql: await readMigration('0015_expense_recording_storage.sql'),
 });
+const loadOperationsMigration = async (): Promise<SqlMigration> => ({
+  version: 16,
+  name: 'expense-operation-records',
+  sql: await readMigration('0016_expense_operation_records.sql'),
+});
 
 const groupA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const groupB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -91,6 +96,18 @@ describe('Expense Recording schema migration', () => {
          WHERE table_schema = current_schema() ORDER BY table_name`,
       )
     ).rows.map(({ table_name }) => table_name);
+
+  const runDown = async (file: string): Promise<void> => {
+    const down = await readMigration(file);
+    await client.query('BEGIN');
+    try {
+      await client.query(down);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  };
 
   beforeAll(async () => {
     await client.connect();
@@ -234,29 +251,173 @@ describe('Expense Recording schema migration', () => {
   });
 
   it('Downは支出が1件でもあれば何も消さず、空のときだけ戻す', async () => {
-    const down = await readMigration('0015_expense_recording_storage.down.sql');
-    const runDown = async () => {
-      await client.query('BEGIN');
-      try {
-        await client.query(down);
-        await client.query('COMMIT');
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      }
-    };
+    const down = '0015_expense_recording_storage.down.sql';
     await insertExpense();
     await insertLocator();
 
-    await expect(runDown()).rejects.toThrow(
+    await expect(runDown(down)).rejects.toThrow(
       'expense storage down migration requires an empty schema',
     );
     expect(await count('expense_aggregate_record')).toBe(1);
     expect(await count('expense_operation_locator')).toBe(1);
 
     await client.query('DELETE FROM expense_aggregate_record');
-    await runDown();
+    await runDown(down);
     expect(await tableNames()).toEqual(['app_schema_migrations']);
     expect(await count('app_schema_migrations')).toBe(0);
+  });
+
+  describe('Version 16: 1つの支出の複数の操作', () => {
+    const down = '0016_expense_operation_records.down.sql';
+    const applyOperations = async () =>
+      applySqlMigrations(client, [
+        await loadMigration(),
+        await loadOperationsMigration(),
+      ]);
+    /** 表の定義と行。Downの前後やMigrationの前後で比べる。 */
+    const schema = async () => ({
+      columns: (
+        await client.query(
+          `SELECT table_name, column_name, data_type, is_nullable
+             FROM information_schema.columns
+            WHERE table_schema = current_schema()
+            ORDER BY table_name, ordinal_position`,
+        )
+      ).rows,
+      constraints: (
+        await client.query(
+          `SELECT conname, pg_get_constraintdef(oid) AS definition
+             FROM pg_constraint
+            WHERE connamespace = current_schema()::regnamespace
+            ORDER BY conname`,
+        )
+      ).rows as { conname: string; definition: string }[],
+      indexes: (
+        await client.query(
+          `SELECT indexname, indexdef FROM pg_indexes
+            WHERE schemaname = current_schema() ORDER BY indexname`,
+        )
+      ).rows as { indexname: string; indexdef: string }[],
+    });
+    const rows = async () => ({
+      expenses: (
+        await client.query(
+          'SELECT * FROM expense_aggregate_record ORDER BY expense_id',
+        )
+      ).rows,
+      operations: (
+        await client.query(
+          'SELECT * FROM expense_operation_locator ORDER BY group_id, locator_digest',
+        )
+      ).rows,
+    });
+    const uniqueName = 'expense_operation_locator_expense_id_key';
+    const indexName = 'expense_operation_locator_group_expense_idx';
+
+    it('既存の行を変えずに、支出の一意制約だけを検索用の索引へ置き換える', async () => {
+      await insertExpense();
+      await insertLocator();
+      const [schemaBefore, rowsBefore] = [await schema(), await rows()];
+
+      expect(await applyOperations()).toEqual({
+        appliedVersions: [16],
+        skippedVersions: [15],
+      });
+
+      const after = await schema();
+      expect(after.columns).toEqual(schemaBefore.columns);
+      expect(after.constraints).toEqual(
+        schemaBefore.constraints.filter(
+          ({ conname }) => conname !== uniqueName,
+        ),
+      );
+      expect(
+        after.indexes.filter(({ indexname }) => indexname !== indexName),
+      ).toEqual(
+        schemaBefore.indexes.filter(
+          ({ indexname }) => indexname !== uniqueName,
+        ),
+      );
+      expect(
+        after.indexes.find(({ indexname }) => indexname === indexName)
+          ?.indexdef,
+      ).toBe(
+        `CREATE INDEX ${indexName} ON ${schemaName}.expense_operation_locator USING btree (group_id, expense_id)`,
+      );
+      expect(await rows()).toEqual(rowsBefore);
+      expect(await applyOperations()).toEqual({
+        appliedVersions: [],
+        skippedVersions: [15, 16],
+      });
+    });
+
+    it('1つの支出に複数の操作を記録でき、同じ操作は1件のまま、支出と一緒に消える', async () => {
+      await applyOperations();
+      await insertExpense();
+      await insertExpense({ expense_id: expense2 });
+      await insertLocator();
+      await insertLocator({ locator_digest: digest(3) });
+      await insertLocator({ locator_digest: digest(4) });
+      await insertLocator({ locator_digest: digest(5), expense_id: expense2 });
+
+      for (const expense_id of [expense1, expense2])
+        await expect(insertLocator({ expense_id })).rejects.toMatchObject({
+          code: '23505',
+          constraint: 'expense_operation_locator_pkey',
+        });
+      await expect(
+        insertLocator({ group_id: groupB, locator_digest: digest(6) }),
+      ).rejects.toMatchObject({ code: '23503' });
+
+      await client.query(
+        'DELETE FROM expense_aggregate_record WHERE expense_id = $1',
+        [expense1],
+      );
+      expect((await rows()).operations).toMatchObject([
+        { locator_digest: digest(5), expense_id: expense2 },
+      ]);
+    });
+
+    it('Downは、複数の操作を持つ支出が1つでもあれば何も変えずに拒否する', async () => {
+      await applyOperations();
+      await insertExpense();
+      await insertExpense({ expense_id: expense2 });
+      await insertLocator();
+      await insertLocator({ locator_digest: digest(3), expense_id: expense2 });
+      await insertLocator({ locator_digest: digest(4), expense_id: expense2 });
+      const before = [await schema(), await rows()];
+
+      await expect(runDown(down)).rejects.toThrow(
+        'expense operation records down migration requires at most one operation per expense',
+      );
+
+      expect([await schema(), await rows()]).toEqual(before);
+      expect(await applyOperations()).toEqual({
+        appliedVersions: [],
+        skippedVersions: [15, 16],
+      });
+    });
+
+    it('Downは、登録だけの支出を残して0015の定義へ戻し、もう一度適用できる', async () => {
+      const original = await schema();
+      await applyOperations();
+      await insertExpense();
+      await insertExpense({ expense_id: expense2 });
+      await insertLocator();
+      await insertLocator({ locator_digest: digest(3), expense_id: expense2 });
+      const before = await rows();
+
+      await runDown(down);
+
+      expect(await schema()).toEqual(original);
+      expect(await rows()).toEqual(before);
+      await expect(
+        insertLocator({ locator_digest: digest(4) }),
+      ).rejects.toMatchObject({ code: '23505', constraint: uniqueName });
+      expect(await applyOperations()).toEqual({
+        appliedVersions: [16],
+        skippedVersions: [15],
+      });
+    });
   });
 });
