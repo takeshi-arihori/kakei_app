@@ -2,7 +2,7 @@
 
 Expense Recordingの保存構造の正本。番号は、[Group Management](../group-management/README.md)と[認証](../authentication/README.md)を含む`app_schema_migrations`全体で1つの連番とし、同じRunnerで適用する。適用済みのSQLは変更せず、次の番号のMigrationで直す。
 
-保護する項目と再送照合の契約は、ADR[支出登録の整合性と保護保存](../../../../docs/adr/expense-registration-consistency-and-protection.md)を正とする。
+保護する項目と再送照合の契約は、ADR[支出登録の整合性と保護保存](../../../../docs/adr/expense-registration-consistency-and-protection.md)と、これを一部変える[精算前の手入力支出の訂正と取消](../../../../docs/adr/manual-expense-correction-and-cancellation.md)を正とする。
 
 ## Version 15: 支出と再送照合（#398）
 
@@ -11,7 +11,7 @@ Expense Recordingの保存構造の正本。番号は、[Group Management](../gr
 | 表 | 1行の意味 | 平文で持つもの |
 | --- | --- | --- |
 | `expense_aggregate_record` | 支出1件 | RandomなGroupと支出のID、版、暗号の技術項目、`created_at` |
-| `expense_operation_locator` | 成功した登録操作1件 | RandomなGroupと支出のID、locatorとrequest fingerprintのDigest、鍵版 |
+| `expense_operation_locator` | 成功した操作1件。Version 15では登録だけで、支出1件に1行 | RandomなGroupと支出のID、locatorとrequest fingerprintのDigest、鍵版 |
 
 - 金額、発生日、内容、実支払者、参加者、割合、負担額、登録者、登録時刻は、`ciphertext`の中にだけ置く。
 - `expense_id`は、Envelopeの論理Record IDを兼ねる。
@@ -22,6 +22,21 @@ Expense Recordingの保存構造の正本。番号は、[Group Management](../gr
 
 使い捨て開発DBには、`db:auth-dev:migrate`が適用する（#389）。
 
+## Version 16: 1つの支出の複数の操作（#429）
+
+[`0016_expense_operation_records.sql`](0016_expense_operation_records.sql)は、1つの支出に、登録と訂正・取消の成功記録を複数残せるようにする。
+
+- `expense_operation_locator.expense_id`の一意制約を外す。同じ操作を1件に確定させる主キーと、支出への外部キーは変えない。
+- 支出ごとの検索用に、`(group_id, expense_id)`の索引を足す。支出の削除に伴う成功記録の検索にも使う。
+- 既存の行は書き換えず、平文の列も増やさない。ただし、支出ごとの行数から、変更の回数が分かる（ADRで受け入れた残Risk）。
+- 訂正・取消のlocatorは、登録と同じ入力と鍵で作る。そのため、登録に使った`operationId`とも衝突する。fingerprintは、種別と支出IDを含めて登録と区別する（[`expense-operation-digest.ts`](../../src/expense-recording/infrastructure/expense-operation-digest.ts)）。
+
+訂正・取消を書き込むAdapterはまだない（#430）。使い捨て開発DBへの適用は#433で行う。
+
 ## Rollback
+
+新しい版から順に戻す（16 → 15）。
+
+[`0016_expense_operation_records.down.sql`](0016_expense_operation_records.down.sql)は、操作を2件以上持つ支出が1つでもあれば、何も変えずに失敗する。一意制約へ戻すには記録を消す必要があり、消すと再送を見落とすためである。なければ、支出と成功記録を残したまま0015の制約へ戻す。訂正・取消を1件でも保存した後は、新しい番号のMigrationで前進修正する。
 
 [`0015_expense_recording_storage.down.sql`](0015_expense_recording_storage.down.sql)は、支出が1件もない開発・Test環境だけで使う。1件でもあれば、何も消さずに失敗する。Dataの適用後は、新しい番号のMigrationで前進修正する。
