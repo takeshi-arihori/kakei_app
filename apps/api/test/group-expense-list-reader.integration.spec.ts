@@ -21,9 +21,9 @@ import {
 } from '../src/expense-recording/application/use-cases/list-group-expenses.js';
 import { GroupExpense } from '../src/expense-recording/domain/group-expense.js';
 import { sealExpenseRecord } from '../src/expense-recording/infrastructure/expense-record-protection.js';
+import type { ExpenseSqlQuery } from '../src/expense-recording/infrastructure/postgres/expense-viewing-transaction.js';
 import {
   PostgresGroupExpenseListReader,
-  type ExpenseSqlQuery,
   type GroupExpenseListUnavailableSignal,
 } from '../src/expense-recording/infrastructure/postgres/postgres-group-expense-list-reader.js';
 import type { GroupPolicyDigestPort } from '../src/group-management/application/group-policy-digest.js';
