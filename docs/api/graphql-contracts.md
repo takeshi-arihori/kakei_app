@@ -249,7 +249,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`list-group-expenses.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.ts)。注入は`Mutation.registerExpense`と同じ
 - Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`app.spec.ts`](../../apps/api/src/app.spec.ts)。Use Caseは[`list-group-expenses.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/list-group-expenses.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#389）
-- Web Client（#390）: `/groups/[groupId]/expenses`のServer Componentが[`group-expenses-server.ts`](../../apps/web/src/features/expenses/graphql/group-expenses-server.ts)（`server-only`）からServer間で送る。Browserからは送らない。続きの位置はURLの`after`に持つ。支出を読めた後に`Query.group`で状態とActive参加者を読み、番号へ「あなた」「オーナー」「退出済み」を添える。どちらかを読めなければ一覧を出さない。`INVALID_INPUT`は、`after`を送っていて`groupId`がUUIDv4なら位置の誤り、それ以外は`NOT_FOUND`と同じ案内にする。Browserでの検証は[`expenses.e2e.ts`](../../apps/web/e2e-auth/expenses.e2e.ts)
+- Web Client（#390）: `/groups/[groupId]/expenses`のServer Componentが[`group-expenses-server.ts`](../../apps/web/src/features/expenses/graphql/group-expenses-server.ts)（`server-only`）からServer間で送る。Browserからは送らない。続きの位置はURLの`after`に持つ。支出を読めた後に`Query.group`で状態とActive参加者を読み、番号へ「あなた」「オーナー」「退出済み」を添える。どちらかを読めなければ一覧を出さない。`INVALID_INPUT`は、`after`を送っていて`groupId`がUUIDv4なら位置の誤り、それ以外は`NOT_FOUND`と同じ案内にする。`status`と`isCorrected`は「取消済み」「訂正あり」として示す（#434）。Browserでの検証は[`expenses.e2e.ts`](../../apps/web/e2e-auth/expenses.e2e.ts)
 
 ## Mutation.correctExpense
 
@@ -304,6 +304,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`get-group-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.ts)。注入は`Mutation.correctExpense`と同じ
 - Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）。Use Caseは[`get-group-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#433）
+- Web Client（#434）: `/groups/[groupId]/expenses/[expenseId]`のServer Componentが[`group-expenses-server.ts`](../../apps/web/src/features/expenses/graphql/group-expenses-server.ts)からServer間で送る。Browserからは送らない。支出を読めた後に`Query.group`を読み、どちらかを読めなければ何も出さない。`INVALID_INPUT`は`NOT_FOUND`と同じ案内にする。`version`・`viewerCanCorrect`・`viewerCanCancel`は、操作を足すまで（#435・#436）読まない。Browserでの検証は[`expense-detail.e2e.ts`](../../apps/web/e2e-auth/expense-detail.e2e.ts)
 
 ## 入口制限
 

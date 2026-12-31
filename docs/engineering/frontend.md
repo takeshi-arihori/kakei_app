@@ -71,7 +71,11 @@ Routeは`apps/web/app/`に置く（[MVP Webの入口と共通App shell](../produ
 - URL State: Filter、Sort、Page、選択状態のうち共有・復元すべきもの
 - Local UI State: Dialog、Tab、展開状態など局所的なもの
 
-一覧条件はURL Queryを正本とし、戻る・進む・共有URLで復元できるようにする。Server確定前のOptimistic Stateは明確に区別し、Conflict時に最新状態と再入力導線を示す。
+一覧条件はURL Queryを正本とし、戻る・進む・共有URLで復元できるようにする。支出の詳細（#434）は、来た一覧の位置もURLに持ち、同じページへ戻す。
+
+一覧とその1件を変える画面の間は、`next/link`ではなく`<a>`で画面全体を読み込み、bfcacheから復元されたら読み直す（支出の一覧・登録・詳細）。変更の後に、画面側のCacheに残った古い内容を見せないためである。
+
+Server確定前のOptimistic Stateは明確に区別し、Conflict時に最新状態と再入力導線を示す。
 
 ## フォーム・更新操作
 
@@ -132,7 +136,7 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 | 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
 | 業務GraphQLの応答の読取り・Browserからの同一Origin送信・Server間送信 | Groups、Invitations、Expenses | #339で`shared/graphql`の`business-graphql-response.ts`・`business-graphql-browser.ts`・`business-graphql-server.ts`へ移した。公開Error codeの分類表と成功時の`data`の検査は、各Featureが持つ |
 | CSRF Tokenの取得からMutationの送信まで | 招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録 | GroupsとInvitationsの2つのFeatureで使う#341で、`features/authentication/session-mutation.ts`の`sendWithSession`へ移した。Mutationを送る前に止まった理由（未認証、Session確認の障害、上限超過）だけを共通にし、案内は各Controllerが決める |
-| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations。時刻表示はExpensesの一覧（#390）でも使う | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
+| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations。時刻表示はExpensesの一覧（#390）と詳細（#434）でも使う | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
 
 ## アクセシビリティ・利用体験
 
