@@ -2,7 +2,7 @@
 import { useEffect } from 'react';
 
 /**
- * 「戻る」で復元された古い一覧を見て、登録されていないと誤解しないよう、bfcacheから戻ったときに読み直す。
+ * 「戻る」で復元された古い一覧や詳細を見て、登録や変更が反映されていないと誤解しないよう、bfcacheから戻ったときに読み直す。
  * @returns 表示はない。
  */
 export function ReloadOnRestore() {

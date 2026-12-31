@@ -21,6 +21,8 @@ const item: Props['list']['items'][number] = {
     { participant: p1, percentage: 60, burden: 740741 },
     { participant: p4, percentage: 40, burden: 493826 },
   ],
+  status: 'REGISTERED',
+  isCorrected: false,
 };
 const group: Props['group'] = {
   lifecycle: 'ACTIVE',
@@ -45,7 +47,7 @@ const rejoinNote = '退出して再参加した人には、新しい番号が付
 describe('支出一覧の表示', () => {
   it('内容・金額・発生日・支払った人・登録日時・内訳を、APIの値のまま示す', () => {
     const html = render();
-    expect(html).toContain('<h3><bdi>合成の買い物</bdi></h3>');
+    expect(html).toContain('<bdi>合成の買い物</bdi></a></h3>');
     expect(html).toContain('<dt>金額</dt><dd>1,234,567円</dd>');
     expect(html).toContain(
       '<dt>発生日</dt><dd><time dateTime="2026-12-01">2026/12/01</time></dd>',
@@ -145,13 +147,39 @@ describe('支出一覧の表示', () => {
       render({
         list: { items: [{ ...item, description: null }], hasMore: false },
       }),
-    ).toContain('<h3>内容なし</h3>');
+    ).toContain('>内容なし</a></h3>');
     expect(
       render({
         list: { items: [{ ...item, description: '<b>x</b>' }], hasMore: false },
       }),
     ).toContain('<bdi>&lt;b&gt;x&lt;/b&gt;</bdi>');
   });
+
+  it('見出しから、いまのページの位置を持って支出の詳細へ移れる', () => {
+    const path = `/groups/${groupId}/expenses/${id(1)}`;
+    expect(render()).toContain(`<h3><a href="${path}">`);
+    expect(render({ after: id(9) })).toContain(
+      `<h3><a href="${path}?after=${id(9)}">`,
+    );
+  });
+
+  it.each([
+    ['REGISTERED', false, []],
+    ['REGISTERED', true, ['訂正あり']],
+    ['CANCELLED', false, ['取消済み']],
+    ['CANCELLED', true, ['取消済み', '訂正あり']],
+  ] as const)(
+    '状態が%s、訂正の有無が%sの支出に、%jを文字で添える',
+    (status, isCorrected, marks) => {
+      const html = render({
+        list: { items: [{ ...item, status, isCorrected }], hasMore: false },
+      });
+      expect(
+        ['取消済み', '訂正あり'].filter((mark) => text(html).includes(mark)),
+      ).toEqual(marks);
+      expect(html).toMatch(/参加者1（オーナー）.*60%.*740,741円/);
+    },
+  );
 
   it('続きがあれば、最後の支出の次へ進むLinkだけを出す', () => {
     const html = render({

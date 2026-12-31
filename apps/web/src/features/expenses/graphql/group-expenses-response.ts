@@ -5,6 +5,9 @@ import {
 } from '../../../shared/graphql/business-graphql-response';
 import type {
   ExpenseGroupQuery,
+  ExpenseRevisionKind,
+  ExpenseStatus,
+  GroupExpenseQuery,
   GroupExpensesQuery,
   GroupLifecycle,
 } from '../../../shared/graphql/generated';
@@ -13,6 +16,15 @@ import type {
 export type GroupExpenseList = GroupExpensesQuery['groupExpenses'];
 /** 支出1件。参加者は、支出に保存された登録時の値。 */
 export type GroupExpenseItem = GroupExpenseList['items'][number];
+/** 支出1件の現在の内容と、変更の履歴の検査済みの値。 */
+export type GroupExpenseDetail = GroupExpenseQuery['groupExpense'];
+/** 履歴の1版。`actor`は操作した時点の参加者で、登録ではnull（登録者は公開しない）。 */
+export type ExpenseRevision = GroupExpenseDetail['revisions'][number];
+/** 現在の支出と履歴の各版に共通の、支出の内容。 */
+export type ExpenseContent = Pick<
+  GroupExpenseItem,
+  'occurredOn' | 'amount' | 'description' | 'payer' | 'allocations'
+>;
 /** 登録時の参加者。現在の在籍は表さない。 */
 export type ExpenseParticipant = GroupExpenseItem['payer'];
 /** 支出の画面が使う、Groupの状態と現在の参加者。 */
@@ -23,6 +35,8 @@ export type ActiveParticipant = ExpenseGroup['activeParticipants'][number];
 
 const maxPageSize = 20;
 const maxParticipants = 4;
+// 登録1版、訂正50版、取消1版（ADR `manual-expense-correction-and-cancellation` §2・§6）。
+const maxRevisions = 52;
 const maxInt = 2_147_483_647;
 // 生成型のunionを網羅するRecordにし、Schemaの値の追加・削除をtypecheckで検出する。
 const lifecycles: Readonly<Record<GroupLifecycle, true>> = {
@@ -32,6 +46,23 @@ const lifecycles: Readonly<Record<GroupLifecycle, true>> = {
   ARCHIVED: true,
 };
 
+const statuses: Readonly<Record<ExpenseStatus, true>> = {
+  REGISTERED: true,
+  CANCELLED: true,
+};
+const revisionKinds: Readonly<Record<ExpenseRevisionKind, true>> = {
+  REGISTERED: true,
+  CORRECTED: true,
+  CANCELLED: true,
+};
+
+const isStatus = (value: unknown): value is ExpenseStatus =>
+  typeof value === 'string' && Object.hasOwn(statuses, value);
+const isRevisionKind = (value: unknown): value is ExpenseRevisionKind =>
+  typeof value === 'string' && Object.hasOwn(revisionKinds, value);
+/** 「内容」と「理由」に共通の、省略できる文字列。 */
+const isOptionalText = (value: unknown): value is string | null =>
+  value === null || (typeof value === 'string' && value !== '');
 const isLifecycle = (value: unknown): value is GroupLifecycle =>
   typeof value === 'string' && Object.hasOwn(lifecycles, value);
 const isInteger = (value: unknown, min: number, max: number): value is number =>
@@ -93,9 +124,10 @@ const parseAllocation = (value: unknown): ExpenseAllocation | undefined => {
     : undefined;
 };
 
-const parseItem = (value: unknown): GroupExpenseItem | undefined => {
-  if (!isRecord(value)) return undefined;
-  const { expenseId, occurredOn, registeredAt, amount, description } = value;
+const parseContent = (
+  value: Readonly<Record<string, unknown>>,
+): ExpenseContent | undefined => {
+  const { occurredOn, amount, description } = value;
   const payer = parseParticipant(value.payer);
   const allocations = parseAll(
     value.allocations,
@@ -104,14 +136,9 @@ const parseItem = (value: unknown): GroupExpenseItem | undefined => {
     parseAllocation,
   );
   if (
-    !isUuidV4(expenseId) ||
     !isCalendarDate(occurredOn) ||
-    !isUtcTimestamp(registeredAt) ||
     !isInteger(amount, 0, maxInt) ||
-    !(
-      description === null ||
-      (typeof description === 'string' && description !== '')
-    ) ||
+    !isOptionalText(description) ||
     payer === undefined ||
     allocations === undefined
   )
@@ -127,16 +154,70 @@ const parseItem = (value: unknown): GroupExpenseItem | undefined => {
     sum(allocations.map(({ percentage }) => percentage)) === 100 &&
     sum(allocations.map(({ burden }) => burden)) === amount;
   return consistent
-    ? {
-        expenseId,
-        occurredOn,
-        registeredAt,
-        amount,
-        description,
-        payer,
-        allocations,
-      }
+    ? { occurredOn, amount, description, payer, allocations }
     : undefined;
+};
+
+const parseItem = (value: unknown): GroupExpenseItem | undefined => {
+  if (!isRecord(value)) return undefined;
+  const { expenseId, registeredAt, status, isCorrected } = value;
+  const content = parseContent(value);
+  return content !== undefined &&
+    isUuidV4(expenseId) &&
+    isUtcTimestamp(registeredAt) &&
+    isStatus(status) &&
+    typeof isCorrected === 'boolean'
+    ? { ...content, expenseId, registeredAt, status, isCorrected }
+    : undefined;
+};
+
+const parseRevision = (value: unknown): ExpenseRevision | undefined => {
+  if (!isRecord(value)) return undefined;
+  const { version, kind, at, reason } = value;
+  const content = parseContent(value);
+  const actor = value.actor === null ? null : parseParticipant(value.actor);
+  return content !== undefined &&
+    isInteger(version, 1, maxRevisions) &&
+    isRevisionKind(kind) &&
+    isUtcTimestamp(at) &&
+    isOptionalText(reason) &&
+    actor !== undefined &&
+    // 操作者がないのは登録だけ。登録に付いていれば、公開しない登録者を画面へ出してしまう。
+    (kind === 'REGISTERED') === (actor === null) &&
+    (kind !== 'REGISTERED' || reason === null)
+    ? { ...content, version, kind, at, actor, reason }
+    : undefined;
+};
+
+/**
+ * `groupExpense`の`data`を契約どおりの値へ検査する。
+ * @param data GraphQL応答の`data`。未検証。
+ * @returns 現在の内容と、版1の登録から欠番なく続く最大52版の履歴。1版でも契約外、または状態・訂正の有無が履歴と合わなければundefined。
+ */
+export const parseGroupExpense = (
+  data: unknown,
+): GroupExpenseDetail | undefined => {
+  if (!isRecord(data) || !isRecord(data.groupExpense)) return undefined;
+  const expense = parseItem(data.groupExpense.expense);
+  const revisions = parseAll(
+    data.groupExpense.revisions,
+    1,
+    maxRevisions,
+    parseRevision,
+  );
+  if (expense === undefined || revisions === undefined) return undefined;
+  const last = revisions.length - 1;
+  const consistent =
+    revisions.every(
+      ({ version, kind }, index) =>
+        version === index + 1 &&
+        (kind === 'REGISTERED') === (index === 0) &&
+        (kind !== 'CANCELLED' || index === last),
+    ) &&
+    (expense.status === 'CANCELLED') ===
+      (revisions[last].kind === 'CANCELLED') &&
+    expense.isCorrected === revisions.some(({ kind }) => kind === 'CORRECTED');
+  return consistent ? { expense, revisions } : undefined;
 };
 
 /**
