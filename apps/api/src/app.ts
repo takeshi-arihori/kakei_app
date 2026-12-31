@@ -46,8 +46,8 @@ export interface CreateAppOptions {
   /**
    * GraphQLで公開する支出のUse Case。未指定なら、支出の全fieldを認証leaseを開かずに
    * `SERVICE_UNAVAILABLE`で封鎖する。`revisions`だけが未指定なら、詳細・訂正・取消（`groupExpense`・
-   * `correctExpense`・`cancelExpense`、#432）だけを同じく封鎖する。通常mainは未注入で、登録と一覧（#388）を
-   * 注入するのは使い捨て開発Compositionだけ（#389）。`revisions`はまだどこも注入しない（接続は#433）。
+   * `correctExpense`・`cancelExpense`、#432）だけを同じく封鎖する。通常mainは未注入で、注入するのは
+   * 使い捨て開発Compositionだけ（登録と一覧は#389、`revisions`は#433）。
    */
   readonly expenseRecording?: ExpenseRecordingGraphQLUseCases;
   /**
