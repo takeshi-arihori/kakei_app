@@ -71,7 +71,11 @@ Routeは`apps/web/app/`に置く（[MVP Webの入口と共通App shell](../produ
 - URL State: Filter、Sort、Page、選択状態のうち共有・復元すべきもの
 - Local UI State: Dialog、Tab、展開状態など局所的なもの
 
-一覧条件はURL Queryを正本とし、戻る・進む・共有URLで復元できるようにする。Server確定前のOptimistic Stateは明確に区別し、Conflict時に最新状態と再入力導線を示す。
+一覧条件はURL Queryを正本とし、戻る・進む・共有URLで復元できるようにする。支出の詳細（#434）は、来た一覧の位置もURLに持ち、同じページへ戻す。
+
+一覧とその1件を変える画面の間は、`next/link`ではなく`<a>`で画面全体を読み込み、bfcacheから復元されたら読み直す（支出の一覧・登録・詳細・訂正）。変更の後に、画面側のCacheに残った古い内容を見せないためである。詳細に留まる取消（#435）は、結果が出たら`router.refresh()`でServer Componentの取得をやり直し、画面側で内容を書き換えない。
+
+Server確定前のOptimistic Stateは明確に区別し、Conflict時に最新状態と再入力導線を示す。
 
 ## フォーム・更新操作
 
@@ -110,7 +114,9 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 - 成功と確定Errorで操作IDを捨てる。
 - 結果不明（`SERVICE_UNAVAILABLE`や通信断のように、成功したか分からない失敗）なら同じ操作IDで再送する。結果不明の間は入力を固定し、同じ操作IDの再送で結果を確定させてから編集を受け付ける。
 - 結果不明の間に利用者がCancelを選んだら、意図の放棄として操作IDを捨て、入力は残したまま編集できるようにする。そのとき「すでに作成されている可能性がある」と表示し、一覧での確認を促す。このCancelで受け入れる重複作成のRiskは、Group作成を前提に、[Group作成と自分のGroup一覧の公開契約](../adr/group-create-and-my-group-list-contract.md)が再読込で許容したものと同じとしている。金額を記録するMutationでは、このRiskを受け入れるかを改めて判断する。
-- 支出の登録（#391）は、重複しても消せないので例外とする（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §6）。結果不明の間はCancelを出さず、離れようとしたら警告し、未認証でもログイン画面へ移さない。送るたびに、画面を開いた本人のままかを確かめる。
+- 支出の登録（#391）は例外とする（[手入力支出の登録と一覧の公開契約](../adr/manual-expense-public-contract.md) §6）。決めた時点では重複した支出を消せなかったためで、取消（#435）ができた後もこの規約は変えない（[精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md) §5）。結果不明の間はCancelを出さず、離れようとしたら警告し、未認証でもログイン画面へ移さない。送るたびに、画面を開いた本人のままかを確かめる。
+- 支出の取消（#435）は、版の照合で二重に適用されないので、登録の例外ではなく上の規約に従う。結果不明の間のCancelは「やめて最新を確認する」とし、詳細を読み直して確かめられるようにする。
+- 支出の訂正（#436）も取消と同じ規約に従う。競合したときと結果不明のままやめたときは、訂正の画面に留まって最新を読み直し、入力欄を最新の内容に入れ替える。送った内容は、最新と違う項目だけを読むだけの控えとして残し、古い入力を新しい版へそのまま送れないようにする。
 - 結果が確定した後に入力が変われば、新しい操作IDにする。
 - 送信中と移動中は送らない。
 - 未認証なら`shared/lib/login-navigation.ts`の`openLoginDocument`でログイン画面へ全画面遷移し、戻り先は付けない。未認証は、業務GraphQLではHTTP 200＋`AUTHENTICATION_REQUIRED`、`/auth/session`ではHTTP 401＋`AUTHENTICATION_REQUIRED`で判定する。
@@ -118,7 +124,7 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 ### Form Model
 
 - 入力値、Touched、項目ごとのErrorはControllerが持つ。
-- ServerのHTMLに入力欄を出すFormは、Hydrationが終わるまで入力と送信を無効にする。それより前の入力はControllerへ届かず、画面に見えたまま送信内容から抜け、送信はBrowser既定の画面移動になるためである（例: 支出の登録）。
+- ServerのHTMLに入力欄を出すFormは、Hydrationが終わるまで入力と送信を無効にする。それより前の入力はControllerへ届かず、画面に見えたまま送信内容から抜け、送信はBrowser既定の画面移動になるためである（例: 支出の登録）。支出の取消のように、確認を開くだけのボタンも、押して何も起きない間は無効にする。
 - 検証は`features/<feature>/schemas/`の純関数にする。
 - Server Error codeから入力項目への対応表はFeatureに置く。対応が分からないErrorは項目に割り当てず、Page上部の要約に出す。
 - Form Libraryは使わない。
@@ -129,10 +135,10 @@ Clientで操作する画面は次の形で作る。決定と不採用案は[Web�
 
 | 対象 | 今の利用 | 共通化する時機 |
 | --- | --- | --- |
-| 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
+| 冪等Mutationの共通部品 | Group作成、招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録・訂正・取消（#339の招待コードの発行・取消は`operationId`を持たないので数えない） | 2つ目のMutationになる#362で、操作IDの寿命だけを`shared/lib/operation-id.ts`の`OperationId`へ抽出した。いつ破棄するか、結果不明の間の入力の固定、表示と文言は、各Controllerが上の規約に従って決める |
 | 業務GraphQLの応答の読取り・Browserからの同一Origin送信・Server間送信 | Groups、Invitations、Expenses | #339で`shared/graphql`の`business-graphql-response.ts`・`business-graphql-browser.ts`・`business-graphql-server.ts`へ移した。公開Error codeの分類表と成功時の`data`の検査は、各Featureが持つ |
-| CSRF Tokenの取得からMutationの送信まで | 招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録 | GroupsとInvitationsの2つのFeatureで使う#341で、`features/authentication/session-mutation.ts`の`sendWithSession`へ移した。Mutationを送る前に止まった理由（未認証、Session確認の障害、上限超過）だけを共通にし、案内は各Controllerが決める |
-| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations。時刻表示はExpensesの一覧（#390）でも使う | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
+| CSRF Tokenの取得からMutationの送信まで | 招待取消、Ownerのコード入力、宛先本人の受諾、支出の登録・訂正・取消 | GroupsとInvitationsの2つのFeatureで使う#341で、`features/authentication/session-mutation.ts`の`sendWithSession`へ移した。Mutationを送る前に止まった理由（未認証、Session確認の障害、上限超過）だけを共通にし、案内は各Controllerが決める |
+| 招待の照合番号、modal `<dialog>`、画面の時刻表示 | GroupsとInvitations。時刻表示はExpensesの一覧（#390）と詳細（#434）、modal `<dialog>`は支出の取消（#435）でも使う | #341で`shared/lib/invitation-reference-number.ts`、`shared/ui/primitives`の`modal-dialog.tsx`・`time.tsx`へ移した。Focusの戻し先と確認の内容は、各Featureが持つ |
 
 ## アクセシビリティ・利用体験
 

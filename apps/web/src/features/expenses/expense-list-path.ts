@@ -1,3 +1,8 @@
+const expensesPath = (groupId: string): string =>
+  `/groups/${encodeURIComponent(groupId)}/expenses`;
+const positionQuery = (after: string | undefined): string =>
+  after === undefined ? '' : `?after=${encodeURIComponent(after)}`;
+
 /**
  * 支出一覧のURLを作る。続きの位置はURLを正本とし、戻る・再読込で同じページを開けるようにする。
  * @param groupId Group。URLから受け取った未検証の値でもよい。
@@ -5,9 +10,36 @@
  * @returns 相対Path。
  */
 export const expenseListPath = (groupId: string, after?: string): string =>
-  `/groups/${encodeURIComponent(groupId)}/expenses${
-    after === undefined ? '' : `?after=${encodeURIComponent(after)}`
-  }`;
+  `${expensesPath(groupId)}${positionQuery(after)}`;
+
+/**
+ * 支出の詳細画面のURLを作る。登録画面と同じく`<a>`で開き、`next/link`では開かない。
+ * 画面側のCacheに残った古い一覧を、支出を変えた後の「戻る」で見せないためである。
+ * @param groupId Group。URLから受け取った未検証の値でもよい。
+ * @param expenseId 支出。URLから受け取った未検証の値でもよい。
+ * @param after 来た一覧のページの位置。詳細の表示には使わず、一覧へ戻すためだけに持つ。先頭ではundefined。
+ * @returns 相対Path。
+ */
+export const expenseDetailPath = (
+  groupId: string,
+  expenseId: string,
+  after?: string,
+): string =>
+  `${expensesPath(groupId)}/${encodeURIComponent(expenseId)}${positionQuery(after)}`;
+
+/**
+ * 支出の訂正画面のURLを作る。詳細と同じ理由で`<a>`で開く。
+ * @param groupId Group。URLから受け取った未検証の値でもよい。
+ * @param expenseId 支出。URLから受け取った未検証の値でもよい。
+ * @param after 来た一覧のページの位置。詳細へ戻すときに渡す。先頭ではundefined。
+ * @returns 相対Path。
+ */
+export const expenseCorrectionPath = (
+  groupId: string,
+  expenseId: string,
+  after?: string,
+): string =>
+  `${expensesPath(groupId)}/${encodeURIComponent(expenseId)}/correct${positionQuery(after)}`;
 
 /**
  * 支出の登録画面のURLを作る。`<a>`で開き、`next/link`では開かない。

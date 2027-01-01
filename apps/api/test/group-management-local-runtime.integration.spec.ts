@@ -274,10 +274,10 @@ describe('開発用CompositionのGroup Managementと業務GraphQL（#314）', ()
     ).toBe('key-lost');
   };
 
-  it('Migrationは認証5〜9・11・14とGM 0001〜0004・0010・0012・0013と支出15を版の順に適用し、再実行で差分がない（#338）', async () => {
+  it('Migrationは認証5〜9・11・14とGM 0001〜0004・0010・0012・0013と支出15・16を版の順に適用し、再実行で差分がない（#338）', async () => {
     await migrateAuthenticationDevelopmentDatabase(env());
     expect(await migrationVersions()).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
     const present = (
       await database!.query<Record<string, string | null>>(

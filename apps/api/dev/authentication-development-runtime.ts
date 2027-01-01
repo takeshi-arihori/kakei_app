@@ -58,8 +58,8 @@ export const groupManagementDevelopmentTables = Object.freeze([
 ] as const);
 
 /**
- * 起動時に空であることを確かめるExpense Recordingの業務表（Migration 0015）。Migrationへ業務表を
- * 加えたら、ここへも加える（Integration Testが一致を検査する）。
+ * 起動時に空であることを確かめるExpense Recordingの業務表（Migration 0015。0016は表を
+ * 増やさない）。Migrationへ業務表を加えたら、ここへも加える（Integration Testが一致を検査する）。
  */
 export const expenseRecordingDevelopmentTables = Object.freeze([
   'expense_aggregate_record',
@@ -78,7 +78,7 @@ export interface AuthenticationDevelopmentRuntime {
   readonly graphql: GraphQLAuthenticationCapability;
   /** 業務Poolと使い捨てGroup鍵へ接続したGroup ManagementのUse Case。招待の3操作（#338）とGroup概要・招待取消（#361）を含む。 */
   readonly groupManagement: GroupManagementGraphQLUseCases;
-  /** 業務Poolと使い捨ての支出の鍵へ接続した、支出の登録と一覧のUse Case（#389）。 */
+  /** 業務Poolと使い捨ての支出の鍵へ接続した、支出のUse Case。登録と一覧（#389）、訂正・取消と詳細（#433）を含む。 */
   readonly expenseRecording: ExpenseRecordingGraphQLUseCases;
   /** 招待コードの発行・取消・状態確認（#338）。lease喪失後は専用leaseを開かず`SERVICE_UNAVAILABLE`にする。 */
   readonly recipientCodes: RecipientCodeGraphQLPorts;

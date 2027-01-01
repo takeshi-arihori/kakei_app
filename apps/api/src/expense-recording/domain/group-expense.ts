@@ -20,11 +20,20 @@ import {
 } from './expense-invariant-violation.js';
 import { ExpenseDescription } from './value-objects/expense-description.js';
 import { ExpenseId } from './value-objects/expense-id.js';
+import { isExpenseText } from './value-objects/expense-text.js';
 import { OccurredOn } from './value-objects/occurred-on.js';
 import type {
   CorrectExpenseAmount,
   ExpenseAmountCorrection,
 } from './expense-amount-correction.js';
+import {
+  MAX_PRE_SETTLEMENT_CORRECTIONS,
+  type CancelExpenseBeforeSettlement,
+  type CorrectExpenseBeforeSettlement,
+  type PreSettlementExpenseRevision,
+  type PreSettlementOptions,
+  type PreSettlementRevisionActor,
+} from './pre-settlement-expense-revision.js';
 import type {
   ChangeReceiptBundleSplit,
   ReceiptBundleSplitChange,
@@ -84,9 +93,9 @@ export type GroupExpenseSnapshot = {
   readonly occurredOn: OccurredOn;
   /** この版のJPY総額。訂正はRootから新しい値として作る。 */
   readonly total: Money;
-  /** 手入力の内容。内容なしは`null`。登録後の操作で変えない。 */
+  /** 手入力の内容。内容なしは`null`。登録後は精算前の訂正だけが変える。 */
   readonly description: ExpenseDescription | null;
-  /** 脱退だけでは変更しない実支払者。Bundleは初Snapshot選択前の明示変更を許す。 */
+  /** 脱退だけでは変更しない実支払者。手入力は精算前の訂正、Bundleは初Snapshot選択前の明示変更を許す。 */
   readonly payerParticipantId: string;
   /** 登録Participant集合・参加順を維持するこの版の割合と負担。 */
   readonly allocations: readonly ExpenseAllocation[];
@@ -103,6 +112,17 @@ const requireReference = (value: string): void => {
 
 const immutableMoney = (amount: number): Money =>
   Object.freeze(Money.jpy(amount));
+
+const requirePreSettlement = (
+  condition: boolean,
+  code: ExpenseInvariantViolationCode,
+): void => {
+  if (!condition)
+    throw new ExpenseInvariantViolation(
+      code,
+      'Pre-settlement revision invariant violated',
+    );
+};
 
 const requireBundleChange = (
   condition: boolean,
@@ -121,7 +141,7 @@ export class GroupExpense {
     private readonly state: GroupExpenseSnapshot,
     /** 登録時点の全事実。金額訂正・Bundle配賦変更・Item移動後も維持する。 */
     readonly initialSnapshot: GroupExpenseSnapshot = state,
-    /** 初回1、金額／Adjustment訂正・実配賦変更・Item移動反映ごと+1。保存CASは別責務。 */
+    /** 初回1、精算前の訂正・取消、金額／Adjustment訂正・実配賦変更・Item移動反映ごと+1。保存CASは別責務。 */
     readonly version: number = 1,
     /** 金額だけの順序付き訂正履歴。旧値・変更者・時刻・理由を保持する。 */
     readonly corrections: readonly ExpenseAmountCorrection[] = Object.freeze(
@@ -143,6 +163,10 @@ export class GroupExpense {
     readonly receiptAdjustmentAmountCorrections: readonly ReceiptAdjustmentAmountCorrection[] = Object.freeze(
       [],
     ),
+    /** 手入力の、精算前の訂正と取消の履歴。版の昇順で、取消があれば最後になる。 */
+    readonly preSettlementRevisions: readonly PreSettlementExpenseRevision[] = Object.freeze(
+      [],
+    ),
   ) {
     Object.freeze(this);
   }
@@ -153,6 +177,193 @@ export class GroupExpense {
    */
   get id(): ExpenseId {
     return this.state.id;
+  }
+
+  /**
+   * 支出の現在の状態を返す。取り消した支出は、内容を残したまま二度と変えられない。
+   * @returns 取り消していれば`Cancelled`、それ以外は`Registered`。
+   */
+  get status(): 'Registered' | 'Cancelled' {
+    return this.preSettlementRevisions.at(-1)?.kind === 'Cancelled'
+      ? 'Cancelled'
+      : 'Registered';
+  }
+
+  /**
+   * 精算前の手入力支出の全項目を直す。登録時の参加者は変えず、負担額を計算し直す。
+   * @param input 在籍・精算前・手入力の支出であることの確認と、保存の競合の裁定はApplicationが担う。
+   * @returns 版を1つ進め、訂正の記録を足した新しいRoot。元のRootは変えない。
+   * @throws ExpenseInvariantViolation 資格、版、状態・上限、理由・時刻、内容の順に確かめ、最初の違反で拒否する。
+   */
+  correctBeforeSettlement(input: CorrectExpenseBeforeSettlement): GroupExpense {
+    this.requirePreSettlementOperation(input);
+    requirePreSettlement(
+      this.isBelowCorrectionLimit(),
+      'CORRECTION_LIMIT_REACHED',
+    );
+    this.requireRevisionRecordable(input);
+    const percentages = new Map(
+      input.percentages.map((p) => [p.participantId, p.percentage]),
+    );
+    requirePreSettlement(
+      input.percentages.length === this.state.allocations.length &&
+        percentages.size === this.state.allocations.length &&
+        this.state.allocations.every((a) => percentages.has(a.participantId)),
+      'PARTICIPANT_SET_MISMATCH',
+    );
+    // 値の条件と配賦を登録と一致させるため、登録の生成を再利用する。
+    const after = GroupExpense.register({
+      id: this.id.value,
+      groupId: this.state.groupId,
+      sourceOwnerSubject: this.state.sourceOwnerSubject,
+      occurredOn: input.occurredOn,
+      amount: input.amount,
+      description: input.description,
+      payerParticipantId: input.payerParticipantId,
+      participants: this.state.allocations.map((a) => ({
+        participantId: a.participantId,
+        joinOrder: a.joinOrder,
+        percentage: percentages.get(a.participantId)!,
+      })),
+    }).snapshot();
+    requirePreSettlement(
+      !after.occurredOn.equals(this.state.occurredOn) ||
+        after.total.amount !== this.state.total.amount ||
+        after.description?.value !== this.state.description?.value ||
+        after.payerParticipantId !== this.state.payerParticipantId ||
+        after.allocations.some(
+          (a, n) => a.percentage !== this.state.allocations[n].percentage,
+        ),
+      'CORRECTION_UNCHANGED',
+    );
+    return this.appendPreSettlementRevision('Corrected', input, after);
+  }
+
+  /**
+   * 精算前の手入力支出を取り消す。内容は残し、以後の変更をすべて拒否する。
+   * @param input 前提は訂正と同じ。取消の回数の上限はない。
+   * @returns 版を1つ進め、取消の記録を足した新しいRoot。元のRootは変えない。
+   * @throws ExpenseInvariantViolation 資格、版、状態、理由・時刻の順に確かめ、最初の違反で拒否する。
+   */
+  cancelBeforeSettlement(input: CancelExpenseBeforeSettlement): GroupExpense {
+    this.requirePreSettlementOperation(input);
+    this.requireRevisionRecordable(input);
+    return this.appendPreSettlementRevision('Cancelled', input, this.state);
+  }
+
+  /**
+   * 操作者が精算前の訂正・取消をできるかを、操作と同じ条件で返す。何も変えない。
+   * @param actor 本人性を確立済みの操作者と、同じ判断点で現在のOwnerか。
+   * @returns できる操作。Groupの状態と精算前であることの確認は、Applicationが担う。
+   */
+  preSettlementOptionsFor(
+    actor: Pick<PreSettlementRevisionActor, 'subject' | 'isCurrentOwner'>,
+  ): PreSettlementOptions {
+    const canCancel =
+      this.isRevisableBy(actor) &&
+      this.status !== 'Cancelled' &&
+      this.hasNoOtherHistory();
+    return Object.freeze({
+      canCorrect: canCancel && this.isBelowCorrectionLimit(),
+      canCancel,
+    });
+  }
+
+  private isRevisableBy({
+    subject,
+    isCurrentOwner,
+  }: Pick<PreSettlementRevisionActor, 'subject' | 'isCurrentOwner'>): boolean {
+    return subject === this.state.sourceOwnerSubject || isCurrentOwner === true;
+  }
+
+  private isBelowCorrectionLimit(): boolean {
+    return this.preSettlementRevisions.length < MAX_PRE_SETTLEMENT_CORRECTIONS;
+  }
+
+  /** 却下後・解放後とReceipt由来の支出の扱いは未決なので、その履歴があれば受け付けない。 */
+  private hasNoOtherHistory(): boolean {
+    return [
+      this.corrections,
+      this.bundleSplitChanges,
+      this.bundleItemMovements,
+      this.receiptItemAmountCorrections,
+      this.receiptAdjustmentAmountCorrections,
+    ].every((history) => history.length === 0);
+  }
+
+  private requirePreSettlementOperation({
+    actor,
+    expectedVersion,
+  }: CancelExpenseBeforeSettlement): void {
+    requireReference(actor.subject);
+    requirePreSettlement(
+      this.isRevisableBy(actor),
+      'ACTOR_NOT_SOURCE_OWNER_OR_OWNER',
+    );
+    requirePreSettlement(
+      expectedVersion === this.version,
+      'EXPENSE_VERSION_CONFLICT',
+    );
+    requirePreSettlement(this.status !== 'Cancelled', 'EXPENSE_CANCELLED');
+    requirePreSettlement(this.hasNoOtherHistory(), 'EXPENSE_NOT_CORRECTABLE');
+  }
+
+  private requireRevisionRecordable({
+    actor,
+    reason,
+    at,
+  }: CancelExpenseBeforeSettlement): void {
+    requireReference(actor.participantId);
+    requirePreSettlement(
+      Number.isSafeInteger(actor.joinOrder) && actor.joinOrder >= 1,
+      'JOIN_ORDER_INVALID',
+    );
+    requirePreSettlement(
+      reason === null || isExpenseText(reason),
+      'REVISION_REASON_INVALID',
+    );
+    requirePreSettlement(
+      at instanceof Date && Number.isFinite(at.getTime()),
+      'UTC_INSTANT_INVALID',
+    );
+  }
+
+  private appendPreSettlementRevision(
+    kind: PreSettlementExpenseRevision['kind'],
+    { actor, reason, at }: CancelExpenseBeforeSettlement,
+    after: GroupExpenseSnapshot,
+  ): GroupExpense {
+    const record: PreSettlementExpenseRevision = Object.freeze({
+      kind,
+      actorSubject: actor.subject,
+      actorParticipantId: actor.participantId,
+      actorJoinOrder: actor.joinOrder,
+      at: at.toISOString(),
+      reason,
+      previousVersion: this.version,
+      version: this.version + 1,
+      before: this.state,
+      after,
+    });
+    return new GroupExpense(
+      after,
+      this.initialSnapshot,
+      this.version + 1,
+      this.corrections,
+      this.bundleSplitChanges,
+      this.bundleItemMovements,
+      this.receiptItemAmountCorrections,
+      this.receiptAdjustmentAmountCorrections,
+      Object.freeze([...this.preSettlementRevisions, record]),
+    );
+  }
+
+  /** Receipt由来の操作は、手入力専用の履歴を引き継がない。落とす前に拒否する。 */
+  private requireNoPreSettlementRevision(): void {
+    requireBundleChange(
+      this.preSettlementRevisions.length === 0,
+      'EXPENSE_NOT_CORRECTABLE',
+    );
   }
 
   /**
@@ -172,6 +383,7 @@ export class GroupExpense {
           'Expense correction invariant violated',
         );
     };
+    requireCorrection(this.status !== 'Cancelled', 'EXPENSE_CANCELLED');
     requireCorrection(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,
@@ -261,6 +473,7 @@ export class GroupExpense {
       this.bundleItemMovements,
       this.receiptItemAmountCorrections,
       this.receiptAdjustmentAmountCorrections,
+      this.preSettlementRevisions,
     );
   }
 
@@ -271,6 +484,7 @@ export class GroupExpense {
    * @throws ExpenseInvariantViolation 版、Source facts、Actor、日時、固定集合または配賦が不正な場合。
    */
   changeBundleSplit(input: ChangeReceiptBundleSplit): GroupExpense {
+    this.requireNoPreSettlementRevision();
     requireBundleChange(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,
@@ -357,6 +571,7 @@ export class GroupExpense {
   reflectBundleItemMovement(
     input: ReflectReceiptBundleItemMovement,
   ): GroupExpense {
+    this.requireNoPreSettlementRevision();
     requireBundleChange(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,
@@ -470,6 +685,7 @@ export class GroupExpense {
       | ReflectReceiptItemAmountCorrection
       | ReflectReceiptAdjustmentAmountCorrection,
   ): GroupExpense {
+    this.requireNoPreSettlementRevision();
     requireBundleChange(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,

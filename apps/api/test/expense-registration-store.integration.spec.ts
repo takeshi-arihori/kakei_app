@@ -292,6 +292,7 @@ describe('PostgresExpenseRegistrationStore（#385）', () => {
         await groupActorMembershipIndexMigration(),
         await groupInvitationRecipientIndexMigration(),
         await migration(15, 'expense-recording/0015_expense_recording_storage'),
+        await migration(16, 'expense-recording/0016_expense_operation_records'),
       ]);
     } finally {
       await setup.end();

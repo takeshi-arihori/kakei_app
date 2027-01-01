@@ -1,4 +1,3 @@
-import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './support/browser-fixture';
 import {
@@ -8,74 +7,15 @@ import {
   join,
   openOverview,
   ownGroup,
-  send,
   signInRecipient,
 } from './support/group-overview-page';
-
-const rows = (page: Page) =>
-  page
-    .getByRole('region', { name: '登録の新しい順', exact: true })
-    .locator('ol > li');
-const link = (page: Page, name: string) =>
-  page.getByRole('link', { name, exact: true });
-const activeParticipants = async (page: Page, groupId: string) =>
-  (
-    await send<{
-      group: { activeParticipants: { participantId: string }[] };
-    }>(
-      page,
-      'query ($groupId: ID!) { group(groupId: $groupId) { activeParticipants { participantId } } }',
-      { groupId },
-    )
-  ).group.activeParticipants.map(({ participantId }) => participantId);
-/** 一覧の準備だけなので、登録画面を通さず、同じ同一Origin`/graphql`へ直接送って登録する。 */
-const register = async (
-  page: Page,
-  groupId: string,
-  input: Readonly<{
-    amount: number;
-    description: string | null;
-    payer: string;
-    percentages: Readonly<Record<string, number>>;
-  }>,
-) =>
-  (
-    await send<{ registerExpense: { expenseId: string } }>(
-      page,
-      'mutation ($input: RegisterExpenseInput!) { registerExpense(input: $input) { expenseId } }',
-      {
-        input: {
-          groupId,
-          operationId: randomUUID(),
-          occurredOn: '2026-01-31',
-          amount: input.amount,
-          description: input.description,
-          payerParticipantId: input.payer,
-          allocations: Object.entries(input.percentages).map(
-            ([participantId, percentage]) => ({ participantId, percentage }),
-          ),
-        },
-      },
-    )
-  ).registerExpense.expenseId;
-const registerNumbered = async (
-  page: Page,
-  groupId: string,
-  count: number,
-): Promise<string[]> => {
-  const [me] = await activeParticipants(page, groupId);
-  const ids: string[] = [];
-  for (let n = 1; n <= count; n++)
-    ids.push(
-      await register(page, groupId, {
-        amount: n,
-        description: `合成の支出${n}`,
-        payer: me,
-        percentages: { [me]: 100 },
-      }),
-    );
-  return ids;
-};
+import {
+  activeParticipants,
+  link,
+  register,
+  registerNumbered,
+  rows,
+} from './support/expense-page';
 
 test('未ログインの支出一覧は戻り先URLなしでログイン画面へ移る', async ({
   page,
@@ -260,9 +200,10 @@ test('Keyboardだけでページを移れ、axe違反がなく、320px幅と200%
   });
 
   const next = link(page, '次の20件');
+  // 前にあるLinkと、20件の見出しのLinkを通る。
   for (
     let n = 0;
-    n < 12 && !(await next.evaluate((e) => e === document.activeElement));
+    n < 32 && !(await next.evaluate((e) => e === document.activeElement));
     n++
   )
     await page.keyboard.press('Tab');

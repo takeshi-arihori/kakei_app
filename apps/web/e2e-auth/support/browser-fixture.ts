@@ -127,3 +127,15 @@ export const login = async (page: Page) => {
     .click();
   await expect(page.getByRole('status')).toHaveText('ログイン中です。');
 };
+/** 同じBrowserの別のTabで、Sessionを終えて別の利用者または同じ利用者としてログインする。 */
+export const signInAgain = async (
+  page: Page,
+  control: string,
+  user?: 'recipient',
+) => {
+  await page.context().clearCookies();
+  const tab = await page.context().newPage();
+  await prepare(tab, control, 'valid', user);
+  await login(tab);
+  await tab.close();
+};

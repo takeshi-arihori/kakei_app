@@ -5,6 +5,7 @@ type Query {
   myPendingInvitations: MyPendingInvitationList!
   group(groupId: ID!): GroupOverview!
   groupExpenses(groupId: ID!, after: ID): GroupExpenseList!
+  groupExpense(groupId: ID!, expenseId: ID!): GroupExpenseDetail!
 }
 
 type Mutation {
@@ -17,6 +18,8 @@ type Mutation {
   acceptInvitation(input: AcceptInvitationInput!): AcceptInvitationResult!
   cancelInvitation(input: CancelInvitationInput!): CancelInvitationResult!
   registerExpense(input: RegisterExpenseInput!): RegisterExpenseResult!
+  correctExpense(input: CorrectExpenseInput!): CorrectExpenseResult!
+  cancelExpense(input: CancelExpenseInput!): CancelExpenseResult!
 }
 
 type ApiStatus {
@@ -191,6 +194,35 @@ type RegisterExpenseResult {
   expenseId: ID!
 }
 
+input CorrectExpenseInput {
+  groupId: ID!
+  expenseId: ID!
+  operationId: ID!
+  expectedVersion: Int!
+  occurredOn: String! # YYYY-MM-DD
+  amount: Int! # 円
+  description: String
+  payerParticipantId: ID!
+  allocations: [ExpenseAllocationInput!]!
+  reason: String
+}
+
+type CorrectExpenseResult {
+  expenseId: ID!
+}
+
+input CancelExpenseInput {
+  groupId: ID!
+  expenseId: ID!
+  operationId: ID!
+  expectedVersion: Int!
+  reason: String
+}
+
+type CancelExpenseResult {
+  expenseId: ID!
+}
+
 type GroupExpenseList {
   items: [GroupExpenseItem!]!
   hasMore: Boolean!
@@ -204,6 +236,40 @@ type GroupExpenseItem {
   description: String
   payer: ExpenseParticipant!
   allocations: [ExpenseAllocation!]!
+  status: ExpenseStatus!
+  isCorrected: Boolean!
+}
+
+enum ExpenseStatus {
+  REGISTERED
+  CANCELLED
+}
+
+type GroupExpenseDetail {
+  expense: GroupExpenseItem!
+  version: Int!
+  viewerCanCorrect: Boolean!
+  viewerCanCancel: Boolean!
+  revisions: [ExpenseRevision!]! # 版の昇順。先頭は登録
+}
+
+type ExpenseRevision {
+  version: Int!
+  kind: ExpenseRevisionKind!
+  at: String!
+  actor: ExpenseParticipant # 登録はnull（登録者は公開しない）
+  reason: String
+  occurredOn: String!
+  amount: Int!
+  description: String
+  payer: ExpenseParticipant!
+  allocations: [ExpenseAllocation!]!
+}
+
+enum ExpenseRevisionKind {
+  REGISTERED
+  CORRECTED
+  CANCELLED
 }
 
 type ExpenseParticipant {

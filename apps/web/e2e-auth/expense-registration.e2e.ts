@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { expect, login, prepare, test } from './support/browser-fixture';
+import { expect, signInAgain, test } from './support/browser-fixture';
+import { loseResponse } from './support/expense-page';
 import {
   axeViolations,
   fitsWidth,
@@ -8,7 +9,6 @@ import {
   interceptOnce,
   join,
   ownGroup,
-  publicError,
   signInRecipient,
   uuidV4,
 } from './support/group-overview-page';
@@ -54,13 +54,6 @@ const openForm = async (page: Page, groupId: string) => {
   await expect(heading(page)).toHaveText('支出の登録');
   await expect(amount(page)).toBeEnabled();
 };
-/** APIでは成立したのに、Browserへは結果不明として届くことを再現する。 */
-const loseResponse = (page: Page) =>
-  interceptOnce(page, operation, async (route) => {
-    const response = await route.fetch();
-    expect(await response.json()).not.toHaveProperty('errors');
-    await route.fulfill(publicError('SERVICE_UNAVAILABLE'));
-  });
 /** 離れる操作のたびに確認を取り消し、出たdialogの種類を記録する。dialogが開いている間は操作の完了を待てないので、すぐに閉じる。 */
 const stayOnLeave = (page: Page) => {
   const dialogs: string[] = [];
@@ -74,15 +67,6 @@ const expectSingle = async (page: Page, groupId: string) => {
   await page.goto(pathOf(groupId));
   await expect(rows(page)).toHaveCount(1);
 };
-/** 同じBrowserの別のTabで、Sessionを終えて別の利用者または同じ利用者としてログインする。 */
-const signInAgain = async (page: Page, control: string, user?: 'recipient') => {
-  await page.context().clearCookies();
-  const tab = await page.context().newPage();
-  await prepare(tab, control, 'valid', user);
-  await login(tab);
-  await tab.close();
-};
-
 test('一覧から登録し、完了と一覧の先頭で確かめ、続けて登録できる。入力値と識別子を残さない', async ({
   page,
   control,
@@ -231,7 +215,7 @@ test('Serverで成立した後に結果が届かなくても、同じ操作の�
   await page.goto(pathOf(groupId));
   await link(page, '支出を登録する').click();
   const entries = record(page);
-  await loseResponse(page);
+  await loseResponse(page, operation);
   await amount(page).fill('100');
   await button(page, '登録する').click();
   await expect(alert(page)).toContainText(
@@ -274,7 +258,7 @@ test('結果不明の間にログインが切れても画面に留まり、同�
 }) => {
   const groupId = await ownGroup(page, control);
   await openForm(page, groupId);
-  await loseResponse(page);
+  await loseResponse(page, operation);
   await amount(page).fill('100');
   await button(page, '登録する').click();
   const retry = button(page, 'もう一度試す');
@@ -300,7 +284,7 @@ test('結果不明の間に別の利用者へ替わったら送らず、元の�
   await join(page, recipient, groupId);
   await openForm(page, groupId);
   const entries = record(page);
-  await loseResponse(page);
+  await loseResponse(page, operation);
   await amount(page).fill('100');
   await button(page, '登録する').click();
   const retry = button(page, 'もう一度試す');

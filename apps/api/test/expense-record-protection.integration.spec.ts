@@ -10,6 +10,7 @@ import {
   ExpenseRecordUnavailable,
   openExpenseRecord,
   sealExpenseRecord,
+  sealRevisedExpenseRecord,
   type ProtectedExpenseRecord,
 } from '../src/expense-recording/infrastructure/expense-record-protection.js';
 import { applySqlMigrations } from '../src/group-management/infrastructure/postgres/sql-migration.js';
@@ -160,6 +161,79 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
     expect(await openExpenseRecord(codec, await load(expense1))).toEqual(
       registrationOf(expense1),
     );
+  });
+
+  it('訂正・取消した支出で行を置き換えて読み戻すと、履歴ごと同じ支出に戻り、業務の値は平文で現れない', async () => {
+    const { expense, registeredAt } = registrationOf(expense1);
+    const actor = {
+      subject: 'test-owner-428',
+      participantId: participantB,
+      joinOrder: 2,
+      isCurrentOwner: true,
+    };
+    const revised = expense
+      .correctBeforeSettlement({
+        expectedVersion: 1,
+        actor,
+        at: new Date('2026-12-27T01:02:03.456Z'),
+        reason: 'test-reason-428',
+        occurredOn: '2026-12-02',
+        amount: 876_543,
+        description: 'test-description-428',
+        payerParticipantId: participantB,
+        percentages: [
+          { participantId: participantA, percentage: 0 },
+          { participantId: participantB, percentage: 100 },
+        ],
+      })
+      .cancelBeforeSettlement({
+        expectedVersion: 2,
+        actor,
+        at: new Date('2026-12-28T01:02:03.456Z'),
+        reason: null,
+      });
+    const record = await sealRevisedExpenseRecord(codec, {
+      expense: revised,
+      registeredAt,
+    });
+    await client.query(
+      `UPDATE expense_aggregate_record
+          SET aggregate_version = $2, schema_version = $3, key_version = $4,
+              ciphertext = $5, nonce = $6, authentication_tag = $7
+        WHERE expense_id = $1`,
+      [
+        record.expenseId,
+        record.aggregateVersion,
+        record.schemaVersion,
+        record.keyVersion,
+        record.ciphertext,
+        record.nonce,
+        record.authenticationTag,
+      ],
+    );
+
+    expect(await openExpenseRecord(codec, await load(expense1))).toEqual({
+      expense: revised,
+      registeredAt,
+    });
+    const { rows } = await client.query<{ content: string }>(
+      `SELECT concat_ws('|', to_jsonb(r)::text, encode(ciphertext, 'escape'))
+              AS content
+         FROM expense_aggregate_record r WHERE expense_id = $1`,
+      [expense1],
+    );
+    expect(rows).toHaveLength(1);
+    for (const secret of [
+      'test-owner-428',
+      'test-reason-428',
+      'test-description-428',
+      '876543',
+      '2026-12-27',
+      'Cancelled',
+      participantB,
+    ]) {
+      expect(rows[0].content).not.toContain(secret);
+    }
   });
 
   it('保存した行のどの列にも、業務の値が平文で現れない', async () => {

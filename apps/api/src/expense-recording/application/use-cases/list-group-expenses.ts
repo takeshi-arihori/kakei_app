@@ -1,4 +1,8 @@
-import type { ExpenseAllocation } from '../../domain/group-expense.js';
+import type {
+  ExpenseAllocation,
+  GroupExpense,
+  GroupExpenseSnapshot,
+} from '../../domain/group-expense.js';
 import type { ExpenseRegistration } from '../expense-registration-store.js';
 import type { ExpenseViewingMembershipPort } from '../expense-viewing-membership-port.js';
 import type {
@@ -21,11 +25,14 @@ export type ListGroupExpensesQuery = Readonly<{
   after?: string | null;
 }>;
 
-/** 支出に保存した、登録時の参加者。現在の在籍は表さない。 */
+/**
+ * 支出に保存した、ある時点の参加者。実支払者と割合では登録した時点、履歴の操作者では操作した時点を
+ * 表す。現在の在籍は表さない。
+ */
 export type GroupExpenseParticipant = Readonly<{
   /** 再参加で再利用しないParticipant参照。 */
   participantId: string;
-  /** 登録時の参加順。「参加者N」の番号になる。 */
+  /** その時点の参加順。「参加者N」の番号になる。 */
   joinOrder: number;
 }>;
 
@@ -39,23 +46,32 @@ export type GroupExpenseAllocation = Readonly<{
   burden: number;
 }>;
 
-/** 一覧の1件。登録者は公開契約にないので含めない。 */
-export type GroupExpenseListItem = Readonly<{
-  /** 支出ID。続きを読むときの`after`に使う。 */
-  expenseId: string;
+/** 支出の1つの版の内容。登録者は公開契約にないので含めない。 */
+export type GroupExpenseContent = Readonly<{
   /** YYYY-MM-DDの購入暦日。 */
   occurredOn: string;
-  /** 暗号化して保存した、UTCの登録時刻（ISO 8601、ミリ秒）。 */
-  registeredAt: string;
   /** 円の整数額。 */
   amount: number;
-  /** 登録時の内容。内容なしは`null`。 */
+  /** この版の内容。内容なしは`null`。 */
   description: string | null;
   /** 実支払者の、登録時の参加者。 */
   payer: GroupExpenseParticipant;
   /** 登録時の参加者全員の割合と負担額。参加順。 */
   allocations: readonly GroupExpenseAllocation[];
 }>;
+
+/** 一覧の1件。内容は現在の版のもの。 */
+export type GroupExpenseListItem = GroupExpenseContent &
+  Readonly<{
+    /** 支出ID。続きを読むときの`after`に使う。 */
+    expenseId: string;
+    /** 暗号化して保存した、UTCの登録時刻（ISO 8601、ミリ秒）。 */
+    registeredAt: string;
+    /** 登録済みか、取消済みか。 */
+    status: GroupExpense['status'];
+    /** 一度でも訂正したか。取り消した後も変わらない。 */
+    isCorrected: boolean;
+  }>;
 
 /** 一覧の1ページ。 */
 export type GroupExpenseList = Readonly<{
@@ -103,11 +119,15 @@ const participantOf = ({
 }: ExpenseAllocation): GroupExpenseParticipant =>
   Object.freeze({ participantId, joinOrder });
 
-const itemOf = ({
-  expense,
-  registeredAt,
-}: ExpenseRegistration): GroupExpenseListItem => {
-  const snapshot = expense.snapshot();
+/**
+ * 支出の1つの版から、公開してよい内容だけを選ぶ。一覧と詳細の履歴で同じ形にする。
+ * @param snapshot 支出の1つの版の全事実。
+ * @returns 割合を参加順に並べた内容。登録者は含まない。
+ * @throws Error 実支払者が割合の対象にいない。Domainの条件が守られていれば起きない。
+ */
+export const groupExpenseContentOf = (
+  snapshot: GroupExpenseSnapshot,
+): GroupExpenseContent => {
   const payer = snapshot.allocations.find(
     ({ participantId }) => participantId === snapshot.payerParticipantId,
   );
@@ -115,9 +135,7 @@ const itemOf = ({
     throw new Error('The payer must be one of the registered participants');
   }
   return Object.freeze({
-    expenseId: snapshot.id.value,
     occurredOn: snapshot.occurredOn.value,
-    registeredAt,
     amount: snapshot.total.amount,
     description: snapshot.description?.value ?? null,
     payer: participantOf(payer),
@@ -135,6 +153,25 @@ const itemOf = ({
   });
 };
 
+/**
+ * 支出の現在の内容と状態を、公開してよい形にする。一覧の1件と、詳細の現在の内容に使う。
+ * @param registration 現在の支出と登録時刻。
+ * @returns 一覧の1件。
+ */
+export const groupExpenseItemOf = ({
+  expense,
+  registeredAt,
+}: ExpenseRegistration): GroupExpenseListItem =>
+  Object.freeze({
+    ...groupExpenseContentOf(expense.snapshot()),
+    expenseId: expense.id.value,
+    registeredAt,
+    status: expense.status,
+    isCorrected: expense.preSettlementRevisions.some(
+      ({ kind }) => kind === 'Corrected',
+    ),
+  });
+
 const listOf = (result: GroupExpenseListReadResult): GroupExpenseList => {
   switch (result.kind) {
     case 'NotViewable':
@@ -143,7 +180,7 @@ const listOf = (result: GroupExpenseListReadResult): GroupExpenseList => {
       throw new ListGroupExpensesApplicationError('INVALID_INPUT');
     case 'Read':
       return Object.freeze({
-        items: Object.freeze(result.registrations.map(itemOf)),
+        items: Object.freeze(result.registrations.map(groupExpenseItemOf)),
         hasMore: result.hasMore,
       });
   }

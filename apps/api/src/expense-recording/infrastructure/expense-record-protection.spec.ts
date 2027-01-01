@@ -16,6 +16,7 @@ import {
   ExpenseRecordUnavailable,
   openExpenseRecord,
   sealExpenseRecord,
+  sealRevisedExpenseRecord,
   type ProtectedExpenseRecord,
 } from './expense-record-protection.js';
 
@@ -48,6 +49,26 @@ const registrationOf = (
   expense: GroupExpense.register({ ...input, ...override }),
   registeredAt,
 });
+
+/** 精算の却下後に金額を直した支出。どちらの保存形式にも入らない履歴を持つ。 */
+const correctedAfterRejection = (expense: GroupExpense): GroupExpense =>
+  expense.correctAmount({
+    expectedExpenseVersion: expense.version,
+    expectedCaseVersion: 1,
+    caseFact: {
+      groupId,
+      expenseId,
+      caseId: otherExpenseId,
+      version: 1,
+      lifecycle: 'Rejected',
+      allTargetsReleased: true,
+    },
+    actorSubject: 'actor-1',
+    currentOwnerSubject: 'actor-1',
+    amount: 2000,
+    reason: '金額の誤り',
+    correctedAt: new Date(registeredAt),
+  });
 
 /** 保存形式そのもの。変わると保存済みの支出を読めなくなる。端数1円は実支払者が負担する。 */
 const goldenPayload =
@@ -209,26 +230,12 @@ describe('支出の暗号化', () => {
 
   it('登録時の版でない支出を、鍵を割り当てる前に拒否する', async () => {
     const { codec, keyPort } = createFixture();
-    const corrected = registrationOf().expense.correctAmount({
-      expectedExpenseVersion: 1,
-      expectedCaseVersion: 1,
-      caseFact: {
-        groupId,
-        expenseId,
-        caseId: otherExpenseId,
-        version: 1,
-        lifecycle: 'Rejected',
-        allTargetsReleased: true,
-      },
-      actorSubject: 'actor-1',
-      currentOwnerSubject: 'actor-1',
-      amount: 2000,
-      reason: '金額の誤り',
-      correctedAt: new Date(registeredAt),
-    });
 
     await expectUnavailable(
-      sealExpenseRecord(codec, { expense: corrected, registeredAt }),
+      sealExpenseRecord(codec, {
+        expense: correctedAfterRejection(registrationOf().expense),
+        registeredAt,
+      }),
     );
     expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
   });
@@ -394,6 +401,429 @@ describe('支出の復号の拒否', () => {
       openExpenseRecord(codec, record, () => {
         throw new Error('alert failed');
       }),
+    );
+  });
+});
+
+const correctedAt = '2026-12-27T04:05:06.789Z';
+const cancelledAt = '2026-12-28T07:08:09.012Z';
+
+/** Ownerが全項目を直した版2の支出。端数1円は、余りの最も大きい参加者Cが負担する。 */
+const correctedExpense = (): GroupExpense =>
+  registrationOf().expense.correctBeforeSettlement({
+    expectedVersion: 1,
+    actor: {
+      subject: 'actor-2',
+      participantId: participantA,
+      joinOrder: 1,
+      isCurrentOwner: true,
+    },
+    at: new Date(correctedAt),
+    reason: '金額の誤り',
+    occurredOn: '2026-12-02',
+    amount: 2001,
+    description: null,
+    payerParticipantId: participantA,
+    percentages: [
+      { participantId: participantA, percentage: 20 },
+      { participantId: participantB, percentage: 30 },
+      { participantId: participantC, percentage: 50 },
+    ],
+  });
+
+/** 登録者が、再参加した後の参加者番号で取り消した版3の支出。 */
+const cancelledExpense = (): GroupExpense =>
+  correctedExpense().cancelBeforeSettlement({
+    expectedVersion: 2,
+    actor: {
+      subject: 'actor-1',
+      participantId: otherExpenseId,
+      joinOrder: 5,
+      isCurrentOwner: false,
+    },
+    at: new Date(cancelledAt),
+    reason: null,
+  });
+
+/** 登録時の内容は、schema版1の本文と同じ形にする。 */
+const initialContent = goldenPayload.slice(
+  goldenPayload.indexOf('"occurredOn"'),
+  -1,
+);
+const correctedContent =
+  '"occurredOn":"2026-12-02","amount":2001,"description":null,' +
+  `"payerParticipantId":"${participantA}","allocations":[` +
+  `{"participantId":"${participantA}","joinOrder":1,"percentage":20,"burden":400},` +
+  `{"participantId":"${participantB}","joinOrder":2,"percentage":30,"burden":600},` +
+  `{"participantId":"${participantC}","joinOrder":4,"percentage":50,"burden":1001}]`;
+const goldenCorrection =
+  `{"version":2,"kind":"Corrected","at":"${correctedAt}","actorSubject":"actor-2",` +
+  `"actorParticipantId":"${participantA}","actorJoinOrder":1,"reason":"金額の誤り",` +
+  `"content":{${correctedContent}}}`;
+const goldenCancellation =
+  `{"version":3,"kind":"Cancelled","at":"${cancelledAt}","actorSubject":"actor-1",` +
+  `"actorParticipantId":"${otherExpenseId}","actorJoinOrder":5,"reason":null,` +
+  `"content":{${correctedContent}}}`;
+const goldenHead =
+  `{"sourceOwnerSubject":"actor-1","registeredAt":"${registeredAt}",` +
+  `"status":"Cancelled","current":{${correctedContent}},`;
+/** schema版2の保存形式そのもの。変わると保存済みの支出を読めなくなる。 */
+const goldenRevisedPayload =
+  `${goldenHead}"initial":{${initialContent}},` +
+  `"revisions":[${goldenCorrection},${goldenCancellation}]}`;
+
+const revisedHeader = { ...header, schemaVersion: 2n, aggregateVersion: 3n };
+
+/** 正しい鍵とAADで、任意の本文をschema版2・集約の版3として暗号化した行。 */
+const revisedRecordWithPayload = async (
+  codec: ReturnType<typeof createFixture>['codec'],
+  payload: string,
+): Promise<ProtectedExpenseRecord> => {
+  const { ciphertext, nonce, authenticationTag } = await codec.seal({
+    header: revisedHeader,
+    plaintext: new TextEncoder().encode(payload),
+  });
+  return {
+    ...(await sealRevisedExpenseRecord(codec, {
+      expense: cancelledExpense(),
+      registeredAt,
+    })),
+    ciphertext,
+    nonce,
+    authenticationTag,
+  };
+};
+
+describe('訂正・取消した支出の暗号化', () => {
+  it.each<[string, () => GroupExpense, bigint]>([
+    ['訂正した', correctedExpense, 2n],
+    ['訂正して取り消した', cancelledExpense, 3n],
+    [
+      '訂正せずに取り消した',
+      () =>
+        registrationOf().expense.cancelBeforeSettlement({
+          expectedVersion: 1,
+          actor: {
+            subject: 'actor-1',
+            participantId: participantA,
+            joinOrder: 1,
+            isCurrentOwner: false,
+          },
+          at: new Date(cancelledAt),
+          reason: '二重登録',
+        }),
+      2n,
+    ],
+  ])(
+    '%s支出を、登録時の内容・全履歴・状態・登録時刻ごと同じ値へ戻す',
+    async (_name, build, aggregateVersion) => {
+      const { codec } = createFixture();
+      const expense = build();
+
+      const record = await sealRevisedExpenseRecord(codec, {
+        expense,
+        registeredAt,
+      });
+      const opened = await openExpenseRecord(codec, record);
+
+      expect(record).toMatchObject({ schemaVersion: 2n, aggregateVersion });
+      expect(opened).toEqual({ expense, registeredAt });
+      expect(opened.expense.status).toBe(expense.status);
+    },
+  );
+
+  it('訂正50回と取消1回の支出も、同じ値へ戻す', async () => {
+    const { codec } = createFixture();
+    const actor = {
+      subject: 'actor-1',
+      participantId: participantA,
+      joinOrder: 1,
+      isCurrentOwner: false,
+    };
+    let { expense } = registrationOf();
+    for (let count = 1; count <= 50; count += 1) {
+      expense = expense.correctBeforeSettlement({
+        expectedVersion: expense.version,
+        actor,
+        at: new Date(correctedAt),
+        reason: null,
+        occurredOn: '2026-12-01',
+        amount: 1001 + count,
+        description: '🍣'.repeat(50),
+        payerParticipantId: participantB,
+        percentages: input.participants,
+      });
+    }
+    expense = expense.cancelBeforeSettlement({
+      expectedVersion: 51,
+      actor,
+      at: new Date(cancelledAt),
+      reason: null,
+    });
+
+    const opened = await openExpenseRecord(
+      codec,
+      await sealRevisedExpenseRecord(codec, { expense, registeredAt }),
+    );
+
+    expect(opened).toEqual({ expense, registeredAt });
+    expect(opened.expense.version).toBe(52);
+  });
+
+  it('保存形式を、版を含むAADと本文のbyte列で固定し、平文の項目を増やさない', async () => {
+    const { codec } = createFixture();
+    const { ciphertext, nonce, authenticationTag, ...plain } =
+      await sealRevisedExpenseRecord(codec, {
+        expense: cancelledExpense(),
+        registeredAt,
+      });
+
+    const plaintext = await codec.open({
+      expectedHeader: revisedHeader,
+      envelope: {
+        header: revisedHeader,
+        aad: encodeCanonicalAad(revisedHeader),
+        ciphertext,
+        nonce,
+        authenticationTag,
+      },
+    });
+
+    expect(new TextDecoder().decode(plaintext)).toBe(goldenRevisedPayload);
+    expect(plain).toEqual({
+      expenseId,
+      groupId,
+      aggregateVersion: 3n,
+      envelopeVersion: 1n,
+      algorithmId: 'AES-256-GCM',
+      schemaVersion: 2n,
+      keyVersion: 'key-v1',
+      createdAt: new Date(registeredAt),
+    });
+  });
+
+  it.each<[string, () => GroupExpense]>([
+    ['変更のない', () => registrationOf().expense],
+    [
+      '精算前の訂正の後に、却下後の金額訂正がある',
+      () => correctedAfterRejection(correctedExpense()),
+    ],
+  ])('%s支出を、鍵を割り当てる前に拒否する', async (_name, build) => {
+    const { codec, keyPort } = createFixture();
+
+    await expectUnavailable(
+      sealRevisedExpenseRecord(codec, { expense: build(), registeredAt }),
+    );
+    expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
+  });
+
+  it('形式が不正な登録時刻を拒否する', async () => {
+    const { codec, keyPort } = createFixture();
+
+    await expectUnavailable(
+      sealRevisedExpenseRecord(codec, {
+        expense: correctedExpense(),
+        registeredAt: '2026-12-26T01:02:03Z',
+      }),
+    );
+    expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
+  });
+
+  it('登録用の暗号化は、訂正した支出を鍵を割り当てる前に拒否する', async () => {
+    const { codec, keyPort } = createFixture();
+
+    await expectUnavailable(
+      sealExpenseRecord(codec, { expense: correctedExpense(), registeredAt }),
+    );
+    expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
+  });
+});
+
+describe('訂正・取消した支出の復号の拒否', () => {
+  it.each([
+    [1n, 0n],
+    [1n, 2n],
+    [2n, 0n],
+    [2n, 1n],
+    [2n, -1n],
+    [3n, 2n],
+    [0n, 1n],
+  ])(
+    'schema版%dと集約の版%dの組を、鍵を読む前に拒否する',
+    async (schemaVersion, aggregateVersion) => {
+      const { codec, keyPort } = createFixture();
+      const record = await sealRevisedExpenseRecord(codec, {
+        expense: correctedExpense(),
+        registeredAt,
+      });
+
+      await expectUnavailable(
+        openExpenseRecord(codec, {
+          ...record,
+          schemaVersion,
+          aggregateVersion,
+        }),
+      );
+      expect(keyPort.readKey).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each<[string, (record: ProtectedExpenseRecord) => object]>([
+    ['暗号文', (r) => ({ ciphertext: flipFirstBit(r.ciphertext) })],
+    ['Tag', (r) => ({ authenticationTag: flipFirstBit(r.authenticationTag) })],
+    ['支出ID', () => ({ expenseId: otherExpenseId })],
+    ['Group', () => ({ groupId: otherGroupId })],
+    ['1つ戻した集約の版', () => ({ aggregateVersion: 2n })],
+    ['1つ進めた集約の版', () => ({ aggregateVersion: 4n })],
+    [
+      '変更の時刻にしたcreated_at',
+      () => ({ createdAt: new Date(cancelledAt) }),
+    ],
+  ])('%sが保存時と違えば拒否し、1回だけ知らせる', async (_name, change) => {
+    const { codec } = createFixture();
+    const record = await sealRevisedExpenseRecord(codec, {
+      expense: cancelledExpense(),
+      registeredAt,
+    });
+    const onUnavailable = vi.fn();
+
+    await expectUnavailable(
+      openExpenseRecord(codec, { ...record, ...change(record) }, onUnavailable),
+    );
+    expect(onUnavailable).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it('同じ支出の前の版の暗号文を、新しい版の行へ戻しても拒否する', async () => {
+    const { codec } = createFixture();
+    const latest = await sealRevisedExpenseRecord(codec, {
+      expense: cancelledExpense(),
+      registeredAt,
+    });
+    for (const previous of [
+      await sealExpenseRecord(codec, registrationOf()),
+      await sealRevisedExpenseRecord(codec, {
+        expense: correctedExpense(),
+        registeredAt,
+      }),
+    ]) {
+      await expectUnavailable(
+        openExpenseRecord(codec, {
+          ...previous,
+          schemaVersion: latest.schemaVersion,
+          aggregateVersion: latest.aggregateVersion,
+        }),
+      );
+    }
+  });
+
+  it('認証済みの集約の版が、履歴から求めた版と違えば拒否する', async () => {
+    const { codec } = createFixture();
+    const payload = new TextEncoder().encode(goldenRevisedPayload);
+    const wrongHeader = { ...revisedHeader, aggregateVersion: 4n };
+    const { ciphertext, nonce, authenticationTag } = await codec.seal({
+      header: wrongHeader,
+      plaintext: payload,
+    });
+
+    await expectUnavailable(
+      openExpenseRecord(codec, {
+        ...(await revisedRecordWithPayload(codec, goldenRevisedPayload)),
+        aggregateVersion: 4n,
+        ciphertext,
+        nonce,
+        authenticationTag,
+      }),
+    );
+  });
+
+  it('固定した本文は、そのままなら復号できる', async () => {
+    const { codec } = createFixture();
+
+    expect(
+      await openExpenseRecord(
+        codec,
+        await revisedRecordWithPayload(codec, goldenRevisedPayload),
+      ),
+    ).toEqual({ expense: cancelledExpense(), registeredAt });
+  });
+
+  const edited = (from: string, to: string, part = goldenRevisedPayload) =>
+    goldenRevisedPayload.replace(part, part.replace(from, to));
+
+  it.each<[string, string]>([
+    ['登録だけの本文', goldenPayload],
+    ['知らない項目がある', edited('{', '{"extra":1,')],
+    ['履歴に知らない項目がある', edited('{', '{"extra":1,', goldenCorrection)],
+    ['状態がない', edited('"status":"Cancelled",', '')],
+    ['状態が履歴と違う', edited('"Cancelled"', '"Registered"')],
+    [
+      '現在の内容が履歴と違う',
+      edited('"amount":2001', '"amount":2002', goldenHead),
+    ],
+    ['登録時の金額だけが違う', edited('"amount":1001', '"amount":1002')],
+    ['登録時の発生日が配列', edited('"2026-12-01"', '["2026-12-01"]')],
+    [
+      '各版の負担額が割合と合わない',
+      edited(':1001}', ':1000}', goldenCorrection),
+    ],
+    [
+      '訂正の発生日が配列',
+      goldenRevisedPayload.replaceAll('"2026-12-02"', '["2026-12-02"]'),
+    ],
+    [
+      '訂正の参加順だけが違う',
+      edited('"joinOrder":4', '"joinOrder":3', goldenCorrection),
+    ],
+    [
+      '取消の内容が直前と違う',
+      edited('"amount":2001', '"amount":2002', goldenCancellation),
+    ],
+    ['履歴の版が飛んでいる', edited('"version":2', '"version":3')],
+    ['知らない種別', edited('"Corrected"', '"Restored"')],
+    ['時刻の形式が違う', edited('.789Z', '.7890Z')],
+    ['操作者が空', edited('"actor-2"', '""')],
+    [
+      '操作者の番号が文字列',
+      edited('"actorJoinOrder":1', '"actorJoinOrder":"1"'),
+    ],
+    ['理由が空', edited('"金額の誤り"', '""')],
+    ['理由の項目がない', edited('"reason":null,', '')],
+    ['履歴が空', edited(`${goldenCorrection},${goldenCancellation}`, '')],
+    ['履歴が1件足りない', edited(`${goldenCorrection},`, '')],
+    [
+      '履歴の順序が違う',
+      edited(
+        `${goldenCorrection},${goldenCancellation}`,
+        `${goldenCancellation},${goldenCorrection}`,
+      ),
+    ],
+    [
+      '履歴が配列でない',
+      edited(
+        /"revisions":.*$/.exec(goldenRevisedPayload)![0],
+        '"revisions":{}}',
+      ),
+    ],
+  ])('本文が不正（%s）なら拒否する', async (_name, payload) => {
+    expect(payload).not.toBe(goldenRevisedPayload);
+    const { codec } = createFixture();
+
+    await expectUnavailable(
+      openExpenseRecord(codec, await revisedRecordWithPayload(codec, payload)),
+    );
+  });
+
+  it('訂正した支出の本文を、登録だけの支出の行としては読まない', async () => {
+    const { codec } = createFixture();
+
+    await expectUnavailable(
+      openExpenseRecord(
+        codec,
+        await recordWithPayload(
+          codec,
+          new TextEncoder().encode(goldenRevisedPayload),
+        ),
+      ),
     );
   });
 });

@@ -1,4 +1,3 @@
-import { ExpenseInvariantViolation } from '../../domain/expense-invariant-violation.js';
 import {
   GroupExpense,
   type ExpenseParticipantInput,
@@ -16,6 +15,11 @@ import type {
   ExpenseRegistrationScope,
   ExpenseRegistrationStore,
 } from '../expense-registration-store.js';
+import {
+  isUuidV4,
+  isValidManualExpense,
+  manualExpenseContentOf,
+} from './manual-expense-input.js';
 
 /** 手入力支出の登録のCommand。操作者以外はClientの入力で、Use Caseが検査する。 */
 export type RegisterManualExpenseCommand = Readonly<{
@@ -102,16 +106,6 @@ type Settlement =
       code: 'NOT_FOUND' | 'CONFLICT' | 'OPERATION_MISMATCH';
     }>;
 
-const UUID_V4 =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-/** GraphQL `Int`の上限。Domainの安全な整数の制限より狭い、公開契約の上限。 */
-const MAX_AMOUNT = 2_147_483_647;
-/** Asia/Tokyoは夏時間を持たず、常にUTC+9時間。 */
-const TOKYO_OFFSET_MS = 9 * 60 * 60 * 1000;
-
-const tokyoDateOf = (instant: Date): string =>
-  new Date(instant.getTime() + TOKYO_OFFSET_MS).toISOString().slice(0, 10);
-
 const settledReplay = (
   replay: ExpenseRegistrationReplay,
 ): Settlement | null => {
@@ -185,10 +179,7 @@ export class RegisterManualExpenseService<BorrowedQuery> {
     return Object.freeze({ expenseId: settlement.expenseId });
   }
 
-  /**
-   * 入力だけで決まる条件をすべて確かめ、以後の処理が使う値を複製して固定する。
-   * 割合・内容・暦日のRuleはDomainに任せ、ここへ複製しない。
-   */
+  /** 入力だけで決まる条件をすべて確かめ、以後の処理が使う値を複製して固定する。 */
   private validate(
     command: RegisterManualExpenseCommand,
   ): ExpenseRegistrationOperation {
@@ -196,49 +187,13 @@ export class RegisterManualExpenseService<BorrowedQuery> {
       groupId: command.groupId,
       actorSubject: command.actorSubject,
       operationId: command.operationId,
-      content: {
-        occurredOn: command.occurredOn,
-        amount: command.amount,
-        description: command.description ?? null,
-        payerParticipantId: command.payerParticipantId,
-        allocations: command.allocations
-          .map(({ participantId, percentage }) => ({
-            participantId,
-            percentage,
-          }))
-          .sort((left, right) =>
-            left.participantId < right.participantId ? -1 : 1,
-          ),
-      },
+      content: manualExpenseContentOf(command),
     };
-    const { content } = operation;
     if (
-      !UUID_V4.test(operation.groupId) ||
-      !UUID_V4.test(operation.operationId) ||
-      !Number.isInteger(content.amount) ||
-      content.amount < 1 ||
-      content.amount > MAX_AMOUNT
+      !isUuidV4(operation.groupId) ||
+      !isUuidV4(operation.operationId) ||
+      !isValidManualExpense(operation, this.dependencies.now)
     ) {
-      throw new RegisterManualExpenseApplicationError('INVALID_INPUT');
-    }
-    try {
-      // 参加順は在籍確認まで分からないので、可否に影響しない仮の順と仮のIDで検査だけを行う。
-      this.createExpense(
-        operation,
-        operation.operationId,
-        content.allocations.map((allocation, index) => ({
-          ...allocation,
-          joinOrder: index + 1,
-        })),
-      );
-    } catch (error) {
-      if (error instanceof ExpenseInvariantViolation) {
-        throw new RegisterManualExpenseApplicationError('INVALID_INPUT');
-      }
-      throw error;
-    }
-    // どちらも検査済みのYYYY-MM-DDなので、文字列の順が暦日の順になる。
-    if (content.occurredOn > tokyoDateOf(this.dependencies.now())) {
       throw new RegisterManualExpenseApplicationError('INVALID_INPUT');
     }
     return operation;

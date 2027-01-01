@@ -11,6 +11,8 @@ import {
 } from '../../domain/group.js';
 import {
   ExpenseMembershipUnavailable,
+  PostgresExpenseChangeMembership,
+  PostgresExpenseDetailViewingMembership,
   PostgresExpenseRegistrationMembership,
   PostgresExpenseViewingMembership,
   type ExpenseMembershipIntegritySignal,
@@ -116,6 +118,8 @@ const setup = (
     onDeniedIndexHit,
     registration: new PostgresExpenseRegistrationMembership(dependencies),
     viewing: new PostgresExpenseViewingMembership(dependencies),
+    change: new PostgresExpenseChangeMembership(dependencies),
+    detail: new PostgresExpenseDetailViewingMembership(dependencies),
   };
 };
 
@@ -135,7 +139,7 @@ const expectOpaque = (error: Error) => {
   expect(error.cause).toBeUndefined();
 };
 
-describe.each(['registration', 'viewing'] as const)(
+describe.each(['registration', 'viewing', 'change', 'detail'] as const)(
   '在籍確認の準備と順序（%s）',
   (purpose) => {
     const allSteps: Step[] = ['index', 'lock', 'recheck', 'load', 'decrypt'];
@@ -283,6 +287,35 @@ describe('用途ごとの結果', () => {
         .prepare(input)
         .then((p) => p.confirm(setup({ group: closingGroup }).query)),
     ).resolves.toEqual({ kind: 'Confirmed' });
+    expect(onDeniedIndexHit).not.toHaveBeenCalled();
+  });
+
+  it('変更は本人の参照とOwnerかを、詳細はOwnerかとActiveかを返す', async () => {
+    const { change, detail } = setup();
+
+    await expect(
+      change.prepare(input).then((p) => p.confirm(setup().query)),
+    ).resolves.toEqual({
+      kind: 'Confirmed',
+      participantId: PARTICIPANT_ID,
+      joinOrder: 1,
+      isCurrentOwner: true,
+    });
+    await expect(
+      detail.prepare(input).then((p) => p.confirm(setup().query)),
+    ).resolves.toEqual({
+      kind: 'Confirmed',
+      isCurrentOwner: true,
+      isGroupActive: true,
+    });
+  });
+
+  it('Closing中のOwnerの変更は、索引の不整合ではないので通知せずに断る', async () => {
+    const { change, query, onDeniedIndexHit } = setup({ group: closingGroup });
+
+    await expect(
+      change.prepare(input).then((p) => p.confirm(query)),
+    ).resolves.toEqual({ kind: 'NotAvailable' });
     expect(onDeniedIndexHit).not.toHaveBeenCalled();
   });
 });

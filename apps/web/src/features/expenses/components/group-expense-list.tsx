@@ -1,77 +1,48 @@
 import Link from 'next/link';
-import { Time } from '../../../shared/ui/primitives/time';
-import { expenseListPath } from '../expense-list-path';
+import { expenseDetailPath, expenseListPath } from '../expense-list-path';
 import type {
   ExpenseGroup,
   GroupExpenseItem,
   GroupExpenseList,
 } from '../graphql/group-expenses-response';
-import { findActive, participantLabel } from '../participant-label';
-
-type ActiveParticipants = ExpenseGroup['activeParticipants'];
-
-const yen = new Intl.NumberFormat('ja-JP');
-const formatYen = (amount: number) => `${yen.format(amount)}円`;
+import {
+  ArchivedNote,
+  ExpenseContentItems,
+  ExpenseDescription,
+  ExpenseMarks,
+  RejoinNote,
+} from './expense-content';
 
 function ExpenseItem(
-  props: Readonly<{ expense: GroupExpenseItem; active: ActiveParticipants }>,
+  props: Readonly<{
+    expense: GroupExpenseItem;
+    active: ExpenseGroup['activeParticipants'];
+    href: string;
+  }>,
 ) {
-  const { expense, active } = props;
+  const { expense, active, href } = props;
   return (
     <li className="group-item">
       <h3>
-        {/* 書字方向を変える文字が入っていても、周りの表示へ影響させない。 */}
-        {expense.description === null ? (
-          '内容なし'
-        ) : (
-          <bdi>{expense.description}</bdi>
-        )}
+        <a href={href}>
+          <ExpenseDescription value={expense.description} />
+        </a>
       </h3>
+      <ExpenseMarks expense={expense} />
       <dl>
-        <div>
-          <dt>金額</dt>
-          <dd>{formatYen(expense.amount)}</dd>
-        </div>
-        <div>
-          <dt>発生日</dt>
-          <dd>
-            <time dateTime={expense.occurredOn}>
-              {expense.occurredOn.replaceAll('-', '/')}
-            </time>
-          </dd>
-        </div>
-        <div>
-          <dt>支払った人</dt>
-          <dd>{participantLabel(expense.payer, active)}</dd>
-        </div>
-        <div>
-          <dt>登録した日時</dt>
-          <dd>
-            <Time value={expense.registeredAt} />
-          </dd>
-        </div>
-        <div className="expense-burdens">
-          <dt>負担の内訳</dt>
-          <dd>
-            <ul>
-              {expense.allocations.map(
-                ({ participant, percentage, burden }) => (
-                  <li key={participant.participantId}>
-                    <span>{participantLabel(participant, active)}</span>{' '}
-                    <span>{percentage}%</span> <span>{formatYen(burden)}</span>
-                  </li>
-                ),
-              )}
-            </ul>
-          </dd>
-        </div>
+        <ExpenseContentItems
+          content={expense}
+          registeredAt={expense.registeredAt}
+          active={active}
+        />
       </dl>
     </li>
   );
 }
 
 /**
- * Groupの支出の1ページを、APIが返した順（登録の新しい順）のまま表示する（同ADR §2・§4）。
+ * Groupの支出の1ページを、APIが返した順（登録の新しい順）のまま表示する（ADR `manual-expense-public-contract` §2・§4）。
+ * 取り消した支出も元の位置に残し、各行の見出しを詳細へのLinkにする（ADR `manual-expense-correction-and-cancellation` §3・§8）。
  * @param props 検査済みの一覧と、参加者を見分けるためのGroupの情報。
  * @returns 一覧または空状態、必要な説明、前後のページへのLink。
  */
@@ -86,22 +57,16 @@ export function GroupExpenseListView(
   const { groupId, after, group } = props;
   const { items, hasMore } = props.list;
   const active = group.activeParticipants;
-  const someoneLeft = items.some(({ allocations }) =>
-    allocations.some(
-      ({ participant }) => findActive(participant, active) === undefined,
-    ),
-  );
   return (
     <section className="group-list" aria-labelledby="expenses-heading">
       <h2 id="expenses-heading">登録の新しい順</h2>
-      {group.lifecycle === 'ARCHIVED' && (
-        <p>アーカイブ済みのグループの支出です。</p>
-      )}
-      {someoneLeft && (
-        <p>
-          退出して再参加した人には、新しい番号が付きます。以前の支出は、前の番号のまま「退出済み」と表示します。
-        </p>
-      )}
+      <ArchivedNote lifecycle={group.lifecycle} />
+      <RejoinNote
+        participants={items.flatMap(({ allocations }) =>
+          allocations.map(({ participant }) => participant),
+        )}
+        active={active}
+      />
       {items.length === 0 ? (
         <p>
           {after === undefined
@@ -115,6 +80,7 @@ export function GroupExpenseListView(
               key={expense.expenseId}
               expense={expense}
               active={active}
+              href={expenseDetailPath(groupId, expense.expenseId, after)}
             />
           ))}
         </ol>

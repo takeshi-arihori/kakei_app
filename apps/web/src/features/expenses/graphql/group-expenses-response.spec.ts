@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseExpenseGroup,
+  parseGroupExpense,
   parseGroupExpenses,
 } from './group-expenses-response';
 
@@ -19,6 +20,8 @@ const item = {
     { participant: payer, percentage: 50, burden: 501 },
     { participant: other, percentage: 50, burden: 500 },
   ],
+  status: 'REGISTERED',
+  isCorrected: false,
 };
 const list = (items: unknown, hasMore: unknown = false) => ({
   groupExpenses: { items, hasMore },
@@ -58,6 +61,8 @@ describe('groupExpensesの応答の検査', () => {
     ['Intを超える金額', { amount: 2_147_483_648 }],
     ['空の内容', { description: '' }],
     ['内容の欠落', { description: undefined }],
+    ['未知の状態', { status: 'constructor' }],
+    ['真偽値でない訂正の有無', { isCorrected: 0 }],
     ['対象にいない支払った人', { payer: { ...payer, participantId: 'x' } }],
     ['支払った人の番号の不一致', { payer: { ...payer, joinOrder: 2 } }],
     ['対象なし', { allocations: [] }],
@@ -103,6 +108,201 @@ describe('groupExpensesの応答の検査', () => {
       list([], true),
     ])
       expect(parseGroupExpenses(data)).toBeUndefined();
+  });
+});
+
+describe('groupExpenseの応答の検査', () => {
+  const content = {
+    occurredOn: item.occurredOn,
+    amount: item.amount,
+    description: item.description,
+    payer,
+    allocations: item.allocations,
+  };
+  const registered = {
+    ...content,
+    version: 1,
+    kind: 'REGISTERED',
+    at: item.registeredAt,
+    actor: null,
+    reason: null,
+  };
+  const corrected = {
+    ...content,
+    version: 2,
+    kind: 'CORRECTED',
+    at: '2026-12-03T01:02:03.004Z',
+    actor: other,
+    reason: '合成の理由',
+  };
+  const cancelled = {
+    ...corrected,
+    version: 3,
+    kind: 'CANCELLED',
+    reason: null,
+  };
+  const detail = (
+    expense: Readonly<Record<string, unknown>>,
+    revisions: unknown,
+    change: Readonly<Record<string, unknown>> = {},
+  ) => ({
+    groupExpense: {
+      expense: { ...item, ...expense },
+      version: Array.isArray(revisions) ? revisions.length : 1,
+      viewerCanCorrect: false,
+      viewerCanCancel: false,
+      revisions,
+      ...change,
+    },
+  });
+  const all = [registered, corrected, cancelled];
+  const both = { status: 'CANCELLED', isCorrected: true };
+
+  it('現在の内容と履歴を、順序を変えずに契約の項目だけで返す', () => {
+    expect(
+      parseGroupExpense(
+        detail({ ...both, extra: 'x' }, [
+          { ...registered, extra: 'x' },
+          corrected,
+          cancelled,
+        ]),
+      ),
+    ).toEqual({
+      expense: { ...item, ...both },
+      version: 3,
+      viewerCanCorrect: false,
+      viewerCanCancel: false,
+      revisions: all,
+    });
+  });
+
+  it.each([
+    [true, true],
+    // 訂正の上限に達した支出は、取り消せるが訂正できない。
+    [false, true],
+    [false, false],
+  ])(
+    '訂正できるか（%s）と取り消せるか（%s）を、APIの値のまま返す',
+    (viewerCanCorrect, viewerCanCancel) => {
+      const can = { viewerCanCorrect, viewerCanCancel };
+      expect(parseGroupExpense(detail({}, [registered], can))).toMatchObject({
+        version: 1,
+        ...can,
+      });
+    },
+  );
+
+  it.each([
+    ['版が最後の履歴と違う', {}, [registered], { version: 2 }],
+    ['版の欠落', {}, [registered], { version: undefined }],
+    ['真偽値でない可否', {}, [registered], { viewerCanCancel: 'true' }],
+    ['訂正の可否の欠落', {}, [registered], { viewerCanCorrect: undefined }],
+    [
+      '取り消せないのに訂正できる',
+      {},
+      [registered],
+      { viewerCanCorrect: true },
+    ],
+    ['取消済みなのに取り消せる', both, all, { viewerCanCancel: true }],
+  ])('%sなら、操作を出さず全体を拒否する', (_, expense, revisions, change) => {
+    expect(
+      parseGroupExpense(detail(expense, revisions, change)),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ['登録だけ', {}, [registered]],
+    ['訂正だけ', { isCorrected: true }, [registered, corrected]],
+    [
+      '訂正のない取消',
+      { status: 'CANCELLED' },
+      [registered, { ...cancelled, version: 2 }],
+    ],
+    [
+      '上限まで訂正した後の取消',
+      both,
+      [
+        registered,
+        ...Array.from({ length: 50 }, (_, n) => ({
+          ...corrected,
+          version: n + 2,
+        })),
+        { ...cancelled, version: 52 },
+      ],
+    ],
+  ])('%sの履歴を受け入れる', (_, expense, revisions) => {
+    expect(
+      parseGroupExpense(detail(expense, revisions))?.revisions,
+    ).toHaveLength(revisions.length);
+  });
+
+  it.each([
+    ['履歴なし', {}, []],
+    ['先頭が登録でない', both, [{ ...corrected, version: 1 }]],
+    [
+      '版の欠番',
+      { status: 'CANCELLED' },
+      [registered, { ...cancelled, version: 3 }],
+    ],
+    ['2回の登録', {}, [registered, { ...registered, version: 2 }]],
+    [
+      '取消の後の版',
+      both,
+      [
+        registered,
+        { ...cancelled, version: 2 },
+        { ...corrected, version: 3 },
+        { ...cancelled, version: 4 },
+      ],
+    ],
+    ['操作者のある登録', {}, [{ ...registered, actor: other }]],
+    ['理由のある登録', {}, [{ ...registered, reason: '合成の理由' }]],
+    [
+      '操作者のない訂正',
+      { isCorrected: true },
+      [registered, { ...corrected, actor: null }],
+    ],
+    [
+      '空の理由',
+      { isCorrected: true },
+      [registered, { ...corrected, reason: '' }],
+    ],
+    [
+      '未知の種別',
+      { isCorrected: true },
+      [registered, { ...corrected, kind: 'constructor' }],
+    ],
+    [
+      '時刻の形式',
+      { isCorrected: true },
+      [registered, { ...corrected, at: '2026-12-03' }],
+    ],
+    [
+      '合計の合わない版',
+      { isCorrected: true },
+      [registered, { ...corrected, amount: 1 }],
+    ],
+    ['状態と履歴の不一致', { isCorrected: true }, all],
+    ['訂正の有無と履歴の不一致', {}, [registered, corrected]],
+    ['契約外の現在の内容', { amount: 1 }, [registered]],
+    [
+      '上限を超える版',
+      { isCorrected: true },
+      [
+        registered,
+        ...Array.from({ length: 52 }, (_, n) => ({
+          ...corrected,
+          version: n + 2,
+        })),
+      ],
+    ],
+  ])('%sなら、一部だけを返さず全体を拒否する', (_, expense, revisions) => {
+    expect(parseGroupExpense(detail(expense, revisions))).toBeUndefined();
+  });
+
+  it('詳細の形が違う応答を拒否する', () => {
+    for (const data of [null, {}, { groupExpense: null }, detail({}, null)])
+      expect(parseGroupExpense(data)).toBeUndefined();
   });
 });
 

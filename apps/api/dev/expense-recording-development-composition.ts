@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { ChangeManualExpenseService } from '../src/expense-recording/application/use-cases/change-manual-expense.js';
+import { GetGroupExpenseService } from '../src/expense-recording/application/use-cases/get-group-expense.js';
 import { ListGroupExpensesService } from '../src/expense-recording/application/use-cases/list-group-expenses.js';
 import { RegisterManualExpenseService } from '../src/expense-recording/application/use-cases/register-manual-expense.js';
+import { PostgresExpenseChangeStore } from '../src/expense-recording/infrastructure/postgres/postgres-expense-change-store.js';
 import { PostgresExpenseRegistrationStore } from '../src/expense-recording/infrastructure/postgres/postgres-expense-registration-store.js';
+import { PostgresGroupExpenseDetailReader } from '../src/expense-recording/infrastructure/postgres/postgres-group-expense-detail-reader.js';
 import { PostgresGroupExpenseListReader } from '../src/expense-recording/infrastructure/postgres/postgres-group-expense-list-reader.js';
 import type { ExpenseRecordingGraphQLUseCases } from '../src/expense-recording/presentation/graphql/expense-recording-resolvers.js';
 import {
+  PostgresExpenseChangeMembership,
+  PostgresExpenseDetailViewingMembership,
   PostgresExpenseRegistrationMembership,
   PostgresExpenseViewingMembership,
 } from '../src/group-management/infrastructure/postgres/expense-membership-confirmation.js';
@@ -19,8 +25,10 @@ import type { GroupManagementDevelopmentKeys } from './group-management-developm
  * RandomなGroup IDを持つ。操作者、支出の値、元の例外は含めない。
  *
  * - `EXPENSE_REGISTRATION_UNAVAILABLE`: 登録の障害、または結果不明
+ * - `EXPENSE_CHANGE_UNAVAILABLE`: 訂正・取消の障害（読めない支出を含む）、または結果不明
  * - `EXPENSE_LIST_UNAVAILABLE`: 一覧の接続・SQL・在籍確認の障害
- * - `EXPENSE_RECORD_UNAVAILABLE`: 復号・検証できない支出がある
+ * - `EXPENSE_DETAIL_UNAVAILABLE`: 1件の詳細の接続・SQL・在籍確認の障害
+ * - `EXPENSE_RECORD_UNAVAILABLE`: 一覧か詳細で、復号・検証できない支出がある
  * - `EXPENSE_MEMBERSHIP_UNAVAILABLE`: 接続を取る前の、在籍確認の準備（鍵）の障害
  * - `EXPENSE_MEMBERSHIP_INTEGRITY_ALERT`: 索引の行が残るのに、閲覧の対象者でない
  */
@@ -28,7 +36,9 @@ export type ExpenseDevelopmentSignal =
   | Readonly<{
       code:
         | 'EXPENSE_REGISTRATION_UNAVAILABLE'
+        | 'EXPENSE_CHANGE_UNAVAILABLE'
         | 'EXPENSE_LIST_UNAVAILABLE'
+        | 'EXPENSE_DETAIL_UNAVAILABLE'
         | 'EXPENSE_RECORD_UNAVAILABLE'
         | 'EXPENSE_MEMBERSHIP_UNAVAILABLE';
     }>
@@ -59,7 +69,7 @@ const alertingPreparation = <Input, Prepared>(
  * Group ManagementのAdapterを、ここだけでつなぐ。
  * @param options 業務Pool、使い捨ての支出とGroupの鍵、通知先。通知先は、Transactionの中からも
  *   呼ぶので、同期で短時間に終えること。
- * @returns 登録と一覧のUse Case。
+ * @returns 登録、一覧、訂正・取消、詳細のUse Case。
  */
 export const createExpenseRecordingDevelopmentUseCases = (
   options: Readonly<{
@@ -115,10 +125,47 @@ export const createExpenseRecordingDevelopmentUseCases = (
       onPreparationUnavailable,
     ),
   );
+  const changes = new ChangeManualExpenseService(
+    new PostgresExpenseChangeStore({
+      pool,
+      codec: expenseCodec,
+      operationDigestKeys: keys.operationDigestKeys,
+      onUnavailable: () => onSignal({ code: 'EXPENSE_CHANGE_UNAVAILABLE' }),
+    }),
+    alertingPreparation(
+      new PostgresExpenseChangeMembership(membership),
+      onPreparationUnavailable,
+    ),
+    { now: () => new Date() },
+  );
+  const details = new GetGroupExpenseService(
+    new PostgresGroupExpenseDetailReader({
+      pool,
+      codec: expenseCodec,
+      onUnavailable: ({ kind }) =>
+        onSignal({
+          code:
+            kind === 'ExpenseRecordUnavailable'
+              ? 'EXPENSE_RECORD_UNAVAILABLE'
+              : 'EXPENSE_DETAIL_UNAVAILABLE',
+        }),
+    }),
+    alertingPreparation(
+      new PostgresExpenseDetailViewingMembership(membership),
+      onPreparationUnavailable,
+    ),
+  );
   return Object.freeze({
     registrations: Object.freeze({
       register: registrations.register.bind(registrations),
     }),
     lists: Object.freeze({ list: lists.list.bind(lists) }),
+    revisions: Object.freeze({
+      changes: Object.freeze({
+        correct: changes.correct.bind(changes),
+        cancel: changes.cancel.bind(changes),
+      }),
+      details: Object.freeze({ get: details.get.bind(details) }),
+    }),
   });
 };

@@ -28,6 +28,19 @@ export type ApiStatus = {
   status: Scalars['String']['output'];
 };
 
+export type CancelExpenseInput = {
+  expectedVersion: Scalars['Int']['input'];
+  expenseId: Scalars['ID']['input'];
+  groupId: Scalars['ID']['input'];
+  operationId: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type CancelExpenseResult = {
+  __typename?: 'CancelExpenseResult';
+  expenseId: Scalars['ID']['output'];
+};
+
 export type CancelInvitationInput = {
   expectedVersion: Scalars['Int']['input'];
   groupId: Scalars['ID']['input'];
@@ -39,6 +52,24 @@ export type CancelInvitationResult = {
   __typename?: 'CancelInvitationResult';
   groupId: Scalars['ID']['output'];
   invitationId: Scalars['ID']['output'];
+};
+
+export type CorrectExpenseInput = {
+  allocations: Array<ExpenseAllocationInput>;
+  amount: Scalars['Int']['input'];
+  description?: InputMaybe<Scalars['String']['input']>;
+  expectedVersion: Scalars['Int']['input'];
+  expenseId: Scalars['ID']['input'];
+  groupId: Scalars['ID']['input'];
+  occurredOn: Scalars['String']['input'];
+  operationId: Scalars['ID']['input'];
+  payerParticipantId: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type CorrectExpenseResult = {
+  __typename?: 'CorrectExpenseResult';
+  expenseId: Scalars['ID']['output'];
 };
 
 export type CreateGroupInput = {
@@ -81,6 +112,31 @@ export type ExpenseParticipant = {
   participantId: Scalars['ID']['output'];
 };
 
+export type ExpenseRevision = {
+  __typename?: 'ExpenseRevision';
+  actor?: Maybe<ExpenseParticipant>;
+  allocations: Array<ExpenseAllocation>;
+  amount: Scalars['Int']['output'];
+  at: Scalars['String']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  kind: ExpenseRevisionKind;
+  occurredOn: Scalars['String']['output'];
+  payer: ExpenseParticipant;
+  reason?: Maybe<Scalars['String']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export enum ExpenseRevisionKind {
+  Cancelled = 'CANCELLED',
+  Corrected = 'CORRECTED',
+  Registered = 'REGISTERED'
+}
+
+export enum ExpenseStatus {
+  Cancelled = 'CANCELLED',
+  Registered = 'REGISTERED'
+}
+
 export type GroupActiveParticipant = {
   __typename?: 'GroupActiveParticipant';
   isMe: Scalars['Boolean']['output'];
@@ -89,15 +145,26 @@ export type GroupActiveParticipant = {
   participantId: Scalars['ID']['output'];
 };
 
+export type GroupExpenseDetail = {
+  __typename?: 'GroupExpenseDetail';
+  expense: GroupExpenseItem;
+  revisions: Array<ExpenseRevision>;
+  version: Scalars['Int']['output'];
+  viewerCanCancel: Scalars['Boolean']['output'];
+  viewerCanCorrect: Scalars['Boolean']['output'];
+};
+
 export type GroupExpenseItem = {
   __typename?: 'GroupExpenseItem';
   allocations: Array<ExpenseAllocation>;
   amount: Scalars['Int']['output'];
   description?: Maybe<Scalars['String']['output']>;
   expenseId: Scalars['ID']['output'];
+  isCorrected: Scalars['Boolean']['output'];
   occurredOn: Scalars['String']['output'];
   payer: ExpenseParticipant;
   registeredAt: Scalars['String']['output'];
+  status: ExpenseStatus;
 };
 
 export type GroupExpenseList = {
@@ -155,7 +222,9 @@ export type IssueRecipientCodeResult = {
 export type Mutation = {
   __typename?: 'Mutation';
   acceptInvitation: AcceptInvitationResult;
+  cancelExpense: CancelExpenseResult;
   cancelInvitation: CancelInvitationResult;
+  correctExpense: CorrectExpenseResult;
   createGroup: CreateGroupResult;
   createInvitationFromRecipientCode: CreateInvitationFromRecipientCodeResult;
   issueRecipientCode: IssueRecipientCodeResult;
@@ -169,8 +238,18 @@ export type MutationAcceptInvitationArgs = {
 };
 
 
+export type MutationCancelExpenseArgs = {
+  input: CancelExpenseInput;
+};
+
+
 export type MutationCancelInvitationArgs = {
   input: CancelInvitationInput;
+};
+
+
+export type MutationCorrectExpenseArgs = {
+  input: CorrectExpenseInput;
 };
 
 
@@ -231,6 +310,7 @@ export type Query = {
   __typename?: 'Query';
   apiStatus: ApiStatus;
   group: GroupOverview;
+  groupExpense: GroupExpenseDetail;
   groupExpenses: GroupExpenseList;
   myGroups: MyGroupList;
   myPendingInvitations: MyPendingInvitationList;
@@ -239,6 +319,12 @@ export type Query = {
 
 
 export type QueryGroupArgs = {
+  groupId: Scalars['ID']['input'];
+};
+
+
+export type QueryGroupExpenseArgs = {
+  expenseId: Scalars['ID']['input'];
   groupId: Scalars['ID']['input'];
 };
 
@@ -369,8 +455,12 @@ export type ResolversTypes = {
   AcceptInvitationResult: ResolverTypeWrapper<AcceptInvitationResult>;
   ApiStatus: ResolverTypeWrapper<ApiStatus>;
   Boolean: ResolverTypeWrapper<Scalars['Boolean']['output']>;
+  CancelExpenseInput: CancelExpenseInput;
+  CancelExpenseResult: ResolverTypeWrapper<CancelExpenseResult>;
   CancelInvitationInput: CancelInvitationInput;
   CancelInvitationResult: ResolverTypeWrapper<CancelInvitationResult>;
+  CorrectExpenseInput: CorrectExpenseInput;
+  CorrectExpenseResult: ResolverTypeWrapper<CorrectExpenseResult>;
   CreateGroupInput: CreateGroupInput;
   CreateGroupResult: ResolverTypeWrapper<CreateGroupResult>;
   CreateInvitationFromRecipientCodeInput: CreateInvitationFromRecipientCodeInput;
@@ -378,7 +468,11 @@ export type ResolversTypes = {
   ExpenseAllocation: ResolverTypeWrapper<ExpenseAllocation>;
   ExpenseAllocationInput: ExpenseAllocationInput;
   ExpenseParticipant: ResolverTypeWrapper<ExpenseParticipant>;
+  ExpenseRevision: ResolverTypeWrapper<ExpenseRevision>;
+  ExpenseRevisionKind: ExpenseRevisionKind;
+  ExpenseStatus: ExpenseStatus;
   GroupActiveParticipant: ResolverTypeWrapper<GroupActiveParticipant>;
+  GroupExpenseDetail: ResolverTypeWrapper<GroupExpenseDetail>;
   GroupExpenseItem: ResolverTypeWrapper<GroupExpenseItem>;
   GroupExpenseList: ResolverTypeWrapper<GroupExpenseList>;
   GroupLifecycle: GroupLifecycle;
@@ -411,8 +505,12 @@ export type ResolversParentTypes = {
   AcceptInvitationResult: AcceptInvitationResult;
   ApiStatus: ApiStatus;
   Boolean: Scalars['Boolean']['output'];
+  CancelExpenseInput: CancelExpenseInput;
+  CancelExpenseResult: CancelExpenseResult;
   CancelInvitationInput: CancelInvitationInput;
   CancelInvitationResult: CancelInvitationResult;
+  CorrectExpenseInput: CorrectExpenseInput;
+  CorrectExpenseResult: CorrectExpenseResult;
   CreateGroupInput: CreateGroupInput;
   CreateGroupResult: CreateGroupResult;
   CreateInvitationFromRecipientCodeInput: CreateInvitationFromRecipientCodeInput;
@@ -420,7 +518,9 @@ export type ResolversParentTypes = {
   ExpenseAllocation: ExpenseAllocation;
   ExpenseAllocationInput: ExpenseAllocationInput;
   ExpenseParticipant: ExpenseParticipant;
+  ExpenseRevision: ExpenseRevision;
   GroupActiveParticipant: GroupActiveParticipant;
+  GroupExpenseDetail: GroupExpenseDetail;
   GroupExpenseItem: GroupExpenseItem;
   GroupExpenseList: GroupExpenseList;
   GroupOverview: GroupOverview;
@@ -451,9 +551,17 @@ export type ApiStatusResolvers<ContextType = any, ParentType extends ResolversPa
   status?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 };
 
+export type CancelExpenseResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CancelExpenseResult'] = ResolversParentTypes['CancelExpenseResult']> = {
+  expenseId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
 export type CancelInvitationResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CancelInvitationResult'] = ResolversParentTypes['CancelInvitationResult']> = {
   groupId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   invitationId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+};
+
+export type CorrectExpenseResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CorrectExpenseResult'] = ResolversParentTypes['CorrectExpenseResult']> = {
+  expenseId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
 export type CreateGroupResultResolvers<ContextType = any, ParentType extends ResolversParentTypes['CreateGroupResult'] = ResolversParentTypes['CreateGroupResult']> = {
@@ -476,6 +584,19 @@ export type ExpenseParticipantResolvers<ContextType = any, ParentType extends Re
   participantId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
+export type ExpenseRevisionResolvers<ContextType = any, ParentType extends ResolversParentTypes['ExpenseRevision'] = ResolversParentTypes['ExpenseRevision']> = {
+  actor?: Resolver<Maybe<ResolversTypes['ExpenseParticipant']>, ParentType, ContextType>;
+  allocations?: Resolver<Array<ResolversTypes['ExpenseAllocation']>, ParentType, ContextType>;
+  amount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  at?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  description?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  kind?: Resolver<ResolversTypes['ExpenseRevisionKind'], ParentType, ContextType>;
+  occurredOn?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  payer?: Resolver<ResolversTypes['ExpenseParticipant'], ParentType, ContextType>;
+  reason?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  version?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+};
+
 export type GroupActiveParticipantResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupActiveParticipant'] = ResolversParentTypes['GroupActiveParticipant']> = {
   isMe?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   isOwner?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
@@ -483,14 +604,24 @@ export type GroupActiveParticipantResolvers<ContextType = any, ParentType extend
   participantId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
 };
 
+export type GroupExpenseDetailResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupExpenseDetail'] = ResolversParentTypes['GroupExpenseDetail']> = {
+  expense?: Resolver<ResolversTypes['GroupExpenseItem'], ParentType, ContextType>;
+  revisions?: Resolver<Array<ResolversTypes['ExpenseRevision']>, ParentType, ContextType>;
+  version?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
+  viewerCanCancel?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+  viewerCanCorrect?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
+};
+
 export type GroupExpenseItemResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupExpenseItem'] = ResolversParentTypes['GroupExpenseItem']> = {
   allocations?: Resolver<Array<ResolversTypes['ExpenseAllocation']>, ParentType, ContextType>;
   amount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
   description?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   expenseId?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  isCorrected?: Resolver<ResolversTypes['Boolean'], ParentType, ContextType>;
   occurredOn?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   payer?: Resolver<ResolversTypes['ExpenseParticipant'], ParentType, ContextType>;
   registeredAt?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  status?: Resolver<ResolversTypes['ExpenseStatus'], ParentType, ContextType>;
 };
 
 export type GroupExpenseListResolvers<ContextType = any, ParentType extends ResolversParentTypes['GroupExpenseList'] = ResolversParentTypes['GroupExpenseList']> = {
@@ -530,7 +661,9 @@ export type IssueRecipientCodeResultResolvers<ContextType = any, ParentType exte
 
 export type MutationResolvers<ContextType = any, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = {
   acceptInvitation?: Resolver<ResolversTypes['AcceptInvitationResult'], ParentType, ContextType, RequireFields<MutationAcceptInvitationArgs, 'input'>>;
+  cancelExpense?: Resolver<ResolversTypes['CancelExpenseResult'], ParentType, ContextType, RequireFields<MutationCancelExpenseArgs, 'input'>>;
   cancelInvitation?: Resolver<ResolversTypes['CancelInvitationResult'], ParentType, ContextType, RequireFields<MutationCancelInvitationArgs, 'input'>>;
+  correctExpense?: Resolver<ResolversTypes['CorrectExpenseResult'], ParentType, ContextType, RequireFields<MutationCorrectExpenseArgs, 'input'>>;
   createGroup?: Resolver<ResolversTypes['CreateGroupResult'], ParentType, ContextType, RequireFields<MutationCreateGroupArgs, 'input'>>;
   createInvitationFromRecipientCode?: Resolver<ResolversTypes['CreateInvitationFromRecipientCodeResult'], ParentType, ContextType, RequireFields<MutationCreateInvitationFromRecipientCodeArgs, 'input'>>;
   issueRecipientCode?: Resolver<ResolversTypes['IssueRecipientCodeResult'], ParentType, ContextType>;
@@ -571,6 +704,7 @@ export type MyPendingInvitationListResolvers<ContextType = any, ParentType exten
 export type QueryResolvers<ContextType = any, ParentType extends ResolversParentTypes['Query'] = ResolversParentTypes['Query']> = {
   apiStatus?: Resolver<ResolversTypes['ApiStatus'], ParentType, ContextType>;
   group?: Resolver<ResolversTypes['GroupOverview'], ParentType, ContextType, RequireFields<QueryGroupArgs, 'groupId'>>;
+  groupExpense?: Resolver<ResolversTypes['GroupExpenseDetail'], ParentType, ContextType, RequireFields<QueryGroupExpenseArgs, 'expenseId' | 'groupId'>>;
   groupExpenses?: Resolver<ResolversTypes['GroupExpenseList'], ParentType, ContextType, RequireFields<QueryGroupExpensesArgs, 'groupId'>>;
   myGroups?: Resolver<ResolversTypes['MyGroupList'], ParentType, ContextType>;
   myPendingInvitations?: Resolver<ResolversTypes['MyPendingInvitationList'], ParentType, ContextType>;
@@ -594,12 +728,16 @@ export type RevokeRecipientCodeResultResolvers<ContextType = any, ParentType ext
 export type Resolvers<ContextType = any> = {
   AcceptInvitationResult?: AcceptInvitationResultResolvers<ContextType>;
   ApiStatus?: ApiStatusResolvers<ContextType>;
+  CancelExpenseResult?: CancelExpenseResultResolvers<ContextType>;
   CancelInvitationResult?: CancelInvitationResultResolvers<ContextType>;
+  CorrectExpenseResult?: CorrectExpenseResultResolvers<ContextType>;
   CreateGroupResult?: CreateGroupResultResolvers<ContextType>;
   CreateInvitationFromRecipientCodeResult?: CreateInvitationFromRecipientCodeResultResolvers<ContextType>;
   ExpenseAllocation?: ExpenseAllocationResolvers<ContextType>;
   ExpenseParticipant?: ExpenseParticipantResolvers<ContextType>;
+  ExpenseRevision?: ExpenseRevisionResolvers<ContextType>;
   GroupActiveParticipant?: GroupActiveParticipantResolvers<ContextType>;
+  GroupExpenseDetail?: GroupExpenseDetailResolvers<ContextType>;
   GroupExpenseItem?: GroupExpenseItemResolvers<ContextType>;
   GroupExpenseList?: GroupExpenseListResolvers<ContextType>;
   GroupOverview?: GroupOverviewResolvers<ContextType>;

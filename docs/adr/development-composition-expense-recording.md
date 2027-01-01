@@ -8,6 +8,7 @@
 - Amends:
   - [使い捨て開発CompositionへのGroup Managementと開発用Group鍵の追加](development-composition-group-management.md)（#307 Decision 1の「含めないもの」のうち支出の鍵、Decision 2のMigrationの範囲と非空検査）
   - [使い捨て開発Compositionへの招待コードと招待保存の接続](development-composition-recipient-invitation.md)（#338 Decision 3のMigrationと非空検査、Decision 6の「このADRを更新する」条件）
+- Amended By: [精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。Decision 2: Migration 0016を足す。鍵の用途とPoolは増やさない）
 - Related: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（ADR-1）、[手入力支出の登録と一覧の公開契約](manual-expense-public-contract.md)（ADR-2）、Epic [#380](https://github.com/takeshi-arihori/kakei_app/issues/380)、後続の[#390](https://github.com/takeshi-arihori/kakei_app/issues/390)・[#391](https://github.com/takeshi-arihori/kakei_app/issues/391)
 
 ## Context
@@ -86,3 +87,5 @@
 ## Implementation
 
 [#389](https://github.com/takeshi-arihori/kakei_app/issues/389)（このADRを同梱）: Decision 1〜3と実装の具体化の全部。HTTP経由の実PG17の検証は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)、鍵Providerは[`expense-recording-development-keys.spec.ts`](../../apps/api/dev/expense-recording-development-keys.spec.ts)、隔離は`architecture-dependencies.spec.ts`で確かめる。
+
+[#433](https://github.com/takeshi-arihori/kakei_app/issues/433): 訂正・取消・詳細の接続（Decision 3の範囲内）とMigration 0016の適用（Amended By）。固定Codeへ`EXPENSE_CHANGE_UNAVAILABLE`（訂正・取消の障害、または結果不明）と`EXPENSE_DETAIL_UNAVAILABLE`（1件の詳細の障害）を足した。検証は同じ結合Test。
