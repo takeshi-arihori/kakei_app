@@ -40,3 +40,18 @@ test('Productionの登録画面はAPIへ接続せず、Formを出さない', asy
   ).toHaveAttribute('href', path);
   await expect(page.locator('form')).toHaveCount(0);
 });
+
+test('Productionの訂正画面はAPIへ接続せず、Formを出さない', async ({
+  page,
+}) => {
+  const path =
+    '/groups/11111111-1111-4111-8111-111111111111/expenses/22222222-2222-4222-8222-222222222222/correct';
+  await page.goto(path);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    '訂正の画面を表示できません',
+  );
+  await expect(
+    page.getByRole('link', { name: '再読み込み', exact: true }),
+  ).toHaveAttribute('href', path);
+  await expect(page.locator('form')).toHaveCount(0);
+});

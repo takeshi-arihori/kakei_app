@@ -2,11 +2,15 @@ import type { ReactNode } from 'react';
 import { Time } from '../../../shared/ui/primitives/time';
 import type {
   ActiveParticipant,
-  ExpenseContent,
   ExpenseGroup,
   ExpenseRevision,
   GroupExpenseDetail,
 } from '../graphql/group-expenses-response';
+import {
+  changedItems,
+  expenseItemNames,
+  toExpenseInput,
+} from '../expense-difference';
 import { participantLabel } from '../participant-label';
 import {
   ArchivedNote,
@@ -21,23 +25,6 @@ const kindNames: Readonly<Record<ExpenseRevision['kind'], string>> = {
   CORRECTED: '訂正',
   CANCELLED: '取消',
 };
-
-/** 参加者ごとの割合。並び順の違いを変化とみなさない。負担額は、金額・割合・支払った人から決まるので比べない。 */
-const sharesOf = ({ allocations }: ExpenseContent) =>
-  allocations
-    .map(({ participant, percentage }) =>
-      JSON.stringify([participant.participantId, percentage]),
-    )
-    .sort()
-    .join();
-const changedItems = (before: ExpenseContent, after: ExpenseContent) =>
-  [
-    before.amount !== after.amount && '金額',
-    before.occurredOn !== after.occurredOn && '発生日',
-    before.description !== after.description && '内容',
-    before.payer.participantId !== after.payer.participantId && '支払った人',
-    sharesOf(before) !== sharesOf(after) && '割合',
-  ].filter((name) => name !== false);
 
 function Item(props: Readonly<{ name: string; children: ReactNode }>) {
   return (
@@ -76,7 +63,9 @@ function RevisionItem(
         )}
         {revision.kind === 'CORRECTED' && previous !== undefined && (
           <Item name="変わった項目">
-            {changedItems(previous, revision).join('、')}
+            {changedItems(toExpenseInput(previous), toExpenseInput(revision))
+              .map((item) => expenseItemNames[item])
+              .join('、')}
           </Item>
         )}
       </dl>

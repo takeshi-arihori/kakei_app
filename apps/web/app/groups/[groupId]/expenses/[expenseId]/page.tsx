@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { GroupExpenseDetailView } from '../../../../../src/features/expenses/components/group-expense-detail';
 import {
+  expenseCorrectionPath,
   expenseDetailPath,
   expenseListPath,
 } from '../../../../../src/features/expenses/expense-list-path';
@@ -10,6 +11,7 @@ import { includesLeftParticipant } from '../../../../../src/features/expenses/pa
 import { ContentState } from '../../../../_components/content-state';
 import { ReloadOnRestore } from '../reload-on-restore';
 import { ExpenseCancellationSection } from './expense-cancellation-section';
+import { ExpenseNotVisible } from './expense-not-visible';
 
 /**
  * 支出1件の詳細と変更の履歴の画面（ADR `manual-expense-correction-and-cancellation` §8）。Requestごとに取得し、Cacheしない。
@@ -38,17 +40,8 @@ export default async function ExpenseDetailPage(
       支出の一覧へ戻る
     </a>
   );
-  // 見られないGroupと、そのGroupにない支出を区別しない（同ADR §6）。
   if (result.status === 'not-found')
-    return (
-      <ContentState
-        kind="unavailable"
-        title="この支出を表示できません"
-        description="支出の一覧から、選び直してください。"
-      >
-        {back}
-      </ContentState>
-    );
+    return <ExpenseNotVisible groupId={groupId} after={after} />;
   if (result.status !== 'ok')
     return (
       <ContentState
@@ -78,17 +71,27 @@ export default async function ExpenseDetailPage(
         detail={detail}
         group={group}
         actions={
-          <ExpenseCancellationSection
-            groupId={groupId}
-            expenseId={expenseId}
-            version={detail.version}
-            expense={{ description, amount, occurredOn }}
-            canCancel={detail.viewerCanCancel}
-            includesLeftParticipant={includesLeftParticipant(
-              detail.expense,
-              group.activeParticipants,
+          <>
+            {detail.viewerCanCorrect && (
+              <a
+                className="expense-correction-link"
+                href={expenseCorrectionPath(groupId, expenseId, after)}
+              >
+                支出を訂正する
+              </a>
             )}
-          />
+            <ExpenseCancellationSection
+              groupId={groupId}
+              expenseId={expenseId}
+              version={detail.version}
+              expense={{ description, amount, occurredOn }}
+              canCancel={detail.viewerCanCancel}
+              includesLeftParticipant={includesLeftParticipant(
+                detail.expense,
+                group.activeParticipants,
+              )}
+            />
+          </>
         }
       />
     </>

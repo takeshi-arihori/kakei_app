@@ -149,6 +149,7 @@ describe('groupExpenseの応答の検査', () => {
     groupExpense: {
       expense: { ...item, ...expense },
       version: Array.isArray(revisions) ? revisions.length : 1,
+      viewerCanCorrect: false,
       viewerCanCancel: false,
       revisions,
       ...change,
@@ -169,22 +170,39 @@ describe('groupExpenseの応答の検査', () => {
     ).toEqual({
       expense: { ...item, ...both },
       version: 3,
+      viewerCanCorrect: false,
       viewerCanCancel: false,
       revisions: all,
     });
   });
 
-  it('取り消せるかどうかを、APIの値のまま返す', () => {
-    for (const viewerCanCancel of [true, false])
-      expect(
-        parseGroupExpense(detail({}, [registered], { viewerCanCancel })),
-      ).toMatchObject({ version: 1, viewerCanCancel });
-  });
+  it.each([
+    [true, true],
+    // 訂正の上限に達した支出は、取り消せるが訂正できない。
+    [false, true],
+    [false, false],
+  ])(
+    '訂正できるか（%s）と取り消せるか（%s）を、APIの値のまま返す',
+    (viewerCanCorrect, viewerCanCancel) => {
+      const can = { viewerCanCorrect, viewerCanCancel };
+      expect(parseGroupExpense(detail({}, [registered], can))).toMatchObject({
+        version: 1,
+        ...can,
+      });
+    },
+  );
 
   it.each([
     ['版が最後の履歴と違う', {}, [registered], { version: 2 }],
     ['版の欠落', {}, [registered], { version: undefined }],
     ['真偽値でない可否', {}, [registered], { viewerCanCancel: 'true' }],
+    ['訂正の可否の欠落', {}, [registered], { viewerCanCorrect: undefined }],
+    [
+      '取り消せないのに訂正できる',
+      {},
+      [registered],
+      { viewerCanCorrect: true },
+    ],
     ['取消済みなのに取り消せる', both, all, { viewerCanCancel: true }],
   ])('%sなら、操作を出さず全体を拒否する', (_, expense, revisions, change) => {
     expect(
