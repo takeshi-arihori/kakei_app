@@ -32,6 +32,15 @@ export type ExpenseAllocationInput = {
   percentage: number;
 };
 
+export type ExpenseRevisionKind =
+  | 'CANCELLED'
+  | 'CORRECTED'
+  | 'REGISTERED';
+
+export type ExpenseStatus =
+  | 'CANCELLED'
+  | 'REGISTERED';
+
 export type GroupLifecycle =
   | 'ACTIVE'
   | 'ARCHIVED'
@@ -73,7 +82,15 @@ export type GroupExpensesQueryVariables = Exact<{
 }>;
 
 
-export type GroupExpensesQuery = { groupExpenses: { hasMore: boolean, items: Array<{ expenseId: string, occurredOn: string, registeredAt: string, amount: number, description: string | null, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }> } };
+export type GroupExpensesQuery = { groupExpenses: { hasMore: boolean, items: Array<{ expenseId: string, occurredOn: string, registeredAt: string, amount: number, description: string | null, status: ExpenseStatus, isCorrected: boolean, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }> } };
+
+export type GroupExpenseQueryVariables = Exact<{
+  groupId: string | number;
+  expenseId: string | number;
+}>;
+
+
+export type GroupExpenseQuery = { groupExpense: { expense: { expenseId: string, occurredOn: string, registeredAt: string, amount: number, description: string | null, status: ExpenseStatus, isCorrected: boolean, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }, revisions: Array<{ version: number, kind: ExpenseRevisionKind, at: string, reason: string | null, occurredOn: string, amount: number, description: string | null, actor: { participantId: string, joinOrder: number } | null, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }> } };
 
 export type ExpenseGroupQueryVariables = Exact<{
   groupId: string | number;

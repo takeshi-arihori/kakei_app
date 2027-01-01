@@ -61,7 +61,7 @@ Migrationと起動を終え、Webで`http://localhost:3000/login`からログイ
 
 応答だけが失われた場合（結果不明）の再試行は、認証E2Eで確かめる。
 
-訂正・取消と詳細は、画面ができるまで（#434〜#436）、HTTP経由の結合Test（[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)）で確かめる。
+一覧の支出の見出しから、詳細と変更の履歴（`/groups/[groupId]/expenses/[expenseId]`、#434）を開ける。訂正と取消は、画面ができるまで（取消は#435、訂正は#436）、HTTP経由の結合Test（[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)）で確かめる。
 
 ## HTTP予算の保守
 
@@ -72,4 +72,4 @@ Migrationと起動を終え、Webで`http://localhost:3000/login`からログイ
 
 Webの`.env.local`にAPIと同じ公開Client IDを設定し、Owner管理のGoogle Web Clientへ`http://localhost:3000`（Google推奨の`http://localhost`も）をAuthorized JavaScript Originとして登録します。Client Secretは使用しません。Webを起動して`http://localhost:3000/login`を開き、「Googleログインを準備」→公式Google button→ログイン中→再読込→ログアウトを確認します。Google画面を閉じた後は「ログインを中止」から再開始できます。
 
-認証E2Eは`pnpm --filter @kakei/web test:auth:e2e`。同じ専用fixtureが業務GraphQLの本人性、Group Management（概要・取消を含む）、招待の7操作も接続し、`/groups`の作成・一覧（#315）、`/groups/[groupId]`の概要と招待取消（#362）・Ownerのコード入力（#340）、`/groups/[groupId]/expenses`の支出の一覧（#390）、`/groups/[groupId]/expenses/new`の支出の登録（#391）、`/invitations`の招待コード（#339）と届いている招待の受諾（#341）を実PostgreSQL 17で検証する。固定Portを使用するため、通常の開発API/Webは先に止めます。専用Test fixtureは試験所有DBをcleanupしますが、通常devの終了/再起動に自動resetはありません。合成画面/実SDK署名の結果と、実Google本人操作の結果は[UI契約](../security/google-authentication-ui.md)に従い別記録にします。
+認証E2Eは`pnpm --filter @kakei/web test:auth:e2e`。同じ専用fixtureが業務GraphQLの本人性、Group Management（概要・取消を含む）、招待の7操作も接続し、`/groups`の作成・一覧（#315）、`/groups/[groupId]`の概要と招待取消（#362）・Ownerのコード入力（#340）、`/groups/[groupId]/expenses`の支出の一覧（#390）、`/groups/[groupId]/expenses/new`の支出の登録（#391）、`/groups/[groupId]/expenses/[expenseId]`の支出の詳細と変更の履歴（#434）、`/invitations`の招待コード（#339）と届いている招待の受諾（#341）を実PostgreSQL 17で検証する。固定Portを使用するため、通常の開発API/Webは先に止めます。専用Test fixtureは試験所有DBをcleanupしますが、通常devの終了/再起動に自動resetはありません。合成画面/実SDK署名の結果と、実Google本人操作の結果は[UI契約](../security/google-authentication-ui.md)に従い別記録にします。
