@@ -129,6 +129,7 @@ type ExpenseRevision {
 
 - 一覧 → 1件の詳細（内訳、履歴、操作）→ 訂正の画面とする。取消は詳細の確認dialogで行い、取消の画面を先に作る。操作のボタンは、できる人にだけ出す。
 - 履歴は、種別、操作した人、日時、理由、変わった項目名を常に出し、各版の全内容は開くと出す。詳細からは、来た一覧のページへ戻す（[Owner承認 2026-12-31](https://github.com/takeshi-arihori/kakei_app/issues/424#issuecomment-8242297908)）。
+- 取消のボタンは、いまの内容の直後に置く。理由の欄は「理由を書く」を開くと出す。結果が出た後は詳細に留まり、案内を出して最新に読み直す（[Owner承認 2027-01-01](https://github.com/takeshi-arihori/kakei_app/issues/424#issuecomment-8269793364)）。
 
 ### 9. 後のGateへ残すこと
 
