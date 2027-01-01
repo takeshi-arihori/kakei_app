@@ -16,7 +16,7 @@ import type {
 export type GroupExpenseList = GroupExpensesQuery['groupExpenses'];
 /** 支出1件。参加者は、支出に保存された登録時の値。 */
 export type GroupExpenseItem = GroupExpenseList['items'][number];
-/** 支出1件の現在の内容と版、取り消せるか、変更の履歴の検査済みの値。 */
+/** 支出1件の現在の内容と版、訂正・取消ができるか、変更の履歴の検査済みの値。 */
 export type GroupExpenseDetail = GroupExpenseQuery['groupExpense'];
 /** 履歴の1版。`actor`は操作した時点の参加者で、登録ではnull（登録者は公開しない）。 */
 export type ExpenseRevision = GroupExpenseDetail['revisions'][number];
@@ -29,7 +29,13 @@ export type ExpenseContent = Pick<
 export type ExpenseParticipant = GroupExpenseItem['payer'];
 /** 支出の画面が使う、Groupの状態と現在の参加者。 */
 export type ExpenseGroup = ExpenseGroupQuery['group'];
-type ExpenseAllocation = GroupExpenseItem['allocations'][number];
+/** 参加者1人の割合と負担額。 */
+export type ExpenseAllocation = GroupExpenseItem['allocations'][number];
+/** 支出の詳細と訂正の画面に出す値。 */
+export type GroupExpensePageData = Readonly<{
+  /** 現在の内容と変更の履歴。 */ detail: GroupExpenseDetail;
+  /** 支出を読んだ後に確かめた、Groupの状態と参加者。 */ group: ExpenseGroup;
+}>;
 /** 現在の参加者1人。 */
 export type ActiveParticipant = ExpenseGroup['activeParticipants'][number];
 
@@ -192,13 +198,13 @@ const parseRevision = (value: unknown): ExpenseRevision | undefined => {
 /**
  * `groupExpense`の`data`を契約どおりの値へ検査する。
  * @param data GraphQL応答の`data`。未検証。
- * @returns 現在の内容と、版1の登録から欠番なく続く最大52版の履歴。1版でも契約外、または版・状態・訂正の有無・取消の可否が履歴と合わなければundefined。
+ * @returns 現在の内容と、版1の登録から欠番なく続く最大52版の履歴。1版でも契約外、または版・状態・訂正の有無・訂正と取消の可否が履歴と合わなければundefined。
  */
 export const parseGroupExpense = (
   data: unknown,
 ): GroupExpenseDetail | undefined => {
   if (!isRecord(data) || !isRecord(data.groupExpense)) return undefined;
-  const { version, viewerCanCancel } = data.groupExpense;
+  const { version, viewerCanCorrect, viewerCanCancel } = data.groupExpense;
   const expense = parseItem(data.groupExpense.expense);
   const revisions = parseAll(
     data.groupExpense.revisions,
@@ -209,6 +215,7 @@ export const parseGroupExpense = (
   if (
     expense === undefined ||
     revisions === undefined ||
+    typeof viewerCanCorrect !== 'boolean' ||
     typeof viewerCanCancel !== 'boolean'
   )
     return undefined;
@@ -225,15 +232,32 @@ export const parseGroupExpense = (
     (expense.status === 'CANCELLED') ===
       (revisions[last].kind === 'CANCELLED') &&
     !(viewerCanCancel && expense.status === 'CANCELLED') &&
+    // 訂正の条件は、取消の条件に上限を足したもの（同ADR §6）。
+    !(viewerCanCorrect && !viewerCanCancel) &&
     expense.isCorrected === revisions.some(({ kind }) => kind === 'CORRECTED');
   return consistent
     ? {
         expense,
         version: revisions[last].version,
+        viewerCanCorrect,
         viewerCanCancel,
         revisions,
       }
     : undefined;
+};
+
+/**
+ * 求めた支出の`groupExpense`だけを受け入れる。
+ * @param data GraphQL応答の`data`。未検証。
+ * @param expenseId 送った支出ID。
+ * @returns 検査済みの詳細。契約外、または別の支出ならundefined。
+ */
+export const parseRequestedExpense = (
+  data: unknown,
+  expenseId: string,
+): GroupExpenseDetail | undefined => {
+  const detail = parseGroupExpense(data);
+  return detail?.expense.expenseId === expenseId ? detail : undefined;
 };
 
 /**

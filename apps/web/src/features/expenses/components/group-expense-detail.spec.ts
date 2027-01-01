@@ -77,6 +77,7 @@ const render = (
           isCorrected: revisions.some((r) => r.kind === 'CORRECTED'),
         },
         version: revisions.length,
+        viewerCanCorrect: false,
         viewerCanCancel: false,
         revisions,
       },

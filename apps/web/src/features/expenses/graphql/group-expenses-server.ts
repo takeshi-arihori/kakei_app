@@ -10,11 +10,11 @@ import {
 } from '../../../shared/graphql/business-graphql-server';
 import {
   parseExpenseGroup,
-  parseGroupExpense,
   parseGroupExpenses,
+  parseRequestedExpense,
   type ExpenseGroup,
-  type GroupExpenseDetail,
   type GroupExpenseList,
+  type GroupExpensePageData,
 } from './group-expenses-response';
 import {
   EXPENSE_GROUP_DOCUMENT,
@@ -25,12 +25,6 @@ import {
 /** 支出一覧の画面に出す値。 */
 export type GroupExpensesPageData = Readonly<{
   /** 1ページの支出。 */ list: GroupExpenseList;
-  /** 支出を読んだ後に確かめた、Groupの状態と参加者。 */ group: ExpenseGroup;
-}>;
-
-/** 支出の詳細の画面に出す値。 */
-export type GroupExpensePageData = Readonly<{
-  /** 現在の内容と変更の履歴。 */ detail: GroupExpenseDetail;
   /** 支出を読んだ後に確かめた、Groupの状態と参加者。 */ group: ExpenseGroup;
 }>;
 
@@ -151,10 +145,7 @@ export const loadGroupExpense = async (
     (response) =>
       readBusinessGraphQLResponse(
         response,
-        (data) => {
-          const parsed = parseGroupExpense(data);
-          return parsed?.expense.expenseId === expenseId ? parsed : undefined;
-        },
+        (data) => parseRequestedExpense(data, expenseId),
         codesFor('not-found'),
       ),
     options,

@@ -28,7 +28,7 @@ export const GROUP_EXPENSES_DOCUMENT = /* GraphQL */ `
   }
 `;
 
-/** 支出1件の内容と変更の履歴（ADR `manual-expense-correction-and-cancellation` §6）。Server ComponentがServer間でだけ送るQuery。 */
+/** 支出1件の内容と変更の履歴（ADR `manual-expense-correction-and-cancellation` §6）。Server ComponentがServer間で送り、訂正の画面だけはBrowserからも送るQuery。 */
 export const GROUP_EXPENSE_DOCUMENT = /* GraphQL */ `
   query GroupExpense($groupId: ID!, $expenseId: ID!) {
     groupExpense(groupId: $groupId, expenseId: $expenseId) {
@@ -54,6 +54,7 @@ export const GROUP_EXPENSE_DOCUMENT = /* GraphQL */ `
         isCorrected
       }
       version
+      viewerCanCorrect
       viewerCanCancel
       revisions {
         version
@@ -84,7 +85,7 @@ export const GROUP_EXPENSE_DOCUMENT = /* GraphQL */ `
   }
 `;
 
-/** 支出の画面が使う、Groupの状態と現在の参加者（ADR `manual-expense-public-contract` §2）。Server ComponentがServer間で送り、登録画面だけはBrowserからも送るQuery。 */
+/** 支出の画面が使う、Groupの状態と現在の参加者（ADR `manual-expense-public-contract` §2）。Server ComponentがServer間で送り、登録と訂正の画面だけはBrowserからも送るQuery。 */
 export const EXPENSE_GROUP_DOCUMENT = /* GraphQL */ `
   query ExpenseGroup($groupId: ID!) {
     group(groupId: $groupId) {
@@ -112,6 +113,15 @@ export const REGISTER_EXPENSE_DOCUMENT = /* GraphQL */ `
 export const CANCEL_EXPENSE_DOCUMENT = /* GraphQL */ `
   mutation CancelExpense($input: CancelExpenseInput!) {
     cancelExpense(input: $input) {
+      expenseId
+    }
+  }
+`;
+
+/** 支出の訂正（同ADR §6）。Browserから同一Origin`/graphql`へ送るMutation。 */
+export const CORRECT_EXPENSE_DOCUMENT = /* GraphQL */ `
+  mutation CorrectExpense($input: CorrectExpenseInput!) {
+    correctExpense(input: $input) {
       expenseId
     }
   }

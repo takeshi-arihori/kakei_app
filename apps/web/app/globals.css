@@ -191,6 +191,10 @@ main:focus-visible {
 .expense-history summary, .expense-cancellation summary { min-height: 44px; box-sizing: border-box; padding: .5rem 0; color: var(--accent); cursor: pointer; }
 .expense-history summary:focus-visible, .expense-cancellation summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 0; }
 
+/* 取消のボタンと並ぶ、同じ見た目の入口。 */
+.expense-correction-link { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; margin-top: 1.5rem; padding: .7rem 1rem; border: 2px solid var(--accent); border-radius: .6rem; background: white; color: var(--accent); font-weight: 700; }
+.expense-correction-link:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+
 .expense-cancellation { margin-top: 1.5rem; }
 .expense-cancellation p { margin: 1rem 0; }
 .expense-cancellation p:empty { margin: 0; }
@@ -219,8 +223,12 @@ main:focus-visible {
 .expense-form [aria-invalid='true'] { border: 2px solid var(--error); }
 .expense-form :is(input, select):disabled { background: var(--paper); opacity: 1; }
 .expense-form button { min-height: 44px; padding: .7rem 1rem; margin: .5rem .5rem .5rem 0; border: 2px solid var(--accent); border-radius: .6rem; background: var(--accent); color: white; font: inherit; font-weight: 700; cursor: pointer; }
+.expense-form button.secondary { color: var(--accent); background: white; }
 .expense-form button:disabled { opacity: .6; cursor: wait; }
 .expense-form :is(input, select, button):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.expense-form #expense-risk ul { margin: 0 0 1rem; padding-left: 1.2rem; }
+.expense-form .expense-previous { margin-bottom: 1.5rem; }
+.expense-form .expense-previous ul { margin: 0; padding: 0; list-style: none; }
 .expense-form .field-note { margin: 0; color: var(--muted); font-size: .9rem; }
 .expense-form .field-error { margin: .4rem 0 0; color: var(--error); font-weight: 700; }
 .expense-form .field-error:empty { margin: 0; }

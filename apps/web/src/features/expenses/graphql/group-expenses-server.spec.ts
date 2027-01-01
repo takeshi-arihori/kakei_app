@@ -172,6 +172,7 @@ describe('支出1件のServer間Query', () => {
       isCorrected: false,
     },
     version: 1,
+    viewerCanCorrect: false,
     viewerCanCancel: true,
     revisions: [
       {
