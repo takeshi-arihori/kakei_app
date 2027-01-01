@@ -1,4 +1,4 @@
-// 支出の一覧と詳細のE2Eが共有する、準備の操作と画面の部品。
+// 支出の一覧・詳細・取消のE2Eが共有する、準備の操作と画面の部品。
 import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { send } from './group-overview-page';
@@ -9,6 +9,10 @@ export const rows = (page: Page) =>
     .locator('ol > li');
 export const link = (page: Page, name: string) =>
   page.getByRole('link', { name, exact: true });
+export const history = (page: Page) =>
+  page
+    .getByRole('region', { name: '変更の履歴', exact: true })
+    .locator('ol > li');
 export const activeParticipants = async (page: Page, groupId: string) =>
   (
     await send<{
@@ -67,3 +71,17 @@ export const registerNumbered = async (
     );
   return ids;
 };
+/** 別の操作が先に確定した状態を作るため、確認dialogを通さずに直接送って取り消す。 */
+export const cancel = (
+  page: Page,
+  groupId: string,
+  expenseId: string,
+  expectedVersion: number,
+) =>
+  send(
+    page,
+    'mutation ($input: CancelExpenseInput!) { cancelExpense(input: $input) { expenseId } }',
+    {
+      input: { groupId, expenseId, expectedVersion, operationId: randomUUID() },
+    },
+  );

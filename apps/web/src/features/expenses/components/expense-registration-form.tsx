@@ -10,6 +10,7 @@ import {
   type ExpenseFieldErrors,
   type ExpenseFormValues,
 } from '../schemas/expense-input';
+import { optionalTextErrors } from './expense-content';
 
 /** 登録Formの表示状態と操作。 */
 export type ExpenseRegistrationFormProps = Readonly<{
@@ -33,11 +34,7 @@ const errorTexts = {
     invalid: '日付を入力してください。',
     future: '今日までの日付を入力してください。',
   },
-  description: {
-    'too-long': '50文字以内で入力してください。',
-    forbidden:
-      '改行や制御文字など、使えない文字が含まれています。入力し直してください。',
-  },
+  description: optionalTextErrors,
   payer: { empty: '支払った人を選んでください。' },
   allocations: {
     incomplete: '全員の割合を選んでください。負担しない人は0%を選びます。',

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from './support/browser-fixture';
 import {
   activeParticipants,
+  cancel,
+  history,
   link,
   register,
   registerNumbered,
@@ -18,11 +20,7 @@ import {
   signInRecipient,
 } from './support/group-overview-page';
 
-const history = (page: Page) =>
-  page
-    .getByRole('region', { name: '変更の履歴', exact: true })
-    .locator('ol > li');
-/** 訂正の画面（#436）と取消の操作（#435）がまだないので、同じ同一Origin`/graphql`へ直接送って準備する。 */
+/** 訂正の画面（#436）がまだないので、同じ同一Origin`/graphql`へ直接送って準備する。 */
 const correct = (
   page: Page,
   input: Readonly<{
@@ -52,19 +50,6 @@ const correct = (
     },
   );
 };
-const cancel = (
-  page: Page,
-  groupId: string,
-  expenseId: string,
-  expectedVersion: number,
-) =>
-  send(
-    page,
-    'mutation ($input: CancelExpenseInput!) { cancelExpense(input: $input) { expenseId } }',
-    {
-      input: { groupId, expenseId, expectedVersion, operationId: randomUUID() },
-    },
-  );
 
 test('一覧の2ページ目から、訂正して取り消した支出の内容と履歴を確かめ、同じページへ戻れる', async ({
   page,

@@ -12,12 +12,16 @@ vi.mock('next/headers', () => ({
   headers: async () =>
     new Headers({ cookie: 'kakei_dev_auth_session=synthetic-session' }),
 }));
-vi.mock('next/navigation', () => ({ redirect }));
+vi.mock('next/navigation', () => ({
+  redirect,
+  useRouter: () => ({ refresh: () => {} }),
+}));
 vi.mock(
   '../../../../../src/features/expenses/graphql/group-expenses-server',
   () => ({ loadGroupExpense }),
 );
 
+import { GroupExpenseDetailView } from '../../../../../src/features/expenses/components/group-expense-detail';
 import ExpenseDetailPage from './page';
 
 const groupId = '11111111-1111-4111-8111-111111111111';
@@ -51,6 +55,8 @@ const ok = {
         status: 'REGISTERED',
         isCorrected: false,
       },
+      version: 1,
+      viewerCanCancel: false,
       revisions: [
         {
           ...content,
@@ -86,9 +92,58 @@ describe('支出の詳細画面（Server Component）', () => {
     expect(html).toContain('<h1 class="auth-title">支出の詳細</h1>');
     expect(html).toContain('合成の買い物');
     expect(html).toContain(`href="${list}">支出の一覧へ戻る</a>`);
-    // 訂正と取消は後続Task（#435・#436）。動かない操作を先に出さない。
+    // 訂正は後続Task（#436）。動かない操作を先に出さない。
     expect(html.match(/<a /g)).toHaveLength(1);
     expect(html).not.toContain('<button');
+  });
+
+  it('取り消せる人にだけ、取消の操作を出す', async () => {
+    const { detail, group } = ok.value;
+    loadGroupExpense.mockResolvedValue({
+      status: 'ok',
+      value: { detail: { ...detail, viewerCanCancel: true }, group },
+    });
+    const html = await render();
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain('>支出を取り消す</button>');
+  });
+
+  it('取消の操作へ、表示中の版と、対象に退出した人がいるかを渡す', async () => {
+    const { detail, group } = ok.value;
+    const actionsFor = async (activeParticipants: unknown) => {
+      loadGroupExpense.mockResolvedValue({
+        status: 'ok',
+        value: {
+          detail: { ...detail, version: 7 },
+          group: { ...group, activeParticipants },
+        },
+      });
+      const page = await ExpenseDetailPage({
+        params: Promise.resolve({ groupId, expenseId }),
+        searchParams: Promise.resolve({}),
+      });
+      const view = page.props.children.find(
+        ({ type }: { type: unknown }) => type === GroupExpenseDetailView,
+      );
+      return view.props.actions.props;
+    };
+    expect(await actionsFor(group.activeParticipants)).toMatchObject({
+      groupId,
+      expenseId,
+      version: 7,
+      includesLeftParticipant: false,
+    });
+    expect(
+      await actionsFor([
+        // 再参加した人は新しい番号になり、支出に残る前の番号は退出した人のものになる。
+        {
+          participantId: 'synthetic-p2',
+          joinOrder: 2,
+          isMe: true,
+          isOwner: true,
+        },
+      ]),
+    ).toMatchObject({ includesLeftParticipant: true });
   });
 
   it('来た一覧のページへ戻し、重複した位置は最初の値だけを使う', async () => {

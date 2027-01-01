@@ -16,7 +16,7 @@ import type {
 export type GroupExpenseList = GroupExpensesQuery['groupExpenses'];
 /** 支出1件。参加者は、支出に保存された登録時の値。 */
 export type GroupExpenseItem = GroupExpenseList['items'][number];
-/** 支出1件の現在の内容と、変更の履歴の検査済みの値。 */
+/** 支出1件の現在の内容と版、取り消せるか、変更の履歴の検査済みの値。 */
 export type GroupExpenseDetail = GroupExpenseQuery['groupExpense'];
 /** 履歴の1版。`actor`は操作した時点の参加者で、登録ではnull（登録者は公開しない）。 */
 export type ExpenseRevision = GroupExpenseDetail['revisions'][number];
@@ -192,12 +192,13 @@ const parseRevision = (value: unknown): ExpenseRevision | undefined => {
 /**
  * `groupExpense`の`data`を契約どおりの値へ検査する。
  * @param data GraphQL応答の`data`。未検証。
- * @returns 現在の内容と、版1の登録から欠番なく続く最大52版の履歴。1版でも契約外、または状態・訂正の有無が履歴と合わなければundefined。
+ * @returns 現在の内容と、版1の登録から欠番なく続く最大52版の履歴。1版でも契約外、または版・状態・訂正の有無・取消の可否が履歴と合わなければundefined。
  */
 export const parseGroupExpense = (
   data: unknown,
 ): GroupExpenseDetail | undefined => {
   if (!isRecord(data) || !isRecord(data.groupExpense)) return undefined;
+  const { version, viewerCanCancel } = data.groupExpense;
   const expense = parseItem(data.groupExpense.expense);
   const revisions = parseAll(
     data.groupExpense.revisions,
@@ -205,7 +206,12 @@ export const parseGroupExpense = (
     maxRevisions,
     parseRevision,
   );
-  if (expense === undefined || revisions === undefined) return undefined;
+  if (
+    expense === undefined ||
+    revisions === undefined ||
+    typeof viewerCanCancel !== 'boolean'
+  )
+    return undefined;
   const last = revisions.length - 1;
   const consistent =
     revisions.every(
@@ -214,10 +220,20 @@ export const parseGroupExpense = (
         (kind === 'REGISTERED') === (index === 0) &&
         (kind !== 'CANCELLED' || index === last),
     ) &&
+    // 競合の判定に使う版なので、画面に見せる履歴の最後の版と同じであることを確かめる。
+    version === revisions[last].version &&
     (expense.status === 'CANCELLED') ===
       (revisions[last].kind === 'CANCELLED') &&
+    !(viewerCanCancel && expense.status === 'CANCELLED') &&
     expense.isCorrected === revisions.some(({ kind }) => kind === 'CORRECTED');
-  return consistent ? { expense, revisions } : undefined;
+  return consistent
+    ? {
+        expense,
+        version: revisions[last].version,
+        viewerCanCancel,
+        revisions,
+      }
+    : undefined;
 };
 
 /**

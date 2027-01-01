@@ -18,13 +18,15 @@ export interface ExpenseFormValues {
   readonly percentages: Readonly<Record<string, string>>;
 }
 
+/** 省略できる文字列の誤り。50文字を超える、または使えない文字を含む。 */
+export type OptionalTextError = 'too-long' | 'forbidden';
+
 /** 項目ごとの誤り。誤りのない項目は持たない。 */
 export type ExpenseFieldErrors = Readonly<{
   /** 1〜2,147,483,647の整数でない。 */ amount?: 'invalid';
   /** 実在する日付でない、または今日より後。 */ occurredOn?:
     'invalid' | 'future';
-  /** 50文字を超える、または使えない文字を含む。 */ description?:
-    'too-long' | 'forbidden';
+  /** 内容の誤り。 */ description?: OptionalTextError;
   /** 参加者から選んでいない。 */ payer?: 'empty';
   /** 選んでいない人がいる、または合計が100%でない。 */ allocations?:
     'incomplete' | 'total';
@@ -47,8 +49,8 @@ export type ExpenseInputResult =
     }>;
 
 const maxAmount = 2_147_483_647;
-const maxDescriptionLength = 50;
-// APIの`ExpenseDescription`と同じ集合。制御文字、行・段落区切り、対になっていないサロゲート。
+const maxTextLength = 50;
+// APIの`isExpenseText`と同じ集合。制御文字、行・段落区切り、対になっていないサロゲート。
 const forbiddenCharacter = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
 const tokyoOffset = 9 * 60 * 60 * 1000;
 
@@ -97,13 +99,24 @@ export const initialExpenseValues = (
   percentages: initialPercentages(participants),
 });
 
-const descriptionError = (
-  description: string,
-): ExpenseFieldErrors['description'] => {
-  if (forbiddenCharacter.test(description)) return 'forbidden';
-  return [...description].length > maxDescriptionLength
-    ? 'too-long'
-    : undefined;
+/**
+ * 支出の「内容」と、取消の「理由」に共通の条件で読む（ADR `manual-expense-correction-and-cancellation` §4）。正本はAPIの検査。
+ * @param value 入力欄の値。
+ * @returns 前後の空白を除いた文字列（空なら`null`）と、その誤り。誤りがあるときは送らない。
+ */
+export const readOptionalText = (
+  value: string,
+): Readonly<{
+  /** 送る値。なしなら`null`。 */ text: string | null;
+  /** 誤り。なければundefined。 */ error: OptionalTextError | undefined;
+}> => {
+  const text = value.trim();
+  const error = forbiddenCharacter.test(text)
+    ? 'forbidden'
+    : [...text].length > maxTextLength
+      ? 'too-long'
+      : undefined;
+  return { text: text === '' ? null : text, error };
 };
 
 const occurredOnError = (
@@ -130,7 +143,7 @@ export const validateExpenseInput = (
 ): ExpenseInputResult => {
   const amountText = values.amount.trim().normalize('NFKC');
   const amount = Number(amountText);
-  const description = values.description.trim();
+  const description = readOptionalText(values.description);
   const selected = participants.map(
     ({ participantId }) => values.percentages[participantId],
   );
@@ -140,13 +153,12 @@ export const validateExpenseInput = (
   }));
   const total = allocations.reduce((sum, item) => sum + item.percentage, 0);
   const dateError = occurredOnError(values.occurredOn, today);
-  const textError = descriptionError(description);
   const errors: ExpenseFieldErrors = {
     ...(/^[1-9]\d{0,9}$/.test(amountText) && amount <= maxAmount
       ? {}
       : { amount: 'invalid' }),
     ...(dateError && { occurredOn: dateError }),
-    ...(textError && { description: textError }),
+    ...(description.error && { description: description.error }),
     ...(participants.some(
       ({ participantId }) => participantId === values.payerParticipantId,
     )
@@ -165,7 +177,7 @@ export const validateExpenseInput = (
         content: {
           amount,
           occurredOn: values.occurredOn,
-          description: description === '' ? null : description,
+          description: description.text,
           payerParticipantId: values.payerParticipantId,
           allocations,
         },

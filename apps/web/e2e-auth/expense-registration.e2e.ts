@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { expect, login, prepare, test } from './support/browser-fixture';
+import { expect, signInAgain, test } from './support/browser-fixture';
 import {
   axeViolations,
   fitsWidth,
@@ -74,15 +74,6 @@ const expectSingle = async (page: Page, groupId: string) => {
   await page.goto(pathOf(groupId));
   await expect(rows(page)).toHaveCount(1);
 };
-/** 同じBrowserの別のTabで、Sessionを終えて別の利用者または同じ利用者としてログインする。 */
-const signInAgain = async (page: Page, control: string, user?: 'recipient') => {
-  await page.context().clearCookies();
-  const tab = await page.context().newPage();
-  await prepare(tab, control, 'valid', user);
-  await login(tab);
-  await tab.close();
-};
-
 test('一覧から登録し、完了と一覧の先頭で確かめ、続けて登録できる。入力値と識別子を残さない', async ({
   page,
   control,

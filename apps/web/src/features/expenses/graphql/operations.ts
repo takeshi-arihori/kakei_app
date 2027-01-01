@@ -53,6 +53,8 @@ export const GROUP_EXPENSE_DOCUMENT = /* GraphQL */ `
         status
         isCorrected
       }
+      version
+      viewerCanCancel
       revisions {
         version
         kind
@@ -101,6 +103,15 @@ export const EXPENSE_GROUP_DOCUMENT = /* GraphQL */ `
 export const REGISTER_EXPENSE_DOCUMENT = /* GraphQL */ `
   mutation RegisterExpense($input: RegisterExpenseInput!) {
     registerExpense(input: $input) {
+      expenseId
+    }
+  }
+`;
+
+/** 支出の取消（ADR `manual-expense-correction-and-cancellation` §6）。Browserから同一Origin`/graphql`へ送るMutation。 */
+export const CANCEL_EXPENSE_DOCUMENT = /* GraphQL */ `
+  mutation CancelExpense($input: CancelExpenseInput!) {
+    cancelExpense(input: $input) {
       expenseId
     }
   }
