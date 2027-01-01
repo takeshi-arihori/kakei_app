@@ -93,7 +93,7 @@ test('オーナーでない登録者が登録・訂正・取消を画面だけ�
   const inputs = recordInputs(recipient, operation);
   const urls: string[] = [];
   recipient.on('request', (request) => urls.push(request.url()));
-  await amount(recipient).fill('１２０１');
+  await amount(recipient).fill('９８７６０１');
   await payer(recipient).selectOption({ label: '参加者1（オーナー）' });
   await shares(recipient).nth(0).selectOption('40');
   await shares(recipient).nth(1).selectOption('60');
@@ -107,7 +107,7 @@ test('オーナーでない登録者が登録・訂正・取消を画面だけ�
       expenseId: expect.stringMatching(uuidV4),
       operationId: expect.stringMatching(uuidV4),
       expectedVersion: 1,
-      amount: 1201,
+      amount: 987601,
       occurredOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       description: '合成の買い物',
       payerParticipantId: ids[0],
@@ -118,11 +118,16 @@ test('オーナーでない登録者が登録・訂正・取消を画面だけ�
       reason: '合成の金額違い',
     },
   ]);
-  for (const secret of ['金額違い', '1201', String(inputs[0].operationId)])
+  for (const secret of ['金額違い', '987601', String(inputs[0].operationId)])
     expect(
       urls.filter((url) => decodeURIComponent(url).includes(secret)),
     ).toEqual([]);
 
+  // 完了からも、詳細からも、来た一覧のページへ戻れる。
+  await expect(link(recipient, '支出の一覧へ戻る')).toHaveAttribute(
+    'href',
+    list,
+  );
   await link(recipient, '支出の詳細を見る').click();
   await expect(history(recipient).getByRole('heading')).toHaveText([
     '1. 登録',
@@ -134,7 +139,7 @@ test('オーナーでない登録者が登録・訂正・取消を画面だけ�
   await expect(history(recipient).last()).toContainText('理由合成の金額違い');
   await expect(
     recipient.getByRole('region', { name: '合成の買い物', exact: true }),
-  ).toContainText('1,201円');
+  ).toContainText('987,601円');
 
   await button(recipient, '支出を取り消す').click();
   await recipient
@@ -148,7 +153,7 @@ test('オーナーでない登録者が登録・訂正・取消を画面だけ�
   await link(recipient, '支出の一覧へ戻る').click();
   await expect(recipient).toHaveURL(list);
   await expect(rows(recipient)).toContainText('取消済み');
-  await expect(rows(recipient)).toContainText('1,201円');
+  await expect(rows(recipient)).toContainText('987,601円');
 });
 
 test('訂正できない人・取消済みの支出にはLinkもFormも出さず、見られない支出と未ログインは詳細と同じ扱いにする', async ({
