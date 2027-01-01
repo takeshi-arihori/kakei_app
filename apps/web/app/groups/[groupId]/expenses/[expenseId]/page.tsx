@@ -6,8 +6,10 @@ import {
   expenseListPath,
 } from '../../../../../src/features/expenses/expense-list-path';
 import { loadGroupExpense } from '../../../../../src/features/expenses/graphql/group-expenses-server';
+import { includesLeftParticipant } from '../../../../../src/features/expenses/participant-label';
 import { ContentState } from '../../../../_components/content-state';
 import { ReloadOnRestore } from '../reload-on-restore';
+import { ExpenseCancellationSection } from './expense-cancellation-section';
 
 /**
  * 支出1件の詳細と変更の履歴の画面（ADR `manual-expense-correction-and-cancellation` §8）。Requestごとに取得し、Cacheしない。
@@ -65,12 +67,30 @@ export default async function ExpenseDetailPage(
         </div>
       </ContentState>
     );
+  const { detail, group } = result.value;
+  const { description, amount, occurredOn } = detail.expense;
   return (
     <>
       <ReloadOnRestore />
       <h1 className="auth-title">支出の詳細</h1>
       {back}
-      <GroupExpenseDetailView {...result.value} />
+      <GroupExpenseDetailView
+        detail={detail}
+        group={group}
+        actions={
+          <ExpenseCancellationSection
+            groupId={groupId}
+            expenseId={expenseId}
+            version={detail.version}
+            expense={{ description, amount, occurredOn }}
+            canCancel={detail.viewerCanCancel}
+            includesLeftParticipant={includesLeftParticipant(
+              detail.expense,
+              group.activeParticipants,
+            )}
+          />
+        }
+      />
     </>
   );
 }

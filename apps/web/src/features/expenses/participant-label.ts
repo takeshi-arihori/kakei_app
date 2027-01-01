@@ -1,5 +1,6 @@
 import type {
   ActiveParticipant,
+  ExpenseContent,
   ExpenseParticipant,
 } from './graphql/group-expenses-response';
 
@@ -13,6 +14,19 @@ export const findActive = (
   active: readonly ActiveParticipant[],
 ): ActiveParticipant | undefined =>
   active.find((candidate) => candidate.participantId === participantId);
+
+/**
+ * @param expense 負担の対象は、登録したときの参加者の全員（0%の人を含む）。
+ * @param active 現在のActive参加者。
+ * @returns 対象に退出した人がいればtrue。再参加した人も、前の参加期間の支出では退出した人として数える。
+ */
+export const includesLeftParticipant = (
+  expense: ExpenseContent,
+  active: readonly ActiveParticipant[],
+): boolean =>
+  expense.allocations.some(
+    ({ participant }) => findActive(participant, active) === undefined,
+  );
 
 /**
  * 一覧と登録画面で同じ、参加者の見分け方（ADR `manual-expense-public-contract` §2）。

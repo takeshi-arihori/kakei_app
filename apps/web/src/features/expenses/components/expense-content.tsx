@@ -7,11 +7,34 @@ import type {
   GroupExpenseItem,
 } from '../graphql/group-expenses-response';
 import { findActive, participantLabel } from '../participant-label';
+import type { OptionalTextError } from '../schemas/expense-input';
 
-// 一覧と詳細で同じ、支出の見せ方。
+// 支出の画面で同じにする、値と誤りの見せ方。
 
 const yen = new Intl.NumberFormat('ja-JP');
-const formatYen = (amount: number) => `${yen.format(amount)}円`;
+/**
+ * @param amount 円の整数。
+ * @returns 桁区切りと単位を付けた金額。
+ */
+export const formatYen = (amount: number): string => `${yen.format(amount)}円`;
+
+/** 「内容」と「理由」の欄の誤りの案内。 */
+export const optionalTextErrors: Readonly<Record<OptionalTextError, string>> = {
+  'too-long': '50文字以内で入力してください。',
+  forbidden:
+    '改行や制御文字など、使えない文字が含まれています。入力し直してください。',
+};
+
+/**
+ * 支出の発生日。
+ * @param props `YYYY-MM-DD`の暦日。
+ * @returns 年月日を`/`で区切った日付。
+ */
+export function OccurredOn(
+  props: Readonly<{ /** 検査済みの発生日。 */ value: string }>,
+) {
+  return <time dateTime={props.value}>{props.value.replaceAll('-', '/')}</time>;
+}
 
 /**
  * 支出の「内容」。
@@ -69,9 +92,7 @@ export function ExpenseContentItems(
       <div>
         <dt>発生日</dt>
         <dd>
-          <time dateTime={content.occurredOn}>
-            {content.occurredOn.replaceAll('-', '/')}
-          </time>
+          <OccurredOn value={content.occurredOn} />
         </dd>
       </div>
       <div>

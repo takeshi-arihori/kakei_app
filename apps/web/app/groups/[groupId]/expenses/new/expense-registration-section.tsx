@@ -15,6 +15,7 @@ import { createExpenseRegistrationClient } from '../../../../../src/features/exp
 import { openLoginDocument } from '../../../../../src/shared/lib/login-navigation';
 import { ContentState } from '../../../../_components/content-state';
 import { GroupNotVisible } from '../../group-not-visible';
+import { useReady } from '../use-ready';
 
 /**
  * 活動中でないGroupの案内。
@@ -75,18 +76,6 @@ const useLeaveWarning = (controller: ExpenseRegistrationController): void => {
     };
   }, [controller]);
 };
-
-const neverChanges = () => () => undefined;
-/**
- * Hydrationの前に入れた値はReactへ届かず、画面に見えたまま送信内容から抜ける。割合や支払った人なら、違う内容で登録される。
- * @returns ServerのHTMLとHydration中はfalse、Reactが操作を受け取れるようになった後はtrue。
- */
-const useReady = (): boolean =>
-  useSyncExternalStore(
-    neverChanges,
-    () => true,
-    () => false,
-  );
 
 /**
  * 登録をBrowserの能力（`/auth/session`のCSRF、同一Origin`/graphql`、乱数、時計）へ接続する。

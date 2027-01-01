@@ -144,8 +144,15 @@ describe('groupExpenseの応答の検査', () => {
   const detail = (
     expense: Readonly<Record<string, unknown>>,
     revisions: unknown,
+    change: Readonly<Record<string, unknown>> = {},
   ) => ({
-    groupExpense: { expense: { ...item, ...expense }, revisions },
+    groupExpense: {
+      expense: { ...item, ...expense },
+      version: Array.isArray(revisions) ? revisions.length : 1,
+      viewerCanCancel: false,
+      revisions,
+      ...change,
+    },
   });
   const all = [registered, corrected, cancelled];
   const both = { status: 'CANCELLED', isCorrected: true };
@@ -159,7 +166,30 @@ describe('groupExpenseの応答の検査', () => {
           cancelled,
         ]),
       ),
-    ).toEqual({ expense: { ...item, ...both }, revisions: all });
+    ).toEqual({
+      expense: { ...item, ...both },
+      version: 3,
+      viewerCanCancel: false,
+      revisions: all,
+    });
+  });
+
+  it('取り消せるかどうかを、APIの値のまま返す', () => {
+    for (const viewerCanCancel of [true, false])
+      expect(
+        parseGroupExpense(detail({}, [registered], { viewerCanCancel })),
+      ).toMatchObject({ version: 1, viewerCanCancel });
+  });
+
+  it.each([
+    ['版が最後の履歴と違う', {}, [registered], { version: 2 }],
+    ['版の欠落', {}, [registered], { version: undefined }],
+    ['真偽値でない可否', {}, [registered], { viewerCanCancel: 'true' }],
+    ['取消済みなのに取り消せる', both, all, { viewerCanCancel: true }],
+  ])('%sなら、操作を出さず全体を拒否する', (_, expense, revisions, change) => {
+    expect(
+      parseGroupExpense(detail(expense, revisions, change)),
+    ).toBeUndefined();
   });
 
   it.each([

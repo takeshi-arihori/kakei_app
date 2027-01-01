@@ -171,6 +171,8 @@ describe('支出1件のServer間Query', () => {
       status: 'REGISTERED',
       isCorrected: false,
     },
+    version: 1,
+    viewerCanCancel: true,
     revisions: [
       {
         ...content,

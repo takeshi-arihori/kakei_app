@@ -9,6 +9,14 @@ export type AcceptInvitationInput = {
   operationId: string | number;
 };
 
+export type CancelExpenseInput = {
+  expectedVersion: number;
+  expenseId: string | number;
+  groupId: string | number;
+  operationId: string | number;
+  reason?: string | null | undefined;
+};
+
 export type CancelInvitationInput = {
   expectedVersion: number;
   groupId: string | number;
@@ -90,7 +98,7 @@ export type GroupExpenseQueryVariables = Exact<{
 }>;
 
 
-export type GroupExpenseQuery = { groupExpense: { expense: { expenseId: string, occurredOn: string, registeredAt: string, amount: number, description: string | null, status: ExpenseStatus, isCorrected: boolean, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }, revisions: Array<{ version: number, kind: ExpenseRevisionKind, at: string, reason: string | null, occurredOn: string, amount: number, description: string | null, actor: { participantId: string, joinOrder: number } | null, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }> } };
+export type GroupExpenseQuery = { groupExpense: { version: number, viewerCanCancel: boolean, expense: { expenseId: string, occurredOn: string, registeredAt: string, amount: number, description: string | null, status: ExpenseStatus, isCorrected: boolean, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }, revisions: Array<{ version: number, kind: ExpenseRevisionKind, at: string, reason: string | null, occurredOn: string, amount: number, description: string | null, actor: { participantId: string, joinOrder: number } | null, payer: { participantId: string, joinOrder: number }, allocations: Array<{ percentage: number, burden: number, participant: { participantId: string, joinOrder: number } }> }> } };
 
 export type ExpenseGroupQueryVariables = Exact<{
   groupId: string | number;
@@ -105,6 +113,13 @@ export type RegisterExpenseMutationVariables = Exact<{
 
 
 export type RegisterExpenseMutation = { registerExpense: { expenseId: string } };
+
+export type CancelExpenseMutationVariables = Exact<{
+  input: CancelExpenseInput;
+}>;
+
+
+export type CancelExpenseMutation = { cancelExpense: { expenseId: string } };
 
 export type MyGroupsQueryVariables = Exact<{ [key: string]: never; }>;
 

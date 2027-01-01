@@ -286,6 +286,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`change-manual-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.ts)。注入は`Mutation.correctExpense`と同じ
 - Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)、[`change-manual-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/change-manual-expense.spec.ts)。HTTP経由の実PG17は`Mutation.correctExpense`と同じ
+- Web Client（#435）: `/groups/[groupId]/expenses/[expenseId]`の確認dialogが、[`cancel-expense-client.ts`](../../apps/web/src/features/expenses/graphql/cancel-expense-client.ts)からBrowserの同一Origin`/graphql`へ送る。`expectedVersion`は、確認を開いたときに画面が見ていた`version`。結果不明の間は理由を固定し、同じ`operationId`で送り直すか、やめて最新を確認する。成功・`CONFLICT`・`NOT_FOUND`では`Query.groupExpense`を読み直す。`INVALID_INPUT`・`OPERATION_MISMATCH`・`REQUEST_REJECTED`は、受け付けられなかったという同じ案内にする。Browserでの検証は[`expense-cancellation.e2e.ts`](../../apps/web/e2e-auth/expense-cancellation.e2e.ts)
 
 ## Query.groupExpense
 
@@ -304,7 +305,7 @@ Knowledge Stateは次の3値だけを使う。
 - Schema: [`apps/api/schema.graphql`](../../apps/api/schema.graphql)
 - Implementation: [`expense-recording-resolvers.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-resolvers.ts)、[`expense-public-error.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-public-error.ts)、[`get-group-expense.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.ts)。注入は`Mutation.correctExpense`と同じ
 - Test: [`expense-recording-graphql.spec.ts`](../../apps/api/src/expense-recording/presentation/graphql/expense-recording-graphql.spec.ts)（Fakeの認証能力とPort）。Use Caseは[`get-group-expense.spec.ts`](../../apps/api/src/expense-recording/application/use-cases/get-group-expense.spec.ts)。HTTP経由の実PG17は[`expense-recording-local-runtime.integration.spec.ts`](../../apps/api/test/expense-recording-local-runtime.integration.spec.ts)（#433）
-- Web Client（#434）: `/groups/[groupId]/expenses/[expenseId]`のServer Componentが[`group-expenses-server.ts`](../../apps/web/src/features/expenses/graphql/group-expenses-server.ts)からServer間で送る。Browserからは送らない。支出を読めた後に`Query.group`を読み、どちらかを読めなければ何も出さない。`INVALID_INPUT`は`NOT_FOUND`と同じ案内にする。`version`・`viewerCanCorrect`・`viewerCanCancel`は、操作を足すまで（#435・#436）読まない。Browserでの検証は[`expense-detail.e2e.ts`](../../apps/web/e2e-auth/expense-detail.e2e.ts)
+- Web Client（#434）: `/groups/[groupId]/expenses/[expenseId]`のServer Componentが[`group-expenses-server.ts`](../../apps/web/src/features/expenses/graphql/group-expenses-server.ts)からServer間で送る。Browserからは送らない。支出を読めた後に`Query.group`を読み、どちらかを読めなければ何も出さない。`INVALID_INPUT`は`NOT_FOUND`と同じ案内にする。`viewerCanCancel`がtrueのときだけ取消の操作を出し、取消で`version`を送る（#435）。取消済みなのに取り消せる応答や、履歴と合わない`version`は契約外とする。`viewerCanCorrect`は、訂正の操作を足すまで（#436）読まない。Browserでの検証は[`expense-detail.e2e.ts`](../../apps/web/e2e-auth/expense-detail.e2e.ts)
 
 ## 入口制限
 

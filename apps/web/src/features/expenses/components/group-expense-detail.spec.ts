@@ -76,9 +76,12 @@ const render = (
           status: kind === 'CANCELLED' ? 'CANCELLED' : 'REGISTERED',
           isCorrected: revisions.some((r) => r.kind === 'CORRECTED'),
         },
+        version: revisions.length,
+        viewerCanCancel: false,
         revisions,
       },
       group: { ...group, ...override },
+      actions: createElement('p', null, '操作の置き場所'),
     }),
   );
 };
@@ -105,6 +108,13 @@ describe('支出の詳細の表示', () => {
     expect(text(html)).not.toContain('synthetic-');
     expect(text(html)).not.toContain(expenseId);
     expect(text(html)).not.toContain(rejoinNote);
+  });
+
+  it('操作を、いまの内容の後、変更の履歴の前に置く', () => {
+    const html = text(render());
+    const place = html.indexOf('操作の置き場所');
+    expect(place).toBeGreaterThan(html.indexOf('負担の内訳'));
+    expect(place).toBeLessThan(html.indexOf('変更の履歴'));
   });
 
   it('履歴を版の昇順に示し、種別・日時・操作した人・理由・変わった項目を添える', () => {

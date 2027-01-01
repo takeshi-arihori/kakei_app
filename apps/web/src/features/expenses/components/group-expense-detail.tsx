@@ -95,13 +95,14 @@ function RevisionItem(
 
 /**
  * 支出1件の現在の内容と、版の昇順の履歴を表示する（ADR `manual-expense-correction-and-cancellation` §4・§8）。
- * @param props 検査済みの詳細と、参加者を見分けるためのGroupの情報。
+ * @param props 検査済みの詳細、参加者を見分けるためのGroupの情報、支出への操作。
  * @returns 現在の内容と状態、必要な説明、各版の要点と、開いて確かめる全内容。
  */
 export function GroupExpenseDetailView(
   props: Readonly<{
     /** 現在の内容と履歴。 */ detail: GroupExpenseDetail;
     /** 状態と現在の参加者。 */ group: ExpenseGroup;
+    /** いまの内容の後に置く操作。 */ actions: ReactNode;
   }>,
 ) {
   const { expense, revisions } = props.detail;
@@ -128,6 +129,7 @@ export function GroupExpenseDetailView(
             active={active}
           />
         </dl>
+        {props.actions}
       </section>
       <section
         className="group-list expense-history"
