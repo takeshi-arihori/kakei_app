@@ -334,7 +334,7 @@ describe('支出の訂正のController', () => {
   ])(
     '実行されずに%sで止まったら、訂正していない状態で直して送り直せる',
     async (problem, results, sessions) => {
-      const { controller } = setup([...results, ok], [], sessions);
+      const { controller, correct } = setup([...results, ok], [], sessions);
       controller.change({ amount: '1200' });
       await controller.submit();
       expect(controller.getSnapshot()).toMatchObject({
@@ -345,6 +345,8 @@ describe('支出の訂正のController', () => {
       controller.change({ amount: '1300' });
       await controller.submit();
       expect(controller.getSnapshot().phase).toBe('done');
+      // 内容を変えた送信を、止まった操作の再送にしない。
+      expect(correct.mock.lastCall).toEqual(request('operation-2', 3, 1300));
     },
   );
 

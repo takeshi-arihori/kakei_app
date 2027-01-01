@@ -18,6 +18,7 @@ vi.mock(
   () => ({ loadGroupExpense }),
 );
 
+import { ReloadOnRestore } from '../../reload-on-restore';
 import CorrectExpensePage from './page';
 
 const groupId = '11111111-1111-4111-8111-111111111111';
@@ -25,13 +26,13 @@ const expenseId = '22222222-2222-4222-8222-222222222222';
 const after = '33333333-3333-4333-8333-333333333333';
 const list = `/groups/${groupId}/expenses`;
 const detail = `${list}/${expenseId}?after=${after}`;
+const load = (position?: string | string[]) =>
+  CorrectExpensePage({
+    params: Promise.resolve({ groupId, expenseId }),
+    searchParams: Promise.resolve({ after: position }),
+  });
 const render = async (position?: string | string[]) =>
-  renderToStaticMarkup(
-    await CorrectExpensePage({
-      params: Promise.resolve({ groupId, expenseId }),
-      searchParams: Promise.resolve({ after: position }),
-    }),
-  );
+  renderToStaticMarkup(await load(position));
 const participant = { participantId: 'synthetic-p1', joinOrder: 1 };
 const content = {
   occurredOn: '2026-12-01',
@@ -92,6 +93,14 @@ describe('支出の訂正画面（Server Component）', () => {
     expect(html).toContain(`href="${detail}">支出の詳細へ戻る</a>`);
     // Hydrationの前は操作を受け取れないので、止めておく。
     expect(html).toContain('<fieldset class="expense-fields" disabled="">');
+  });
+
+  it('bfcacheから復元されたら、古い内容を見せずに読み直す部品を置く', async () => {
+    loadGroupExpense.mockResolvedValue(ok);
+    const { children } = (await load()).props;
+    expect(
+      children.some(({ type }: { type: unknown }) => type === ReloadOnRestore),
+    ).toBe(true);
   });
 
   it('訂正できない支出では、理由を区別せずFormを出さずに詳細へ案内する', async () => {

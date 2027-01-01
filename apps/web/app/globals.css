@@ -226,6 +226,9 @@ main:focus-visible {
 .expense-form button.secondary { color: var(--accent); background: white; }
 .expense-form button:disabled { opacity: .6; cursor: wait; }
 .expense-form :is(input, select, button):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.expense-form .expense-correction-note { margin-bottom: 1.5rem; }
+.expense-form .expense-correction-note p { margin-bottom: .6rem; }
+.expense-form fieldset + .expense-field { margin-top: 1.5rem; }
 .expense-form #expense-risk ul { margin: 0 0 1rem; padding-left: 1.2rem; }
 .expense-form .expense-previous { margin-bottom: 1.5rem; }
 .expense-form .expense-previous ul { margin: 0; padding: 0; list-style: none; }

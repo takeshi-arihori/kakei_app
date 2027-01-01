@@ -256,10 +256,12 @@ export function ExpenseCorrectionForm(props: ExpenseCorrectionFormProps) {
           act(props.onSubmit)();
         }}
       >
-        <p className="field-note">
-          支払った人と割合は、登録したときの参加者から選びます。対象の人は変えられません。
-        </p>
-        <RejoinNote participants={participants} active={state.active} />
+        <div className="expense-correction-note">
+          <p className="field-note">
+            支払った人と割合は、登録したときの参加者から選びます。対象の人は変えられません。
+          </p>
+          <RejoinNote participants={participants} active={state.active} />
+        </div>
         <ExpenseFields
           disabled={disabled}
           values={values}

@@ -1,7 +1,8 @@
-// 支出の一覧・詳細・取消のE2Eが共有する、準備の操作と画面の部品。
+// 支出のE2Eが共有する、準備の操作と画面の部品。
 import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { send } from './group-overview-page';
+import { expect } from './browser-fixture';
+import { interceptOnce, publicError, send } from './group-overview-page';
 
 export const rows = (page: Page) =>
   page
@@ -13,6 +14,26 @@ export const history = (page: Page) =>
   page
     .getByRole('region', { name: '変更の履歴', exact: true })
     .locator('ol > li');
+/** 画面が送った、指定したMutationの入力だけを記録する。準備用の`send`はOperation名を付けないので混ざらない。 */
+export const recordInputs = (page: Page, operationName: string) => {
+  const inputs: Record<string, unknown>[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname !== '/graphql') return;
+    const body = request.postDataJSON() as {
+      operationName?: string;
+      variables: { input: Record<string, unknown> };
+    };
+    if (body.operationName === operationName) inputs.push(body.variables.input);
+  });
+  return inputs;
+};
+/** APIでは成立したのに、Browserへは結果不明として届くことを再現する。 */
+export const loseResponse = (page: Page, operationName: string) =>
+  interceptOnce(page, operationName, async (route) => {
+    const response = await route.fetch();
+    expect(await response.json()).not.toHaveProperty('errors');
+    await route.fulfill(publicError('SERVICE_UNAVAILABLE'));
+  });
 export const activeParticipants = async (page: Page, groupId: string) =>
   (
     await send<{
@@ -71,7 +92,7 @@ export const registerNumbered = async (
     );
   return ids;
 };
-/** 訂正の画面（#436）がまだないので、同じ同一Origin`/graphql`へ直接送って準備する。 */
+/** 別の操作が先に確定した状態や履歴の準備のため、訂正画面を通さずに直接送って訂正する。 */
 export const correct = (
   page: Page,
   input: Readonly<{

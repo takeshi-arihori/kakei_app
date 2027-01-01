@@ -6,6 +6,8 @@ import {
   correct,
   history,
   link,
+  loseResponse,
+  recordInputs,
   register,
   rows,
 } from './support/expense-page';
@@ -16,7 +18,6 @@ import {
   interceptOnce,
   join,
   ownGroup,
-  publicError,
   signInRecipient,
   uuidV4,
 } from './support/group-overview-page';
@@ -34,19 +35,6 @@ const notice = (page: Page) =>
 const current = (page: Page) =>
   page.getByRole('region', { name: '合成の買い物', exact: true });
 
-/** 画面が送った取消だけを記録する。準備用の`send`はOperation名を付けないので混ざらない。 */
-const record = (page: Page) => {
-  const inputs: Record<string, unknown>[] = [];
-  page.on('request', (request) => {
-    if (new URL(request.url()).pathname !== '/graphql') return;
-    const body = request.postDataJSON() as {
-      operationName?: string;
-      variables: { input: Record<string, unknown> };
-    };
-    if (body.operationName === operation) inputs.push(body.variables.input);
-  });
-  return inputs;
-};
 const registerOne = async (page: Page, groupId: string) => {
   const ids = await activeParticipants(page, groupId);
   return register(page, groupId, {
@@ -66,13 +54,6 @@ const openDialog = async (page: Page) => {
   await button(page, '支出を取り消す').click();
   await expect(button(page, 'やめる')).toBeFocused();
 };
-/** APIでは成立したのに、Browserへは結果不明として届くことを再現する。 */
-const loseResponse = (page: Page) =>
-  interceptOnce(page, operation, async (route) => {
-    const response = await route.fetch();
-    expect(await response.json()).not.toHaveProperty('errors');
-    await route.fulfill(publicError('SERVICE_UNAVAILABLE'));
-  });
 /**
  * 退出の公開操作がまだないので、Serverが「退出した人を含む」と判定した画面を再現する。
  * ServerがBrowserへ渡す値（Next.jsの`__next_f`）の1項目だけを変える。判定そのものはUnit Testで確かめる。
@@ -127,7 +108,7 @@ test('オーナーでない登録者が理由を添えて取り消し、詳細�
   await recipient.goto(list);
   await expect(rows(recipient)).toHaveCount(2);
   await link(recipient, '合成の買い物').first().click();
-  const inputs = record(recipient);
+  const inputs = recordInputs(recipient, operation);
   const urls: string[] = [];
   recipient.on('request', (request) => urls.push(request.url()));
   await openDialog(recipient);
@@ -173,7 +154,7 @@ test('オーナーが理由なしで取り消せる。送信中は二重に送�
   const expenseId = await registerOne(page, groupId);
   await page.goto(`/groups/${groupId}/expenses`);
   await link(page, '合成の買い物').click();
-  const inputs = record(page);
+  const inputs = recordInputs(page, operation);
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   await interceptOnce(page, operation, async (route) => {
     await held;
@@ -224,7 +205,7 @@ test('先に訂正されていたら取り消さずに最新を見せ、新し�
   const expenseId = await registerOne(page, groupId);
   const [me] = await activeParticipants(page, groupId);
   await openDetail(page, groupId, expenseId);
-  const inputs = record(page);
+  const inputs = recordInputs(page, operation);
   await openDialog(page);
   await correct(page, {
     groupId,
@@ -259,8 +240,8 @@ test('成立した後に結果が届かなくても、同じ操作の再試行�
   const groupId = await ownGroup(page, control);
   const expenseId = await registerOne(page, groupId);
   await openDetail(page, groupId, expenseId);
-  const inputs = record(page);
-  await loseResponse(page);
+  const inputs = recordInputs(page, operation);
+  await loseResponse(page, operation);
   await openDialog(page);
   await dialog(page).getByText('理由を書く（任意）').click();
   await reason(page).fill('合成の理由');
@@ -286,7 +267,7 @@ test('結果が分からないまま「やめて最新を確認する」を選�
   const groupId = await ownGroup(page, control);
   const expenseId = await registerOne(page, groupId);
   await openDetail(page, groupId, expenseId);
-  const inputs = record(page);
+  const inputs = recordInputs(page, operation);
   // 1回目は届かず、2回目は成立したのに結果が届かない。
   await interceptOnce(page, operation, (route) => route.abort());
   await openDialog(page);
@@ -299,7 +280,7 @@ test('結果が分からないまま「やめて最新を確認する」を選�
   await expect(button(page, '支出を取り消す')).toBeEnabled();
   await expect(history(page)).toHaveCount(1);
 
-  await loseResponse(page);
+  await loseResponse(page, operation);
   await openDialog(page);
   await expect(notice(page)).toHaveText('');
   await confirm(page).click();
@@ -316,7 +297,7 @@ test('確認の間に見られない利用者へ替わったら、取り消さ�
   const groupId = await ownGroup(page, control);
   const expenseId = await registerOne(page, groupId);
   await openDetail(page, groupId, expenseId);
-  const inputs = record(page);
+  const inputs = recordInputs(page, operation);
   await openDialog(page);
   await signInAgain(page, control, 'recipient');
   await confirm(page).click();
@@ -343,7 +324,7 @@ test('Keyboardだけで誤りを直して取り消せ、axe違反がなく、320
   const expenseId = await registerOne(page, groupId);
   await pretendLeftParticipant(page);
   await openDetail(page, groupId, expenseId);
-  const inputs = record(page);
+  const inputs = recordInputs(page, operation);
   const opener = button(page, '支出を取り消す');
   const tabTo = async (target: ReturnType<typeof button>) => {
     for (
