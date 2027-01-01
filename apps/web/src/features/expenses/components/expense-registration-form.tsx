@@ -1,16 +1,11 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
 import { expenseListPath } from '../expense-list-path';
 import type {
   ExpenseProblem,
   ExpenseRegistrationViewState,
 } from '../expense-registration-state';
-import { participantLabel } from '../participant-label';
-import {
-  percentageOptions,
-  type ExpenseFieldErrors,
-  type ExpenseFormValues,
-} from '../schemas/expense-input';
-import { optionalTextErrors } from './expense-content';
+import type { ExpenseFormValues } from '../schemas/expense-input';
+import { ExpenseFields } from './expense-fields';
 
 /** 登録Formの表示状態と操作。 */
 export type ExpenseRegistrationFormProps = Readonly<{
@@ -24,23 +19,6 @@ export type ExpenseRegistrationFormProps = Readonly<{
   /** 失敗した参加者の取り直しをもう一度要求する。 */ onReload: () => void;
   /** 完了の後に、新しい入力を始める。 */ onRestart: () => void;
 }>;
-
-const errorTexts = {
-  amount: {
-    invalid:
-      '1〜2,147,483,647の整数で入力してください。カンマや小数点は使えません。',
-  },
-  occurredOn: {
-    invalid: '日付を入力してください。',
-    future: '今日までの日付を入力してください。',
-  },
-  description: optionalTextErrors,
-  payer: { empty: '支払った人を選んでください。' },
-  allocations: {
-    incomplete: '全員の割合を選んでください。負担しない人は0%を選びます。',
-    total: '合計を100%にしてください。',
-  },
-} as const;
 
 const refusals: Readonly<
   Partial<Record<ExpenseProblem, string>> & Record<'unknown', string>
@@ -82,177 +60,6 @@ const problemText = ({
   if (wait === undefined) return refusals[problem] ?? '';
   return `${uncertain ? '登録できたか確認できていません。' : 'まだ登録していません。'}${wait}`;
 };
-
-function Field(
-  props: Readonly<{
-    id: string;
-    label: string;
-    note?: string;
-    error: string | undefined;
-    children: ReactNode;
-  }>,
-) {
-  const { id, note } = props;
-  return (
-    <div className="expense-field">
-      <label htmlFor={id}>{props.label}</label>
-      {note !== undefined && (
-        <p id={`${id}-note`} className="field-note">
-          {note}
-        </p>
-      )}
-      {props.children}
-      <p id={`${id}-error`} className="field-error">
-        {props.error}
-      </p>
-    </div>
-  );
-}
-
-function ExpenseFields(
-  props: Pick<ExpenseRegistrationFormProps, 'ready' | 'state' | 'onChange'>,
-) {
-  const { ready, state, onChange } = props;
-  const { values, participants } = state;
-  const errors: ExpenseFieldErrors = state.errors;
-  const { amount, occurredOn, description, payer, allocations } = errors;
-  const total = Object.values(values.percentages).reduce(
-    (sum, value) => sum + Number(value),
-    0,
-  );
-  // どの入力欄にも`name`を付けず、Formの値としてURLや履歴へ出ないようにする。
-  return (
-    <fieldset
-      className="expense-fields"
-      disabled={
-        !ready || state.phase !== 'editing' || state.refresh === 'running'
-      }
-    >
-      <Field
-        id="expense-amount"
-        label="金額（円）"
-        error={amount && errorTexts.amount[amount]}
-      >
-        <input
-          id="expense-amount"
-          type="text"
-          inputMode="numeric"
-          autoComplete="off"
-          aria-required
-          aria-invalid={amount !== undefined}
-          aria-describedby="expense-amount-error"
-          value={values.amount}
-          onChange={(event) => onChange({ amount: event.target.value })}
-        />
-      </Field>
-      <Field
-        id="expense-date"
-        label="発生日"
-        error={occurredOn && errorTexts.occurredOn[occurredOn]}
-      >
-        <input
-          id="expense-date"
-          type="date"
-          max={state.today}
-          aria-required
-          aria-invalid={occurredOn !== undefined}
-          aria-describedby="expense-date-error"
-          value={values.occurredOn}
-          onChange={(event) => onChange({ occurredOn: event.target.value })}
-        />
-      </Field>
-      <Field
-        id="expense-description"
-        label="内容（任意）"
-        note="50文字まで。グループの参加者に表示されます。"
-        error={description && errorTexts.description[description]}
-      >
-        <input
-          id="expense-description"
-          type="text"
-          autoComplete="off"
-          aria-invalid={description !== undefined}
-          aria-describedby="expense-description-note expense-description-error"
-          value={values.description}
-          onChange={(event) => onChange({ description: event.target.value })}
-        />
-      </Field>
-      <Field
-        id="expense-payer"
-        label="支払った人"
-        error={payer && errorTexts.payer[payer]}
-      >
-        <select
-          id="expense-payer"
-          aria-required
-          aria-invalid={payer !== undefined}
-          aria-describedby="expense-payer-error"
-          value={values.payerParticipantId}
-          onChange={(event) =>
-            onChange({ payerParticipantId: event.target.value })
-          }
-        >
-          <option value="">選んでください</option>
-          {participants.map((participant) => (
-            <option
-              key={participant.participantId}
-              value={participant.participantId}
-            >
-              {participantLabel(participant, participants)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <fieldset>
-        <legend>負担する割合</legend>
-        <p id="expense-allocations-note" className="field-note">
-          合計が100%になるように、全員の割合を選んでください。
-        </p>
-        {participants.map((participant) => {
-          const { participantId } = participant;
-          const value = values.percentages[participantId];
-          const id = `expense-percentage-${participantId}`;
-          return (
-            <div key={participantId}>
-              <label htmlFor={id}>
-                {participantLabel(participant, participants)}
-              </label>
-              <select
-                id={id}
-                aria-required
-                aria-invalid={
-                  allocations === 'total' ||
-                  (allocations === 'incomplete' && value === '')
-                }
-                aria-describedby="expense-allocations-note expense-allocations-error"
-                value={value}
-                onChange={(event) =>
-                  onChange({
-                    percentages: {
-                      ...values.percentages,
-                      [participantId]: event.target.value,
-                    },
-                  })
-                }
-              >
-                <option value="">選んでください</option>
-                {percentageOptions.map((option) => (
-                  <option key={option} value={option}>
-                    {`${option}%`}
-                  </option>
-                ))}
-              </select>
-            </div>
-          );
-        })}
-        <p aria-live="polite">{`合計 ${total}%`}</p>
-        <p id="expense-allocations-error" className="field-error">
-          {allocations && errorTexts.allocations[allocations]}
-        </p>
-      </fieldset>
-    </fieldset>
-  );
-}
 
 function RetryLinks(
   props: Pick<ExpenseRegistrationFormProps, 'groupId' | 'state'>,
@@ -368,7 +175,15 @@ export function ExpenseRegistrationForm(props: ExpenseRegistrationFormProps) {
           act(props.onSubmit)();
         }}
       >
-        <ExpenseFields ready={ready} state={state} onChange={props.onChange} />
+        <ExpenseFields
+          disabled={!ready || phase !== 'editing' || refresh === 'running'}
+          values={state.values}
+          errors={state.errors}
+          today={state.today}
+          participants={state.participants}
+          active={state.participants}
+          onChange={props.onChange}
+        />
         <p role="status">
           {phase === 'submitting'
             ? '登録しています。'
