@@ -71,6 +71,36 @@ export const registerNumbered = async (
     );
   return ids;
 };
+/** 訂正の画面（#436）がまだないので、同じ同一Origin`/graphql`へ直接送って準備する。 */
+export const correct = (
+  page: Page,
+  input: Readonly<{
+    groupId: string;
+    expenseId: string;
+    expectedVersion: number;
+    amount: number;
+    description: string;
+    payerParticipantId: string;
+    percentages: Readonly<Record<string, number>>;
+    reason: string;
+  }>,
+) => {
+  const { percentages, ...rest } = input;
+  return send(
+    page,
+    'mutation ($input: CorrectExpenseInput!) { correctExpense(input: $input) { expenseId } }',
+    {
+      input: {
+        ...rest,
+        operationId: randomUUID(),
+        occurredOn: '2026-01-31',
+        allocations: Object.entries(percentages).map(
+          ([participantId, percentage]) => ({ participantId, percentage }),
+        ),
+      },
+    },
+  );
+};
 /** 別の操作が先に確定した状態を作るため、確認dialogを通さずに直接送って取り消す。 */
 export const cancel = (
   page: Page,

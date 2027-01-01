@@ -3,6 +3,7 @@ import { expect, signInAgain, test } from './support/browser-fixture';
 import {
   activeParticipants,
   cancel,
+  correct,
   history,
   link,
   register,
@@ -213,6 +214,42 @@ test('先に取り消されていたら、取り消さずに最新の履歴を�
   await expect(notice(page)).toBeFocused();
   await expectCancelled(page);
   await expect(history(page)).toHaveCount(2);
+});
+
+test('先に訂正されていたら取り消さずに最新を見せ、新しい版を見た上で取り消し直せる', async ({
+  page,
+  control,
+}) => {
+  const groupId = await ownGroup(page, control);
+  const expenseId = await registerOne(page, groupId);
+  const [me] = await activeParticipants(page, groupId);
+  await openDetail(page, groupId, expenseId);
+  const inputs = record(page);
+  await openDialog(page);
+  await correct(page, {
+    groupId,
+    expenseId,
+    expectedVersion: 1,
+    amount: 3000,
+    description: '合成の買い物',
+    payerParticipantId: me,
+    percentages: { [me]: 100 },
+    reason: '合成の訂正',
+  });
+  await confirm(page).click();
+  await expect(notice(page)).toContainText(
+    '先に変更されていたため、取り消しませんでした。',
+  );
+  await expect(history(page)).toHaveCount(2);
+  await expect(current(page)).toContainText('3,000円');
+  await openDialog(page);
+  await expect(dialog(page)).toContainText('3,000円');
+  await confirm(page).click();
+  await expect(notice(page)).toHaveText('支出を取り消しました。');
+  await expect(history(page)).toHaveCount(3);
+  await expect(history(page).last().getByRole('heading')).toHaveText('3. 取消');
+  expect(inputs.map(({ expectedVersion }) => expectedVersion)).toEqual([1, 2]);
+  expect(inputs[1].operationId).not.toBe(inputs[0].operationId);
 });
 
 test('成立した後に結果が届かなくても、同じ操作の再試行で確定し、履歴は1つだけ増える', async ({
