@@ -16,6 +16,10 @@ import {
   judgeExpenseRegistration,
   judgeExpenseViewing,
 } from './expense-membership.js';
+import {
+  judgeSettlementOperation,
+  judgeSettlementViewing,
+} from './settlement-membership.js';
 
 const owner = ActorSubject.from('expense-383-owner');
 const member = ActorSubject.from('expense-383-member');
@@ -173,7 +177,11 @@ describe('judgeExpenseViewing', () => {
   });
 });
 
-describe('judgeExpenseChange', () => {
+// 支出の変更と精算の操作は、型を共有しないが、通す人と返す事実が同じである。
+describe.each([
+  ['judgeExpenseChange', judgeExpenseChange],
+  ['judgeSettlementOperation', judgeSettlementOperation],
+])('%s', (_name, judge) => {
   const confirmed = (
     n: number,
     joinOrder: number,
@@ -194,7 +202,7 @@ describe('judgeExpenseChange', () => {
   ])(
     '%sには、本人の参照と参加順、現在のOwnerかだけを返す',
     (_, group, actor, expected) => {
-      expect(judgeExpenseChange(group, actor)).toEqual(expected);
+      expect(judge(group, actor)).toEqual(expected);
     },
   );
 
@@ -208,7 +216,7 @@ describe('judgeExpenseChange', () => {
     ['ArchivedのownerAtArchive', archived, owner],
     ['Archivedの元参加者', archived, member],
   ])('%sは、理由を持たないNotAvailableにする', (_, group, actor) => {
-    expect(judgeExpenseChange(group, actor)).toEqual(notAvailable);
+    expect(judge(group, actor)).toEqual(notAvailable);
   });
 });
 
@@ -241,5 +249,58 @@ describe('judgeExpenseDetailViewing', () => {
     ['Archivedの元参加者', archived, member],
   ])('%sは、理由を持たないNotAvailableにする', (_, group, actor) => {
     expect(judgeExpenseDetailViewing(group, actor)).toEqual(notAvailable);
+  });
+});
+
+describe('judgeSettlementViewing', () => {
+  const confirmed = (
+    n: number,
+    joinOrder: number,
+    isOwner: boolean,
+    isGroupActive: boolean,
+  ) => ({
+    kind: 'Confirmed',
+    participantId: uuid(n),
+    joinOrder,
+    isOwner,
+    isGroupActive,
+  });
+
+  it.each([
+    ['ActiveのOwner', active, owner, confirmed(1, 1, true, true)],
+    ['Activeの参加者', active, member, confirmed(2, 2, false, true)],
+    [
+      '交代した後の新しいOwner',
+      transferred,
+      member,
+      confirmed(2, 2, true, true),
+    ],
+    ['交代した後の前のOwner', transferred, owner, confirmed(1, 1, false, true)],
+    [
+      '再参加した人',
+      join(left, member, 7),
+      member,
+      confirmed(7, 3, false, true),
+    ],
+    ['Closing中のOwner', closing, owner, confirmed(1, 1, true, false)],
+    ['Closing中の参加者', closing, member, confirmed(2, 2, false, false)],
+    ['終了の取消中のOwner', canceling, owner, confirmed(1, 1, true, false)],
+    ['終了の取消中の参加者', canceling, member, confirmed(2, 2, false, false)],
+    // 支出の詳細と違い、Archive後もOwnerの参照範囲を持つ（ADR #55 §4）。
+    ['ArchivedのownerAtArchive', archived, owner, confirmed(1, 1, true, false)],
+  ])(
+    '%sには、本人の参照と参加順、Ownerか、GroupがActiveかだけを返す',
+    (_, group, actor, expected) => {
+      expect(judgeSettlementViewing(group, actor)).toEqual(expected);
+    },
+  );
+
+  it.each([
+    ['参加していない人', active, stranger],
+    ['招待中の人', active, invited],
+    ['退出した人', left, member],
+    ['Archivedの元参加者', archived, member],
+  ])('%sは、理由を持たないNotAvailableにする', (_, group, actor) => {
+    expect(judgeSettlementViewing(group, actor)).toEqual(notAvailable);
   });
 });

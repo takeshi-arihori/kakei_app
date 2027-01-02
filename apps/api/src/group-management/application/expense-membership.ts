@@ -1,18 +1,10 @@
-import type {
-  ActorSubject,
-  Group,
-  ParticipantSnapshot,
-} from '../domain/group.js';
+import type { ActorSubject, Group } from '../domain/group.js';
+import {
+  isCurrentOwner,
+  MEMBERSHIP_NOT_AVAILABLE,
+  type MembershipNotAvailable,
+} from './membership-judgment.js';
 import { viewerParticipantOf } from './use-cases/group-viewer-summary.js';
-
-/**
- * 全用途に共通の、在籍の判断が否の結果。登録と変更ではActiveなGroupのActive参加者でないこと、
- * 参照では閲覧の対象者でないことを表す。不在・非在籍・退出済み等の理由は持たない。
- */
-type NotAvailable = Readonly<{
-  /** 理由を区別しない否の結果。 */
-  kind: 'NotAvailable';
-}>;
 
 /**
  * 支出の登録のための在籍の判断（ADR `expense-registration-consistency-and-protection` §1）。
@@ -30,7 +22,7 @@ export type ExpenseRegistrationMembershipResult =
         joinOrder: number;
       }>[];
     }>
-  | NotAvailable;
+  | MembershipNotAvailable;
 
 /** 支出の参照のための在籍の判断。閲覧できるという事実だけで、参加者の情報を持たない。 */
 export type ExpenseViewingMembershipResult =
@@ -38,7 +30,7 @@ export type ExpenseViewingMembershipResult =
       /** 閲覧者はGroupの支出を見てよい対象者である。 */
       kind: 'Confirmed';
     }>
-  | NotAvailable;
+  | MembershipNotAvailable;
 
 /**
  * 支出の変更（訂正・取消）のための在籍の判断。本人の事実だけを返し、支出の登録者かどうかは、支出を
@@ -55,7 +47,7 @@ export type ExpenseChangeMembershipResult =
       /** 操作者が、Lockで固定した時点のOwnerか。 */
       isCurrentOwner: boolean;
     }>
-  | NotAvailable;
+  | MembershipNotAvailable;
 
 /**
  * 支出1件の詳細の参照のための在籍の判断。閲覧者が変更の操作をできるかを、呼出し側が決めるための
@@ -70,17 +62,7 @@ export type ExpenseDetailViewingMembershipResult =
       /** GroupがActiveか。Closing中（取消中を含む）とArchivedはfalse。 */
       isGroupActive: boolean;
     }>
-  | NotAvailable;
-
-/** 用途と理由によらず同じ、断る結果。 */
-export const EXPENSE_MEMBERSHIP_NOT_AVAILABLE: NotAvailable = Object.freeze({
-  kind: 'NotAvailable',
-});
-
-const isCurrentOwner = (
-  group: Group,
-  participant: ParticipantSnapshot,
-): boolean => group.ownerParticipantId?.equals(participant.id) ?? false;
+  | MembershipNotAvailable;
 
 /**
  * 操作者が支出を登録できるかを判断する。Closing中とArchivedは、閲覧できる人でも断る（ADR #73 §3）。
@@ -96,7 +78,7 @@ export const judgeExpenseRegistration = (
     group.status !== 'Active' ||
     viewerParticipantOf(group, actorSubject) === null
   ) {
-    return EXPENSE_MEMBERSHIP_NOT_AVAILABLE;
+    return MEMBERSHIP_NOT_AVAILABLE;
   }
   return Object.freeze({
     kind: 'Confirmed',
@@ -123,7 +105,7 @@ export const judgeExpenseViewing = (
   actorSubject: ActorSubject,
 ): ExpenseViewingMembershipResult =>
   viewerParticipantOf(group, actorSubject) === null
-    ? EXPENSE_MEMBERSHIP_NOT_AVAILABLE
+    ? MEMBERSHIP_NOT_AVAILABLE
     : Object.freeze({ kind: 'Confirmed' });
 
 /**
@@ -138,7 +120,7 @@ export const judgeExpenseChange = (
 ): ExpenseChangeMembershipResult => {
   const actor = viewerParticipantOf(group, actorSubject);
   return group.status !== 'Active' || actor === null
-    ? EXPENSE_MEMBERSHIP_NOT_AVAILABLE
+    ? MEMBERSHIP_NOT_AVAILABLE
     : Object.freeze({
         kind: 'Confirmed',
         participantId: actor.id.value,
@@ -159,7 +141,7 @@ export const judgeExpenseDetailViewing = (
 ): ExpenseDetailViewingMembershipResult => {
   const viewer = viewerParticipantOf(group, actorSubject);
   return viewer === null
-    ? EXPENSE_MEMBERSHIP_NOT_AVAILABLE
+    ? MEMBERSHIP_NOT_AVAILABLE
     : Object.freeze({
         kind: 'Confirmed',
         isCurrentOwner: isCurrentOwner(group, viewer),

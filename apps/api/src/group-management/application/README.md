@@ -157,3 +157,13 @@ caller-only missと専用lease内の再照合、コードLock待機後の再照�
 - それ以外は、理由を区別しない`NotAvailable`にする。
 
 結果の型は、Expense Recordingと共有せずここで宣言する。Lock、索引の照合、復号、不整合の通知は[保存Adapter](../infrastructure/postgres/README.md#383426-支出のための在籍確認)が行う。
+
+## #454 精算のための在籍の判断
+
+精算の操作と参照（[Epic #451の承認](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297462906)と[具体化](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297481608)）のうち、Group Managementの判断を`settlement-membership.ts`が行う。支出用と同じ純粋な関数で、否の結果と現在のOwnerの判定は`membership-judgment.ts`で共有する。
+
+- `judgeSettlementOperation`（申請・承認・却下・取り下げ用）: ActiveなGroupのActive参加者なら、本人の`participantId`・`joinOrder`と、現在のOwnerか（`isCurrentOwner`）だけを返す。
+- `judgeSettlementViewing`（参照用）: `judgeExpenseViewing`と同じ対象者に、本人の`participantId`・`joinOrder`、Ownerの参照範囲を持つか（`isOwner`）、GroupがActiveか（`isGroupActive`）だけを返す。支出の詳細用と違い、Archivedの`ownerAtArchive`も`isOwner`を真にする。Archive後もOwnerの参照範囲を持つためである（[ADR #55](../../../../../docs/adr/snapshot-revision-security-and-retention.md)§4）。
+- それ以外は、理由を区別しない`NotAvailable`にする。Ownerの主体参照とほかの参加者の情報は返さない。
+
+どちらの`Confirmed`も在籍だけを示す。精算への関与と、操作の資格は、精算を所有するSettlementが判定する。退出した人・再参加した人の精算の参照と承認は、退出を公開する前に決める。

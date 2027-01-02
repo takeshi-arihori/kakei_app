@@ -32,7 +32,7 @@ export type AccessIndexedGroupDecryption = Readonly<{
 
 /**
  * `group_actor_access_index`で事前認可したGroupを、`FOR SHARE`で固定した版で読む。
- * Group概要（#358）と、支出のための在籍確認（#383）が共有する。
+ * Group概要（#358）と、支出・精算のための在籍確認（#383・#454）が共有する。
  *
  * 1. 索引を照会する。missならGroupをLockも復号もしない
  * 2. Groupの保存行を`FOR SHARE`で固定する。Lock待ちの間にGroup行が消えていれば
