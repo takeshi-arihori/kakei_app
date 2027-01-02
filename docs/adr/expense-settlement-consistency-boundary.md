@@ -6,7 +6,7 @@
 - Approval evidence: [ADR 152](https://github.com/takeshi-arihori/kakei_app/issues/152)
 - Implementation: [Task 154](https://github.com/takeshi-arihori/kakei_app/issues/154)、[Epic 153](https://github.com/takeshi-arihori/kakei_app/issues/153)
 - Amends: [ADR #24](shared-expense-domain-boundaries.md)の未決だった個別Aggregate／予約整合性境界。3 Context、Modular Monolith、State model＋不変業務履歴を維持する
-- Supplemented By: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（#380、2026-12-25。手入力支出の登録と参照について、具体Port、Lock順、Transactionの範囲、冪等契約、保護Recordを決めた。精算の予約の分は未決のまま）、[精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。精算に選んでいない手入力支出の訂正・取消を決めた。精算の予約の分は未決のまま）
+- Supplemented By: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（#380、2026-12-25。手入力支出の登録と参照について、具体Port、Lock順、Transactionの範囲、冪等契約、保護Recordを決めた。精算の予約の分は未決のまま）、[精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。精算に選んでいない手入力支出の訂正・取消を決めた。精算の予約の分は未決のまま）、[精算の申請と承認](settlement-request-and-approval.md)（#451、2027-01-02。精算の申請・承認・却下・取り下げについて、具体Port、Lock順、冪等契約、保護Recordを決めた。支払・取消・再申請の分は未決のまま）
 - Preserves: [ADR #55](snapshot-revision-security-and-retention.md)、[ADR #73](group-close-consistency-and-retention-boundary.md)
 
 ## Context

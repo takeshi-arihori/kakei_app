@@ -6,7 +6,7 @@
 - Decision Check: 方針変更あり（Context間の連携、保護保存する項目と鍵の用途を決め、既存のAccepted Decisionを一部変更・追補する）
 - 承認記録: [Issue #380](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010123)（Owner会話承認「すべて推奨案で承認」と、補足9件の「受け入れて保存」）。このADRは論点4〜6、論点8のうち参照用Portの対象者、補足3・4・5・8を扱う。親Agentによる会話証跡の転記であり、Owner本人のGitHub操作は主張しない。D3 Planning Reviewは上限に達した後、Ownerが残Findingを残Riskとして受け入れて保存した（[記録](https://github.com/takeshi-arihori/kakei_app/issues/380#issuecomment-8050010594)）
 - Amends: [Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55 §1〜§3・§6）
-- Amended By: [精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。§1: 変更用と詳細用の在籍確認を足す。§3: 変更した支出のschema版2を足す。§5: 1つの支出に複数の操作を記録する）
+- Amended By: [精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。§1: 変更用と詳細用の在籍確認を足す。§3: 変更した支出のschema版2を足す。§5: 1つの支出に複数の操作を記録する）、[精算の申請と承認](settlement-request-and-approval.md)（#451、2027-01-02。§1: 支出の表の書込みを含む能力を、精算のTransactionの中で貸し借りする。§3: 平文へ、精算に選べるかを1項目足す）
 - Supplements:
   - [支出・精算の集約と予約の原子的確定境界](expense-settlement-consistency-boundary.md)（#152。未決だった具体Port・冪等契約・保護Recordのうち、手入力支出の登録と参照の分）
   - [Group終了の整合性と保持期限境界](group-close-consistency-and-retention-boundary.md)（#73 §1。業務操作でのTransactionの貸し借り）
