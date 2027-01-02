@@ -30,6 +30,7 @@ Confirmed Ruleは公開済み・実装済みという意味ではない。Propos
 | A55 | [ADR #55](../adr/snapshot-revision-security-and-retention.md) | 保護方式、Snapshot最小保存・関与Policy、固定版Read、Audit／Retention。 |
 | A73 | [ADR #73](../adr/group-close-consistency-and-retention-boundary.md) | close fence／終了判定Receipt、Closing・Canceling／ArchivedとOwner固定期限。 |
 | A152 | [ADR #152](../adr/expense-settlement-consistency-boundary.md) | 後続Owner AcceptedなExpense／Case集約と同期原子的commit。具体Port／保存・本番接続は別Gate。 |
+| ASR | [ADR 精算の申請と承認](../adr/settlement-request-and-approval.md) | 申請・承認・却下・取り下げと参照の契約（2027-01-02 Accepted）。実装は#452〜#469。 |
 | GMI | [Group Management Inventory](mvp-web-group-management-inventory.md) | 在籍・Owner・Group終了・CSV／期限の入力。 |
 | ERI | [Expense／Receipt／Category Inventory](mvp-web-expense-receipt-category-inventory.md) | 元支出訂正・Receipt不変・購入月／画像保持。 |
 | D | [design-gates](design-gates.md) | 具体集約・予約／Context契約・本番接続のGate。 |
@@ -152,3 +153,21 @@ ADR #152のOwner承認とPR #155の統合後、§1／G1／Open Questionを採用
 Task #156／PR #157は内部残高からの最少送金候補を実装し、Task #158は選択支出から固定する[Snapshot算術内容の契約](../domain/settlement-snapshot-content-contract.md)を追加する。これらはCase発番／Approval状態／予約保存／本人性／公開Use Caseの完成ではない。必要承認者は割合が正ならburdenやnet Balanceが0でも保持し、候補が空でも承認を省略しない。
 
 Task #150／PR #151でApp shellの入口と共通状態は統合済み。詳細業務画面・公開操作接続・状態別回復のG2〜G5とEpic #90はその完成だけでは解除しない。
+
+## 10. 申請と承認の契約の同期（2027-01-02）
+
+[ADR 精算の申請と承認](../adr/settlement-request-and-approval.md)（ASR）のOwner承認により、次の行の未決事項を決めた。§3の表は作成時の記録として残し、食い違う場合はASRを優先する。決めたのは契約で、実装は#452〜#469で行う。
+
+| 行 | 決めたこと |
+| --- | --- |
+| S01 | 一覧は申請の新しい順に最大20件、1回に調べる精算は100件まで。一覧と詳細は別の画面にする。 |
+| S02〜S07 | 選べる支出を登録の古い順に100件まで並べ、未選択から始める。選択・確認・申請は1つの独立した画面で進める。支出100件、合計2,147,483,647円まで。支出の版を送り、違えば`CONFLICT`。Snapshotは支出ごとの発生日・内容・版も持つ。 |
+| S08・S09 | 詳細の確認dialogで行う。同時の承認は先に確定した1人だけを成立させる。却下の理由は200文字まで。 |
+| S10・S11 | 却下されても支出は精算中のままにする。取り下げてから直し、新しい精算として申請する。同じ精算での訂正と再申請は、後のEpicへ残す。 |
+| S12・S16 | 取り下げの理由は200文字まで。戻った支出は、ふつうの未精算と同じ扱いにする。取消（Cancelled）の分は未決のまま。 |
+| S17 | 全員0円なら「精算済み（送金なし）」とし、支出も同じcommitで精算済みにする。 |
+| P01 | 全員が承認した後は、詳細に送金の一覧を出す。支払の報告と受取の確認は未決のまま。 |
+| X01 | 見られる人の範囲はA55のまま。見られない精算は、一覧に出さず、件数も知らせず、URLを開いても見つからない扱いにする。支出の「精算中」や一覧の続きの有無から、精算があると推測できることは受け入れる（ASR §6・§14）。退出した人・再参加した人の扱いは、退出を公開する前に決める。 |
+| X02・X03 | 参照のLockは判定が終わるまで持つ。Security auditは今回付けず、Production Gateで決める。再送は`operationId`で照合し、公開Errorの条件はASR §17に従う。 |
+
+G1・G2のうち、上の操作のPort、Lock順、再送、読取範囲、公開Errorは決まった。取消・再申請・支払・月別Archiveの分と、G3〜G5は残る。
