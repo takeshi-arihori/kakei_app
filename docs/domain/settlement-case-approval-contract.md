@@ -14,7 +14,7 @@ Revisionは独立した可変Rootではなく、freezeした内部内容Record�
 
 | ID | 条件・担当 | 観測するTest／Verification |
 | --- | --- | --- |
-| SCA-PRE1 | 後続Applicationが本人性、Actor→Group内過去Participantの束縛、初回Active、Source取得・配賦・未精算対象・同一判断点、Group fence、期待Expense版、ID発番、予約とCase更新のatomic commitを確認する | 申請の判定順、本人の事実、ID発番、支出の版と状態は[Use CaseのTest](../../apps/api/src/settlement/application/use-cases/request-settlement.spec.ts)（#458）で確かめる。実際のLockとatomic commitは#456・#461、承認と却下のApplicationは後続Taskで確かめる。factory／expectedVersion Guardだけでは証明しない |
+| SCA-PRE1 | 後続Applicationが本人性、Actor→Group内過去Participantの束縛、初回Active、Source取得・配賦・未精算対象・同一判断点、Group fence、期待Expense版、ID発番、予約とCase更新のatomic commitを確認する | 申請の判定順、本人の事実、ID発番、支出の版と状態は[Use CaseのTest](../../apps/api/src/settlement/application/use-cases/request-settlement.spec.ts)（#458）で確かめる。実際のLockとatomic commitは#456・#461、承認と却下のApplicationは#475で確かめる。factory／expectedVersion Guardだけでは証明しない |
 | SCA-INV1 | 安定Case ID・初回対象集合・元申請者とRevision内容を固定。入力DateをUTC文字列へcopy、候補IDとActor参照をcopy/freeze。元Rootと内容は成功／失敗どちらでも不変 | Identity／ordinal／null、UTC offset、入力Actor／Date／ID配列の後続mutation、nested出力mutation、旧Root／Revision保持 |
 | SCA-INV2 | 必要承認者はContentの固定集合。申請者が含まれる場合だけ本人承認を申請時刻で記録。Ownerは代理承認できない | 不要申請者／Owner、非payer全0%、payer0%、正割合burden0／net0、旧IDと再参加新ID、6人historical union |
 | SCA-POST1 | AwaitingApproval／currentRevision／expectedVersion／必要本人／未判断の場合だけApproveまたは理由必須Reject。1人却下でRejected、以前の承認と理由を保持し指示無効。全員Approve時だけApproved／PaymentActiveで固定指示全件有効 | 部分承認では指示空、複数指示と元候補のID／金額／相手／順序一致、却下履歴、元Root不変 |
