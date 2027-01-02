@@ -194,7 +194,12 @@ const setup = (scenario: Scenario = {}) => {
       },
     },
     {
-      now: scenario.now ?? (() => new Date(requestedAt)),
+      now:
+        scenario.now ??
+        (() => {
+          calls.push('clock');
+          return new Date(requestedAt);
+        }),
       nextId: scenario.nextId ?? (() => generatedId((generated += 1))),
     },
   );
@@ -390,7 +395,7 @@ describe('RequestSettlementService', () => {
   });
 
   describe('判定順と能力の貸出し（AC-3）', () => {
-    it('再送・在籍・支出の固定・再送の順に確かめ、支出を変えてから保存する', async () => {
+    it('再送・在籍・支出の固定・再送の順に確かめ、時刻を決めて、支出を変えてから保存する', async () => {
       const { service, calls } = setup();
 
       await service.request(command());
@@ -402,6 +407,7 @@ describe('RequestSettlementService', () => {
         'confirm',
         'lock',
         'replay',
+        'clock',
         'start',
         'save',
       ]);
