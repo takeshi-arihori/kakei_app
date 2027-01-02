@@ -20,7 +20,7 @@ ContentはCase／SnapshotのID発番、作成時刻、`previousSnapshotId`、全
 
 | ID | 条件と担当 | 観測する検証 |
 | --- | --- | --- |
-| SSC-PRE1 | 後続Applicationが認可／Source／固定判断点／未精算対象を確認して配賦済みfactsを渡す | 本Taskでは未接続Gateとして明示。factoryを公開Use Caseと扱わない |
+| SSC-PRE1 | 後続Applicationが認可／Source／固定判断点／未精算対象を確認して配賦済みfactsを渡す | 申請は[Use Case](../../apps/api/src/settlement/application/use-cases/request-settlement.ts)（#458）が判定順と全件一致を確かめる。在籍確認は#454のAdapterが応える。支出の固定は#456、同じcommitでの保存は#461で確かめる。factoryを公開Use Caseと扱わない |
 | SSC-INV1 | 明示選択のみcopyしてdeep freeze。未選択・後発支出を追加せず元支出を変更しない | 選択外／後発支出、入力・出力deepmutation、旧内容の保持 |
 | SSC-INV2 | 各Participantの残高=実支払額合計−負担額合計、総和0。0と過去／再参加IDを保持 | 複数支出相殺、ER端数facts保持、1人／0円／大整数合算、6人の過去union |
 | SSC-INV3 | 必要承認者はpayerまたは正割合のunion。参加順で固定し現在membershipで置換しない | payer0%、正割合burden0、相殺後net0を含め、非payer全0%のみ除外 |
