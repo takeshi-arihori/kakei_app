@@ -128,7 +128,7 @@
 - Settlement Caseを最初に申請した時点で、Caseが対象とするGroup Expense ID集合を固定する。
 - Rejected Revisionから新版を作る場合も対象Expense ID集合は変えず、選択済みExpenseの追加・除外を許可しない。却下理由に対応する金額などの訂正は新版へ反映できる。
 - Approval待ちまたは却下後に登録された新しいGroup Expenseは同じSettlement Caseへ追加せず、別のSettlement Caseで精算する。
-- 次の訂正のRuleは、精算に選択したGroup Expenseのものである。一度も選択していない手入力Group Expenseは、下記「Receipt・Category」の訂正・取消のRuleに従う。
+- 次の訂正のRuleは、精算に選択したGroup Expenseのものである。未精算の手入力Group Expense（一度も選択していないか、精算の取り下げで対象から外れたもの）は、下記「Receipt・Category」の訂正・取消のRuleに従う。
 - Awaiting Approval中は、対象Group Expenseを訂正できない。
 - RevisionがRejectedになった場合だけ、同じGroup Expense IDを維持したまま、却下理由に対応する金額などを履歴付きで訂正できる。訂正履歴には変更者、変更時刻、変更理由、変更前後の値を残す。
 - 手入力Group Expenseでは登録者、Receipt由来Group ExpenseではReceipt UploaderをSource Ownerとする。
@@ -225,7 +225,10 @@
 - Receiptを使わずGroup Expenseを手入力することも許可する。
 - 手入力Group Expenseの金額は1〜2,147,483,647円、発生日はAsia/Tokyoの今日までとする。割合の対象は、登録時点のActive Participant全員とし、0%も明示する。実支払者は、そのうちの誰でもよい。
 - 手入力Group Expenseには、任意の「内容」を1つ付けられる。1〜50文字で、改行・制御文字を含まない。文字の数え方などの条件は[手入力支出の公開契約](../adr/manual-expense-public-contract.md)に従う。
-- 精算に一度も選択していない手入力Group Expenseは、登録者本人または現在のGroup Ownerが、ActiveなGroupのActive Participantである間、訂正・取消できる（2026-12-29 Confirmed、[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)）。
+- 未精算の手入力Group Expenseは、登録者本人または現在のGroup Ownerが、ActiveなGroupのActive Participantである間、訂正・取消できる（2026-12-29 Confirmed、[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)）。精算の取り下げで対象から外れたものも同じに扱う（2027-01-02 Confirmed、[Owner承認 2027-01-02](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297462906)）。
+  - 精算中と精算済みのGroup Expenseは、訂正も取消もできない。却下されても、取り下げるまでは精算中のままとする。上の「Rejectedになった場合」の同じ精算での訂正は、再申請とあわせて公開するまで行えない。
+  - 1件が精算の対象になれるのは50回までとする。達した後も、訂正と取消はできる。
+  - 精算の対象になった、外れた、終わったことを、日時だけで履歴に残す。
   - 訂正では金額・発生日・内容・実支払者・割合を直せる。割合の対象と実支払者の候補は、登録時のParticipantのままとする。1件につき50回までとする。
   - 取り消したGroup Expenseは「取消済み」として残し、以後は訂正も精算もできない。取消の取消はしない。
   - 理由は任意とする。操作者のParticipant番号、日時、理由、各版の内容を履歴に残し、支出を見られる人全員が見られる。

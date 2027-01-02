@@ -1,6 +1,6 @@
 # 手入力支出の履歴付き金額訂正と版
 
-[Task #168](https://github.com/takeshi-arihori/kakei_app/issues/168)は[現行モデル](../product/current-model.md)と[Expense Inventory E07–E10](../product/mvp-web-expense-receipt-category-inventory.md)の明示済み訂正条件を、[ADR #152](../adr/expense-settlement-consistency-boundary.md)の個別Group Expense Rootへ反映する。最初の独立Sliceとして金額だけを扱い、通常編集E06、他Field、Receipt由来支出のDecisionを追加しない。「金額など」というProduct Scopeを金額だけへ変更するものではない。精算に一度も選んでいない支出の訂正と取消（E06）は、この契約と別の操作として[精算前の手入力支出の訂正と取消の契約](manual-expense-pre-settlement-revision-contract.md)が扱う。取消済みの支出は、この契約の訂正も`EXPENSE_CANCELLED`で拒否する。
+[Task #168](https://github.com/takeshi-arihori/kakei_app/issues/168)は[現行モデル](../product/current-model.md)と[Expense Inventory E07–E10](../product/mvp-web-expense-receipt-category-inventory.md)の明示済み訂正条件を、[ADR #152](../adr/expense-settlement-consistency-boundary.md)の個別Group Expense Rootへ反映する。最初の独立Sliceとして金額だけを扱い、通常編集E06、他Field、Receipt由来支出のDecisionを追加しない。「金額など」というProduct Scopeを金額だけへ変更するものではない。未精算の支出の訂正と取消（E06）は、この契約と別の操作として[精算前の手入力支出の訂正と取消の契約](manual-expense-pre-settlement-revision-contract.md)が扱う。取消済みの支出は、この契約の訂正も`EXPENSE_CANCELLED`で拒否する。[精算の出来事](expense-settlement-state-contract.md)を持つ支出は、却下後・解放後でも`EXPENSE_NOT_CORRECTABLE`で拒否する（#453）。解放後はE06の訂正を使い、却下された同じ精算での訂正は再申請のEpicで決める。
 
 ## 所有と固定事実
 
@@ -36,7 +36,7 @@ Rejectedなら同じExpense IDで却下に対応する金額訂正を許可す�
 | EXPENSE_VERSION_CONFLICT | 期待するExpense版が不正または現在と不一致 |
 | CASE_FACT_MISMATCH / CASE_REFERENCE_INVALID | Source Group／対象Expense不一致、Case参照不正 |
 | CASE_VERSION_CONFLICT | Case読取版・期待版が不正または不一致 |
-| EXPENSE_NOT_CORRECTABLE | 許可状態外または解放状態の全件確認なし |
+| EXPENSE_NOT_CORRECTABLE | 許可状態外または解放状態の全件確認なし、精算の出来事を持つ支出 |
 | ACTOR_NOT_SOURCE_OWNER_OR_OWNER | stableSourceOwnerまたは現在Ownerと一致しない |
 | CORRECTION_REASON_EMPTY / UTC_INSTANT_INVALID | 空／空白／文字列以外の理由、不正操作Date |
 

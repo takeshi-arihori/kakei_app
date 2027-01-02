@@ -59,7 +59,8 @@ Pending Decisionを採用済みとみなしてDirectory、Schema、Event、Repos
 - Group ExpenseのSplit Allocationは10%単位、0%可、合計100%とする。
 - JPY負担額は最大剰余方式で配賦し、同率時は実支払者、対象外ならGroup参加順で一意に決める。
 - Group Expense登録時のParticipant、実支払者、Split Allocation、負担額を過去事実として保持する。途中参加・脱退で書き換えない。精算前の訂正では、参加者の集合と参加順を保ったまま、新しい版として内容を置き換える。
-- 精算に一度も選んでいない手入力のGroup Expenseは、Source Owner（登録者）または現在のGroup Ownerが、履歴付きで訂正・取消できる。取り消したExpenseは二度と変えない（[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)）。
+- 未精算の手入力のGroup Expense（精算から外れたものを含む）は、Source Owner（登録者）または現在のGroup Ownerが、履歴付きで訂正・取消できる。取り消したExpenseは二度と変えない（[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)）。
+- 精算中と精算済みのGroup Expenseは変えない。Rejected時の同じCaseでの訂正（下記）は、再申請とあわせて公開するまで受け付けない。Group Expenseは、どのCaseの対象かと、対象になった・外れた・終わった履歴を自分で持つ（[契約](../domain/expense-settlement-state-contract.md)）。
 - Settlement Caseの対象Expense ID集合は初回申請で固定し、新Revisionで追加・除外しない。
 - Snapshot Revisionは変更・削除しない。必要承認者全員の承認前にPayment Instructionを有効化しない。
 - 必要承認者は選択Expenseの実支払者またはSplit Allocationが0%より大きいParticipantからRevision作成時に導出して固定し、Awaiting Approval中に選び直さない。
