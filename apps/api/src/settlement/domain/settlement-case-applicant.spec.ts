@@ -183,6 +183,22 @@ describe('参加順の照合の範囲', () => {
     expect(root.status).toBe('Rejected');
   });
 
+  it('再申請した後の取り下げは、初版ではなく現在の内容と照合する', () => {
+    const revised = resubmit(
+      rejected(),
+      applicantOf('a', 1),
+      content([1, 2, 4]),
+    );
+
+    expectViolation(
+      () => withdraw(revised, applicantOf('a-rejoined', 4)),
+      'PARTICIPANT_ORDER_CONFLICT',
+    );
+    expect(
+      withdraw(revised, applicantOf('a-rejoined', 3)).withdrawal?.applicant,
+    ).toEqual(applicantOf('a-rejoined', 3));
+  });
+
   it('資格のない人は、参加順が食い違っていても資格の理由で拒否する', () => {
     expectViolation(
       () =>
