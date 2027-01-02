@@ -27,7 +27,7 @@ const initial = () =>
         ],
       },
     ]),
-    applicant: { actorSubject: 'actor-a', participantId: 'a' },
+    applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
     submittedAt: now(),
     instructionIds: [uuid(20)],
   });
@@ -42,7 +42,7 @@ const request = (root: SettlementCase, cancellationId = uuid(100)) => ({
   expectedVersion: root.version,
   snapshotId: root.snapshot.snapshotId,
   cancellationId,
-  applicant: { actorSubject: 'actor-a', participantId: 'a' },
+  applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
   isCurrentOwner: false,
   reason: '  取消希望  ',
   requestedAt: now(),
@@ -99,7 +99,7 @@ const three = () => {
   const root = SettlementCase.start({
     caseId: uuid(2),
     snapshotId,
-    applicant: { actorSubject: 'actor-a', participantId: 'a' },
+    applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
     submittedAt: now(),
     instructionIds: [uuid(20)],
     content: SettlementSnapshotContent.from(groupId, [
@@ -156,7 +156,7 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
       ordinal: 1,
       reason: '  取消希望  ',
       requestedAt: '2026-10-01T00:00:00.000Z',
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       requiredApproverIds: ['a', 'b'],
       decisions: [],
       status: 'Pending',
@@ -247,7 +247,11 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
     const root = active(),
       next = root.requestCancellation({
         ...request(root),
-        applicant: { actorSubject: 'owner', participantId: 'owner-id' },
+        applicant: {
+          actorSubject: 'owner',
+          participantId: 'owner-id',
+          joinOrder: 5,
+        },
         isCurrentOwner: true,
       });
     expect(next.latestCancellation?.applicant.participantId).toBe('owner-id');
@@ -261,7 +265,11 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
     const root = active(),
       next = root.requestCancellation({
         ...request(root),
-        applicant: { actorSubject: 'actor-a', participantId: 'a-rejoined' },
+        applicant: {
+          actorSubject: 'actor-a',
+          participantId: 'a-rejoined',
+          joinOrder: 4,
+        },
         isCurrentOwner: false,
       });
     expect(next.latestCancellation?.decisions).toEqual([]);
@@ -281,7 +289,7 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
         () =>
           root.requestCancellation({
             ...request(root),
-            applicant: { actorSubject, participantId: 'a' },
+            applicant: { actorSubject, participantId: 'a', joinOrder: 1 },
             isCurrentOwner: false,
           }),
         'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
@@ -306,7 +314,7 @@ describe('SC-PRE2/FAIL1: attempt presence and terminal rules', () => {
     const root = SettlementCase.start({
       caseId: uuid(2),
       snapshotId,
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       submittedAt: now(),
       instructionIds: [],
       content: SettlementSnapshotContent.from(groupId, [
@@ -349,7 +357,7 @@ describe('SC-PRE2/FAIL1: attempt presence and terminal rules', () => {
     let root = SettlementCase.start({
       caseId: uuid(2),
       snapshotId,
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       submittedAt: now(),
       instructionIds: [uuid(20), uuid(21)],
       content: SettlementSnapshotContent.from(groupId, [
@@ -621,6 +629,7 @@ describe('SC-FAIL1: request and vote validation and immutable history', () => {
       input = request(old),
       root = old.requestCancellation(input);
     input.applicant.actorSubject = 'changed';
+    input.applicant.joinOrder = 9;
     input.reason = 'changed';
     input.requestedAt.setUTCFullYear(2000);
     const decision = vote(root),
@@ -628,7 +637,7 @@ describe('SC-FAIL1: request and vote validation and immutable history', () => {
     decision.participantId = 'changed';
     decision.decidedAt.setUTCFullYear(2000);
     expect(next.latestCancellation).toMatchObject({
-      applicant: { actorSubject: 'actor-a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       reason: '  取消希望  ',
       requestedAt: '2026-10-01T00:00:00.000Z',
       decisions: [
@@ -698,6 +707,16 @@ describe('SC-FAIL1: request and vote validation and immutable history', () => {
           0,
         ),
       'CANCELLATION_ORDINAL_INVALID',
+    );
+    fail(
+      () =>
+        SettlementCancellationRequest.request(
+          root.snapshot.snapshotId,
+          ['a', 'b'],
+          { ...input, applicant: { ...input.applicant, joinOrder: 0 } },
+          1,
+        ),
+      'JOIN_ORDER_INVALID',
     );
     const decision = {
       expectedVersion: 3,

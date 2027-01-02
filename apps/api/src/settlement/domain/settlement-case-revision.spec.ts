@@ -45,7 +45,7 @@ const initial = () =>
     caseId,
     snapshotId: r1,
     content: content(),
-    applicant: { actorSubject: 'actor-a', participantId: 'a' },
+    applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
     submittedAt: time(),
     instructionIds: [uuid(20)],
   });
@@ -63,7 +63,7 @@ const resubmitInput = () => ({
   currentSnapshotId: r1,
   expectedVersion: 2,
   content: content(200n),
-  applicant: { actorSubject: 'actor-b', participantId: 'b' },
+  applicant: { actorSubject: 'actor-b', participantId: 'b', joinOrder: 2 },
   isCurrentOwner: true,
   submittedAt: time(),
   instructionIds: [uuid(21)],
@@ -89,7 +89,7 @@ const vote = (root: SettlementCase, participantId = 'a') => ({
   decidedAt: time(),
 });
 const actorA = () => ({
-  applicant: { actorSubject: 'actor-a', participantId: 'a' },
+  applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
   isCurrentOwner: false,
 });
 const withdrawInput = (root: SettlementCase) => ({
@@ -122,10 +122,12 @@ describe('SCR-INV1/POST1: fixed case and new approvals', () => {
     expect(next.originalApplicant).toEqual({
       actorSubject: 'actor-a',
       participantId: 'a',
+      joinOrder: 1,
     });
     expect(next.snapshot.applicant).toEqual({
       actorSubject: 'actor-b',
       participantId: 'b',
+      joinOrder: 2,
     });
     expect(next.targetExpenseIds).toEqual(old.targetExpenseIds);
     expect(next.revisions).toHaveLength(2);
@@ -203,7 +205,11 @@ describe('SCR-INV1/POST1: fixed case and new approvals', () => {
     const next = old.resubmit({
       ...resubmitInput(),
       ...actorA(),
-      applicant: { actorSubject: 'actor-a', participantId: 'a-rejoined' },
+      applicant: {
+        actorSubject: 'actor-a',
+        participantId: 'a-rejoined',
+        joinOrder: 4,
+      },
     });
     expect(next.status).toBe('AwaitingApproval');
     expect(next.currentRevisionApprovals).toEqual([]);
@@ -275,11 +281,13 @@ describe('SCR-INV1/POST1: fixed case and new approvals', () => {
     input.submittedAt.setUTCFullYear(2030);
     input.applicant.actorSubject = 'changed';
     input.applicant.participantId = 'changed';
+    input.applicant.joinOrder = 9;
     input.instructionIds[0] = uuid(99);
     expect(next.snapshot.submittedAt).toBe('2026-10-02T01:00:00.000Z');
     expect(next.snapshot.applicant).toEqual({
       actorSubject: 'actor-b',
       participantId: 'b',
+      joinOrder: 2,
     });
     expect(next.originalApplicant.actorSubject).toBe('actor-a');
     expect(next.snapshot.paymentInstructionCandidates[0].instructionId).toBe(
@@ -294,7 +302,7 @@ describe('SCR-INV1/POST1: fixed case and new approvals', () => {
       caseId,
       snapshotId: r1,
       content: firstContent,
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       submittedAt: time(),
       instructionIds: [uuid(20)],
     }).reject({
@@ -363,7 +371,11 @@ describe('SCR-POST2: whole-case withdrawal', () => {
     const revised = old.resubmit({ ...resubmitInput(), content: snapshot });
     const withdrawal = revised.withdraw({
       ...withdrawInput(revised),
-      applicant: { actorSubject: 'actor-new-owner', participantId: 'owner' },
+      applicant: {
+        actorSubject: 'actor-new-owner',
+        participantId: 'owner',
+        joinOrder: 5,
+      },
       isCurrentOwner: true,
     });
     expect(withdrawal.revisions).toHaveLength(2);
@@ -371,7 +383,11 @@ describe('SCR-POST2: whole-case withdrawal', () => {
     expect(withdrawal.approvals[1].reason).toBe('R1却下');
     expect(withdrawal.expenseIdsToRelease).toEqual(['expense-1', 'expense-2']);
     expect(withdrawal.withdrawal).toMatchObject({
-      applicant: { actorSubject: 'actor-new-owner', participantId: 'owner' },
+      applicant: {
+        actorSubject: 'actor-new-owner',
+        participantId: 'owner',
+        joinOrder: 5,
+      },
       wasCurrentOwner: true,
     });
     expect(withdrawal.snapshot.applicant.actorSubject).toBe('actor-b');
@@ -404,11 +420,12 @@ describe('SCR-POST2: whole-case withdrawal', () => {
     const withdrawn = root.withdraw(input);
     input.applicant.actorSubject = 'changed';
     input.applicant.participantId = 'changed';
+    input.applicant.joinOrder = 9;
     input.isCurrentOwner = true;
     input.withdrawnAt.setUTCFullYear(2030);
     input.reason = 'changed';
     expect(withdrawn.withdrawal).toMatchObject({
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       wasCurrentOwner: false,
       withdrawnAt: '2026-10-01T01:00:00.000Z',
       reason: '継続不要',
@@ -418,7 +435,11 @@ describe('SCR-POST2: whole-case withdrawal', () => {
     { applicant: actorA().applicant, isCurrentOwner: false },
     { applicant: actorA().applicant, isCurrentOwner: true },
     {
-      applicant: { actorSubject: 'actor-new-owner', participantId: 'owner' },
+      applicant: {
+        actorSubject: 'actor-new-owner',
+        participantId: 'owner',
+        joinOrder: 5,
+      },
       isCurrentOwner: true,
     },
   ])(
@@ -547,7 +568,7 @@ describe('SCR-FAIL1: guards without partial changes', () => {
     'rejects %s unless stable original applicant or current owner',
     (actorSubject) => {
       const root = rejected();
-      const applicant = { actorSubject, participantId: 'b' };
+      const applicant = { actorSubject, participantId: 'b', joinOrder: 2 };
       expectViolation(
         () =>
           root.resubmit({
@@ -574,7 +595,11 @@ describe('SCR-FAIL1: guards without partial changes', () => {
       () =>
         root.resubmit({
           ...resubmitInput(),
-          applicant: { actorSubject: 'different', participantId: 'a' },
+          applicant: {
+            actorSubject: 'different',
+            participantId: 'a',
+            joinOrder: 1,
+          },
           isCurrentOwner: false,
         }),
       'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
@@ -713,11 +738,11 @@ describe('SCR-FAIL1: guards without partial changes', () => {
   );
   it.each([
     {
-      applicant: { actorSubject: '', participantId: 'a' },
+      applicant: { actorSubject: '', participantId: 'a', joinOrder: 1 },
       code: 'ACTOR_SUBJECT_EMPTY',
     },
     {
-      applicant: { actorSubject: 'actor-a', participantId: ' ' },
+      applicant: { actorSubject: 'actor-a', participantId: ' ', joinOrder: 1 },
       code: 'PARTICIPANT_ID_EMPTY',
     },
   ])(

@@ -6,7 +6,7 @@ import {
 import {
   canonicalUuid,
   copyUtc,
-  nonempty,
+  requireApplicant,
   requireCondition,
 } from './settlement-case-validation.js';
 import {
@@ -54,6 +54,26 @@ export type SettlementApplicant = {
   readonly actorSubject: string;
   /** この申請者の対象Group内Participant。再参加で旧IDを書き換えない。 */
   readonly participantId: string;
+  /** このParticipantの1以上の参加順。精算の内容に含まれる参加者とは1対1で対応する。 */
+  readonly joinOrder: number;
+};
+
+/**
+ * 申請者の参加順が、精算の内容の参加者と1対1で対応することを確かめる。内容に含まれない申請者は、
+ * 参加順が誰とも重ならなければよい。
+ */
+const requireParticipantOrder = (
+  applicant: SettlementApplicant,
+  content: SettlementSnapshotContent,
+): void => {
+  requireCondition(
+    content.balances.every(
+      ({ participantId, joinOrder }) =>
+        (participantId === applicant.participantId) ===
+        (joinOrder === applicant.joinOrder),
+    ),
+    'PARTICIPANT_ORDER_CONFLICT',
+  );
 };
 
 /** 候補の不変な識別済み内容。指示の有効性はCaseが判断する。 */
@@ -264,14 +284,8 @@ export class SettlementCase {
     );
     requireCondition(canonicalUuid(input.caseId), 'CASE_ID_INVALID');
     requireCondition(canonicalUuid(input.snapshotId), 'SNAPSHOT_ID_INVALID');
-    requireCondition(
-      nonempty(input.applicant.actorSubject),
-      'ACTOR_SUBJECT_EMPTY',
-    );
-    requireCondition(
-      nonempty(input.applicant.participantId),
-      'PARTICIPANT_ID_EMPTY',
-    );
+    requireApplicant(input.applicant);
+    requireParticipantOrder(input.applicant, input.content);
     requireCondition(
       input.instructionIds.length === input.content.candidates.length,
       'INSTRUCTION_COUNT_MISMATCH',
@@ -296,6 +310,7 @@ export class SettlementCase {
       applicant: Object.freeze({
         actorSubject: input.applicant.actorSubject,
         participantId: input.applicant.participantId,
+        joinOrder: input.applicant.joinOrder,
       }),
       submittedAt,
       content: input.content,
@@ -430,6 +445,7 @@ export class SettlementCase {
       applicant: Object.freeze({
         actorSubject: input.applicant.actorSubject,
         participantId: input.applicant.participantId,
+        joinOrder: input.applicant.joinOrder,
       }),
       wasCurrentOwner: input.isCurrentOwner,
       reason: input.reason,
@@ -802,14 +818,7 @@ export class SettlementCase {
   }
 
   private requireCaseActor(input: SettlementCaseActor): void {
-    requireCondition(
-      nonempty(input.applicant.actorSubject),
-      'ACTOR_SUBJECT_EMPTY',
-    );
-    requireCondition(
-      nonempty(input.applicant.participantId),
-      'PARTICIPANT_ID_EMPTY',
-    );
+    requireApplicant(input.applicant);
     requireCondition(
       typeof input.isCurrentOwner === 'boolean',
       'CURRENT_OWNER_FACT_INVALID',
@@ -819,6 +828,7 @@ export class SettlementCase {
         input.isCurrentOwner,
       'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
     );
+    requireParticipantOrder(input.applicant, this.snapshot.content);
   }
 
   private record(
