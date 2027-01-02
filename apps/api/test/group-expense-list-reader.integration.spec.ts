@@ -299,6 +299,10 @@ describe('Groupの支出の一覧（#386）と1件の詳細（#431）の読取',
         await groupInvitationRecipientIndexMigration(),
         await migration(15, 'expense-recording/0015_expense_recording_storage'),
         await migration(16, 'expense-recording/0016_expense_operation_records'),
+        await migration(
+          17,
+          'expense-recording/0017_expense_settlement_selectable',
+        ),
       ]);
     } finally {
       await setup.end();
@@ -394,8 +398,8 @@ describe('Groupの支出の一覧（#386）と1件の詳細（#431）の読取',
       `INSERT INTO expense_aggregate_record (
          expense_id, group_id, aggregate_version, envelope_version,
          algorithm_id, schema_version, key_version, ciphertext, nonce,
-         authentication_tag, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         authentication_tag, created_at, settlement_selectable
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         record.expenseId,
         record.groupId,
@@ -408,6 +412,7 @@ describe('Groupの支出の一覧（#386）と1件の詳細（#431）の読取',
         record.nonce,
         record.authenticationTag,
         record.createdAt,
+        record.settlementSelectable,
       ],
     );
 
@@ -886,6 +891,11 @@ describe('Groupの支出の一覧（#386）と1件の詳細（#431）の読取',
         'created_atを書き換えた',
         `UPDATE expense_aggregate_record
             SET created_at = created_at + interval '1 millisecond'
+          WHERE expense_id = '${expenseIdOf(1)}'`,
+      ],
+      [
+        '選べるかを書き換えた',
+        `UPDATE expense_aggregate_record SET settlement_selectable = false
           WHERE expense_id = '${expenseIdOf(1)}'`,
       ],
     ])('%s行が1件でもあれば、一部も返さず1回だけ通知する', async (_, sql) => {

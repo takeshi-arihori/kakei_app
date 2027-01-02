@@ -146,7 +146,7 @@ export class PostgresExpenseChangeStore implements ExpenseChangeStore<ExpenseBor
     }
   }
 
-  /** 保存形式は手入力の登録と精算前の訂正・取消だけを表すので、ほかの支出は復号に失敗する。 */
+  /** 保存形式は手入力の登録、精算前の訂正・取消、精算の出来事だけを表すので、ほかの支出は復号に失敗する。 */
   private lockedExpense(
     row: ExpenseRecordRow,
     whileDeciding: <T>(work: () => Promise<T>) => Promise<T>,
@@ -180,7 +180,8 @@ export class PostgresExpenseChangeStore implements ExpenseChangeStore<ExpenseBor
       `UPDATE expense_aggregate_record
           SET aggregate_version = $4, envelope_version = $5,
               algorithm_id = $6, schema_version = $7, key_version = $8,
-              ciphertext = $9, nonce = $10, authentication_tag = $11
+              ciphertext = $9, nonce = $10, authentication_tag = $11,
+              settlement_selectable = $12
         WHERE group_id = $1 AND expense_id = $2
           AND aggregate_version = $4::bigint - 1 AND created_at = $3`,
       [
@@ -195,6 +196,7 @@ export class PostgresExpenseChangeStore implements ExpenseChangeStore<ExpenseBor
         Buffer.from(record.ciphertext),
         Buffer.from(record.nonce),
         Buffer.from(record.authenticationTag),
+        record.settlementSelectable,
       ],
     );
     // 行を固定しているので、直前の版でなければ競合ではなく障害である。

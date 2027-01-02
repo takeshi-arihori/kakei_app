@@ -6,7 +6,7 @@ import {
 
 /** 支出と、支出と一緒に暗号化する登録時刻。 */
 export type StoredExpense = Readonly<{
-  /** 登録だけの版1、または精算前の訂正・取消の全履歴を持つ版2以上の支出。 */
+  /** 登録だけの版1、または訂正・取消と精算の出来事の全履歴を持つ版2以上の支出。 */
   expense: GroupExpense;
   /** UTC・ミリ秒のISO 8601。訂正・取消しても変わらない。 */
   registeredAt: string;
@@ -33,7 +33,7 @@ const requireRegisteredAt = (registeredAt: string): void => {
     invalid();
 };
 
-/** 1つの版の内容。両方のschema版で使うので、項目と順序を変えない。 */
+/** 1つの版の内容。どのschema版でも使うので、項目と順序を変えない。 */
 const contentOf = (snapshot: GroupExpenseSnapshot) => ({
   occurredOn: snapshot.occurredOn.value,
   amount: snapshot.total.amount,
@@ -71,6 +71,28 @@ export const encodeExpenseRecordPayload = ({
   );
 };
 
+/** schema版2と3に共通の項目。順序を変えると、両方の保存済みの支出を読めなくなる。 */
+const revisedBodyOf = ({ expense, registeredAt }: StoredExpense) => {
+  const snapshot = expense.snapshot();
+  return {
+    sourceOwnerSubject: snapshot.sourceOwnerSubject,
+    registeredAt,
+    status: expense.status,
+    current: contentOf(snapshot),
+    initial: contentOf(expense.initialSnapshot),
+    revisions: expense.preSettlementRevisions.map((revision) => ({
+      version: revision.version,
+      kind: revision.kind,
+      at: revision.at,
+      actorSubject: revision.actorSubject,
+      actorParticipantId: revision.actorParticipantId,
+      actorJoinOrder: revision.actorJoinOrder,
+      reason: revision.reason,
+      content: contentOf(revision.after),
+    })),
+  };
+};
+
 /**
  * 訂正・取消した支出を、暗号化する本文（schema版2）にする。現在の内容、状態、各版の内容は履歴から
  * 求められるが、復号時に食い違いを見つけるために入れる。項目と順序の扱いはschema版1と同じ。
@@ -78,32 +100,45 @@ export const encodeExpenseRecordPayload = ({
  * @returns UTF-8のJSON。平文なので、暗号化せずに保存・出力しない。
  * @throws TypeError 変更のない支出、ほかの操作の履歴がある支出、または形式の違う登録時刻。値を含めない。
  */
-export const encodeRevisedExpenseRecordPayload = ({
-  expense,
-  registeredAt,
-}: StoredExpense): Uint8Array => {
-  const revisions = expense.preSettlementRevisions;
+export const encodeRevisedExpenseRecordPayload = (
+  stored: StoredExpense,
+): Uint8Array => {
+  const { preSettlementRevisions: revisions, version } = stored.expense;
   // 版はどの操作でも1つ進むので、数が合わなければ、この形式に入らない履歴（精算の出来事など）がある。
-  if (revisions.length === 0 || expense.version !== revisions.length + 1)
+  if (revisions.length === 0 || version !== revisions.length + 1)
     return invalid();
-  requireRegisteredAt(registeredAt);
-  const snapshot = expense.snapshot();
+  requireRegisteredAt(stored.registeredAt);
+  return encoder.encode(JSON.stringify(revisedBodyOf(stored)));
+};
+
+/**
+ * 精算の出来事を1件でも持つ支出を、暗号化する本文（schema版3）にする。schema版2の項目の後に、
+ * 版・種別・時刻・精算のIDだけの出来事を足す（ADR `settlement-request-and-approval` §9）。
+ * 項目と順序の扱いはschema版1と同じ。
+ * @param stored 精算の出来事と、精算前の訂正・取消だけで版2以上に進んだ支出と、登録時刻。
+ * @returns UTF-8のJSON。平文なので、暗号化せずに保存・出力しない。
+ * @throws TypeError 精算の出来事がない支出、ほかの操作の履歴がある支出、または形式の違う登録時刻。
+ *   値を含めない。
+ */
+export const encodeSettlementExpenseRecordPayload = (
+  stored: StoredExpense,
+): Uint8Array => {
+  const { preSettlementRevisions, settlementEvents, version } = stored.expense;
+  // 版の数の扱いはschema版2と同じ。
+  if (
+    settlementEvents.length === 0 ||
+    version !== preSettlementRevisions.length + settlementEvents.length + 1
+  )
+    return invalid();
+  requireRegisteredAt(stored.registeredAt);
   return encoder.encode(
     JSON.stringify({
-      sourceOwnerSubject: snapshot.sourceOwnerSubject,
-      registeredAt,
-      status: expense.status,
-      current: contentOf(snapshot),
-      initial: contentOf(expense.initialSnapshot),
-      revisions: revisions.map((revision) => ({
-        version: revision.version,
-        kind: revision.kind,
-        at: revision.at,
-        actorSubject: revision.actorSubject,
-        actorParticipantId: revision.actorParticipantId,
-        actorJoinOrder: revision.actorJoinOrder,
-        reason: revision.reason,
-        content: contentOf(revision.after),
+      ...revisedBodyOf(stored),
+      settlementEvents: settlementEvents.map((event) => ({
+        version: event.version,
+        kind: event.kind,
+        at: event.at,
+        caseId: event.caseId,
       })),
     }),
   );
@@ -125,20 +160,33 @@ type UncheckedContent = Readonly<{
 type UncheckedPayload = UncheckedContent &
   Readonly<{ sourceOwnerSubject: string; registeredAt: string }>;
 
+type UncheckedRevision = Readonly<{
+  version: number;
+  kind: string;
+  at: string;
+  actorSubject: string;
+  actorParticipantId: string;
+  actorJoinOrder: number;
+  reason: string | null;
+  content: UncheckedContent;
+}>;
+
 type UncheckedRevisedPayload = Readonly<{
   sourceOwnerSubject: string;
   registeredAt: string;
   initial: UncheckedContent;
-  revisions: readonly Readonly<{
-    kind: string;
-    at: string;
-    actorSubject: string;
-    actorParticipantId: string;
-    actorJoinOrder: number;
-    reason: string | null;
-    content: UncheckedContent;
-  }>[];
+  revisions: readonly UncheckedRevision[];
 }>;
+
+type UncheckedSettlementEvent = Readonly<{
+  version: number;
+  kind: string;
+  at: string;
+  caseId: string;
+}>;
+
+type UncheckedSettlementPayload = UncheckedRevisedPayload &
+  Readonly<{ settlementEvents: readonly UncheckedSettlementEvent[] }>;
 
 /** OccurredOnは文字列でない値も文字列として照合するので、Domainへ渡す前に型を確かめる。 */
 const requireOccurredOn = ({ occurredOn }: UncheckedContent): string =>
@@ -192,6 +240,59 @@ export const decodeExpenseRecordPayload = (
   );
 };
 
+const replayRevision = (
+  expense: GroupExpense,
+  revision: UncheckedRevision,
+): GroupExpense => {
+  const operation = {
+    expectedVersion: expense.version,
+    actor: {
+      subject: revision.actorSubject,
+      participantId: revision.actorParticipantId,
+      joinOrder: revision.actorJoinOrder,
+      // 資格は操作したときに確かめてあり、当時のOwnerは記録しない。登録者には影響しない。
+      isCurrentOwner: true,
+    },
+    at: new Date(revision.at),
+    reason: revision.reason,
+  };
+  if (revision.kind === 'Corrected') {
+    const { content } = revision;
+    return expense.correctBeforeSettlement({
+      ...operation,
+      occurredOn: requireOccurredOn(content),
+      amount: content.amount,
+      description: content.description,
+      payerParticipantId: content.payerParticipantId,
+      percentages: content.allocations,
+    });
+  }
+  return revision.kind === 'Cancelled'
+    ? expense.cancelBeforeSettlement(operation)
+    : invalid();
+};
+
+const replaySettlementEvent = (
+  expense: GroupExpense,
+  { kind, at, caseId }: UncheckedSettlementEvent,
+): GroupExpense => {
+  const operation = { caseId, at: new Date(at) };
+  const expectedVersion = expense.version;
+  switch (kind) {
+    case 'Started':
+      return expense.startSettlement({ ...operation, expectedVersion });
+    case 'Released':
+      return expense.releaseFromSettlement(operation);
+    case 'Completed':
+      // 申請と同時に終わった場合は、対象になった出来事がない。
+      return expense.settlement.status === 'InSettlement'
+        ? expense.completeSettlement(operation)
+        : expense.settleAtOnce({ ...operation, expectedVersion });
+    default:
+      return invalid();
+  }
+};
+
 /**
  * 復号した本文（schema版2）から、登録と各操作をDomainで順に再生して支出を戻す。再生の結果から
  * 本文を作り直して元のbyte列と比べ、保存値との食い違いを1つでも見つければ拒否する。
@@ -206,43 +307,49 @@ export const decodeRevisedExpenseRecordPayload = (
   reference: ExpenseRecordReference,
 ): StoredExpense => {
   const payload = JSON.parse(decoder.decode(bytes)) as UncheckedRevisedPayload;
-  let expense = registerFrom(
-    reference,
-    payload.sourceOwnerSubject,
-    payload.initial,
+  const expense = payload.revisions.reduce(
+    replayRevision,
+    registerFrom(reference, payload.sourceOwnerSubject, payload.initial),
   );
-  for (const revision of payload.revisions) {
-    const operation = {
-      expectedVersion: expense.version,
-      actor: {
-        subject: revision.actorSubject,
-        participantId: revision.actorParticipantId,
-        joinOrder: revision.actorJoinOrder,
-        // 資格は操作したときに確かめてあり、当時のOwnerは記録しない。登録者には影響しない。
-        isCurrentOwner: true,
-      },
-      at: new Date(revision.at),
-      reason: revision.reason,
-    };
-    if (revision.kind === 'Corrected') {
-      const { content } = revision;
-      expense = expense.correctBeforeSettlement({
-        ...operation,
-        occurredOn: requireOccurredOn(content),
-        amount: content.amount,
-        description: content.description,
-        payerParticipantId: content.payerParticipantId,
-        percentages: content.allocations,
-      });
-    } else if (revision.kind === 'Cancelled') {
-      expense = expense.cancelBeforeSettlement(operation);
-    } else {
-      return invalid();
-    }
-  }
   return requireSameBytes(
     bytes,
     { expense, registeredAt: payload.registeredAt },
     encodeRevisedExpenseRecordPayload,
+  );
+};
+
+/**
+ * 復号した本文（schema版3）から、訂正・取消と精算の出来事を版の順に混ぜて再生し、支出を戻す。
+ * 版の重複・欠け・並びの違いは、再生の拒否か、byte列の比較で拒否する。検査はschema版2と同じ。
+ * @param bytes AADと認証Tagの検証に成功した本文。
+ * @param reference AADで認証した支出IDとGroup。
+ * @returns 保存時と同じ支出（精算の出来事と状態を含む）と登録時刻。
+ * @throws Error `decodeExpenseRecordPayload`と同じ。
+ */
+export const decodeSettlementExpenseRecordPayload = (
+  bytes: Uint8Array,
+  reference: ExpenseRecordReference,
+): StoredExpense => {
+  const payload = JSON.parse(
+    decoder.decode(bytes),
+  ) as UncheckedSettlementPayload;
+  const history = [
+    ...payload.revisions.map((revision) => ({
+      version: revision.version,
+      replay: (expense: GroupExpense) => replayRevision(expense, revision),
+    })),
+    ...payload.settlementEvents.map((event) => ({
+      version: event.version,
+      replay: (expense: GroupExpense) => replaySettlementEvent(expense, event),
+    })),
+  ].sort((a, b) => a.version - b.version);
+  const expense = history.reduce(
+    (current, { replay }) => replay(current),
+    registerFrom(reference, payload.sourceOwnerSubject, payload.initial),
+  );
+  return requireSameBytes(
+    bytes,
+    { expense, registeredAt: payload.registeredAt },
+    encodeSettlementExpenseRecordPayload,
   );
 };

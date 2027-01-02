@@ -2,7 +2,7 @@
 
 Expense Recordingの保存構造の正本。番号は、[Group Management](../group-management/README.md)と[認証](../authentication/README.md)を含む`app_schema_migrations`全体で1つの連番とし、同じRunnerで適用する。適用済みのSQLは変更せず、次の番号のMigrationで直す。
 
-保護する項目と再送照合の契約は、ADR[支出登録の整合性と保護保存](../../../../docs/adr/expense-registration-consistency-and-protection.md)と、これを一部変える[精算前の手入力支出の訂正と取消](../../../../docs/adr/manual-expense-correction-and-cancellation.md)を正とする。
+保護する項目と再送照合の契約は、ADR[支出登録の整合性と保護保存](../../../../docs/adr/expense-registration-consistency-and-protection.md)と、これを一部変える[精算前の手入力支出の訂正と取消](../../../../docs/adr/manual-expense-correction-and-cancellation.md)、[精算の申請と承認](../../../../docs/adr/settlement-request-and-approval.md)を正とする。
 
 ## Version 15: 支出と再送照合（#398）
 
@@ -35,9 +35,24 @@ Expense Recordingの保存構造の正本。番号は、[Group Management](../gr
 
 使い捨て開発DBには、`db:auth-dev:migrate`が適用する（#433）。0015まで適用済みで支出が残るDBにも、行を変えずに適用できる。
 
+## Version 17: 精算に選べるか（#455）
+
+[`0017_expense_settlement_selectable.sql`](0017_expense_settlement_selectable.sql)は、選べる支出を復号せずに探すため、`expense_aggregate_record`へ平文の`settlement_selectable`と、選べる支出だけの索引`(group_id, created_at, expense_id)`を足す。
+
+- 値は、支出のDomainが求めた「新しい精算の対象にできるか」だけを表す。精算中、精算済み、取消済み、50回の上限のどれで選べないかは分からない。
+- 書き換えられた行は、復号した支出の状態との照合で見つけ、読まない。ただし、`false`に書き換えた行は、選べる支出だけを探す読取には現れない。その支出を一覧や詳細で読んだときに見つかる。
+- 既定値は残さない。値を指定しない書込は失敗する。
+- 精算の出来事を1件でも持つ支出は、Codeがschema版3で保存する。
+
+登録だけの支出はすべて選べるので、`true`にして残す。取消済みの支出は平文から見分けられないため、変更済みの支出が1件でもあれば、何も変えずに失敗する。
+
+使い捨て開発DBには、`db:auth-dev:migrate`が適用する。変更済みの支出がある開発DBは、適用の前に[明示reset](../../../../docs/operations/authentication-local-development.md)が要る。
+
 ## Rollback
 
-新しい版から順に戻す（16 → 15）。
+新しい版から順に戻す（17 → 16 → 15）。
+
+[`0017_expense_settlement_selectable.down.sql`](0017_expense_settlement_selectable.down.sql)は、schema版3の支出が1件でもあれば、何も変えずに失敗する。前のCodeが読めないためである。なければ、列と索引だけを消す。列の値は、暗号化した履歴から求め直せる。訂正・取消した支出が残っている場合、戻した後に0017をもう一度適用することはできない。
 
 [`0016_expense_operation_records.down.sql`](0016_expense_operation_records.down.sql)は、操作を2件以上持つ支出が1つでもあれば、何も変えずに失敗する。一意制約へ戻すには記録を消す必要があり、消すと再送を見落とすためである。なければ、支出と成功記録を残したまま0015の制約へ戻す。訂正・取消を1件でも保存した後は、新しい番号のMigrationで前進修正する。
 

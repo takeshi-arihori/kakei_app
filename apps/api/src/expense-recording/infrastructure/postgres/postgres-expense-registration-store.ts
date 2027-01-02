@@ -151,8 +151,8 @@ export class PostgresExpenseRegistrationStore implements ExpenseRegistrationStor
       `INSERT INTO expense_aggregate_record (
          expense_id, group_id, aggregate_version, envelope_version,
          algorithm_id, schema_version, key_version, ciphertext, nonce,
-         authentication_tag, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         authentication_tag, created_at, settlement_selectable
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         record.expenseId,
         record.groupId,
@@ -165,6 +165,7 @@ export class PostgresExpenseRegistrationStore implements ExpenseRegistrationStor
         Buffer.from(record.nonce),
         Buffer.from(record.authenticationTag),
         record.createdAt,
+        record.settlementSelectable,
       ],
     );
     return recordExpenseOperation(client, record, digests);

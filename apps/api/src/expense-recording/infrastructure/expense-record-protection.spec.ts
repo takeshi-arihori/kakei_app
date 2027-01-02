@@ -50,7 +50,7 @@ const registrationOf = (
   registeredAt,
 });
 
-/** 精算の却下後に金額を直した支出。どちらの保存形式にも入らない履歴を持つ。 */
+/** 精算の却下後に金額を直した支出。どの保存形式にも入らない履歴を持つ。 */
 const correctedAfterRejection = (expense: GroupExpense): GroupExpense =>
   expense.correctAmount({
     expectedExpenseVersion: expense.version,
@@ -70,7 +70,6 @@ const correctedAfterRejection = (expense: GroupExpense): GroupExpense =>
     correctedAt: new Date(registeredAt),
   });
 
-/** 精算の出来事を持つ支出。どちらの保存形式にも入らない（#455で足す）。 */
 const settlementCase = { caseId: otherExpenseId, at: new Date(registeredAt) };
 const startedSettlement = (expense: GroupExpense): GroupExpense =>
   expense.startSettlement({
@@ -205,6 +204,7 @@ describe('支出の暗号化', () => {
       schemaVersion: 1n,
       keyVersion: 'key-v1',
       createdAt: new Date(registeredAt),
+      settlementSelectable: true,
     });
     expect(nonce).toHaveLength(12);
     expect(authenticationTag).toHaveLength(16);
@@ -304,6 +304,7 @@ describe('支出の復号の拒否', () => {
       () => ({ createdAt: new Date(Date.parse(registeredAt) - 1) }),
     ],
     ['無効なcreated_at', () => ({ createdAt: new Date(Number.NaN) })],
+    ['選べるか', () => ({ settlementSelectable: false })],
   ])('%sが保存時と違えば拒否し、1回だけ知らせる', async (_name, change) => {
     const { codec } = createFixture();
     const record = await sealExpenseRecord(codec, registrationOf());
@@ -616,6 +617,7 @@ describe('訂正・取消した支出の暗号化', () => {
       schemaVersion: 2n,
       keyVersion: 'key-v1',
       createdAt: new Date(registeredAt),
+      settlementSelectable: false,
     });
   });
 
@@ -624,31 +626,6 @@ describe('訂正・取消した支出の暗号化', () => {
     [
       '精算前の訂正の後に、却下後の金額訂正がある',
       () => correctedAfterRejection(correctedExpense()),
-    ],
-    ['精算中の', () => startedSettlement(registrationOf().expense)],
-    ['訂正の後に精算中になった', () => startedSettlement(correctedExpense())],
-    [
-      '精算から外れて取り消した',
-      () =>
-        releasedSettlement(registrationOf().expense).cancelBeforeSettlement({
-          expectedVersion: 3,
-          actor: {
-            subject: 'actor-1',
-            participantId: participantA,
-            joinOrder: 1,
-            isCurrentOwner: false,
-          },
-          at: new Date(cancelledAt),
-          reason: null,
-        }),
-    ],
-    [
-      '訂正の後に精算済みになった',
-      () =>
-        correctedExpense().settleAtOnce({
-          ...settlementCase,
-          expectedVersion: 2,
-        }),
     ],
   ])('%s支出を、鍵を割り当てる前に拒否する', async (_name, build) => {
     const { codec, keyPort } = createFixture();
@@ -688,7 +665,10 @@ describe('訂正・取消した支出の復号の拒否', () => {
     [2n, 0n],
     [2n, 1n],
     [2n, -1n],
-    [3n, 2n],
+    [3n, 0n],
+    [3n, 1n],
+    [3n, -1n],
+    [4n, 2n],
     [0n, 1n],
   ])(
     'schema版%dと集約の版%dの組を、鍵を読む前に拒否する',
@@ -721,6 +701,7 @@ describe('訂正・取消した支出の復号の拒否', () => {
       '変更の時刻にしたcreated_at',
       () => ({ createdAt: new Date(cancelledAt) }),
     ],
+    ['選べるか', () => ({ settlementSelectable: true })],
   ])('%sが保存時と違えば拒否し、1回だけ知らせる', async (_name, change) => {
     const { codec } = createFixture();
     const record = await sealRevisedExpenseRecord(codec, {
@@ -866,6 +847,388 @@ describe('訂正・取消した支出の復号の拒否', () => {
           new TextEncoder().encode(goldenRevisedPayload),
         ),
       ),
+    );
+  });
+});
+
+const startedAt = '2026-12-27T10:00:00.001Z';
+const releasedAt = '2026-12-27T11:00:00.002Z';
+const completedAt = '2026-12-29T12:00:00.003Z';
+const firstCase = '44444444-4444-4444-8444-444444444444';
+const secondCase = '55555555-5555-4555-8555-555555555555';
+const registrant = {
+  subject: 'actor-1',
+  participantId: participantA,
+  joinOrder: 1,
+  isCurrentOwner: false,
+};
+
+const startedIn = (expense: GroupExpense, caseId = firstCase): GroupExpense =>
+  expense.startSettlement({
+    expectedVersion: expense.version,
+    caseId,
+    at: new Date(startedAt),
+  });
+const releasedFrom = (
+  expense: GroupExpense,
+  caseId = firstCase,
+): GroupExpense =>
+  startedIn(expense, caseId).releaseFromSettlement({
+    caseId,
+    at: new Date(releasedAt),
+  });
+const completedIn = (expense: GroupExpense): GroupExpense =>
+  startedIn(expense, secondCase).completeSettlement({
+    caseId: secondCase,
+    at: new Date(completedAt),
+  });
+const settledAtOnce = (expense: GroupExpense): GroupExpense =>
+  expense.settleAtOnce({
+    expectedVersion: expense.version,
+    caseId: secondCase,
+    at: new Date(completedAt),
+  });
+const correctAgain = (expense: GroupExpense, amount: number): GroupExpense =>
+  expense.correctBeforeSettlement({
+    expectedVersion: expense.version,
+    actor: registrant,
+    at: new Date(correctedAt),
+    reason: null,
+    occurredOn: '2026-12-01',
+    amount,
+    description: '🍣'.repeat(50),
+    payerParticipantId: participantB,
+    percentages: input.participants,
+  });
+const cancel = (expense: GroupExpense): GroupExpense =>
+  expense.cancelBeforeSettlement({
+    expectedVersion: expense.version,
+    actor: registrant,
+    at: new Date(cancelledAt),
+    reason: null,
+  });
+
+/** 訂正（版2）、対象（版3）、解放（版4）、同時に完了（版5）した支出。 */
+const settledExpense = (): GroupExpense =>
+  settledAtOnce(releasedFrom(correctedExpense()));
+
+const goldenStarted = `{"version":3,"kind":"Started","at":"${startedAt}","caseId":"${firstCase}"}`;
+const goldenReleased = `{"version":4,"kind":"Released","at":"${releasedAt}","caseId":"${firstCase}"}`;
+const goldenCompleted = `{"version":5,"kind":"Completed","at":"${completedAt}","caseId":"${secondCase}"}`;
+/** schema版3の保存形式そのもの。変わると保存済みの支出を読めなくなる。 */
+const goldenSettledPayload =
+  `${goldenHead.replace('"Cancelled"', '"Registered"')}"initial":{${initialContent}},` +
+  `"revisions":[${goldenCorrection}],` +
+  `"settlementEvents":[${goldenStarted},${goldenReleased},${goldenCompleted}]}`;
+
+const settledHeader = { ...header, schemaVersion: 3n, aggregateVersion: 5n };
+
+/** 正しい鍵とAADで、任意の本文をschema版3として暗号化した行。 */
+const settledRecordWithPayload = async (
+  codec: ReturnType<typeof createFixture>['codec'],
+  payload: string,
+  aggregateVersion = 5n,
+  settlementSelectable = false,
+): Promise<ProtectedExpenseRecord> => {
+  const { ciphertext, nonce, authenticationTag } = await codec.seal({
+    header: { ...settledHeader, aggregateVersion },
+    plaintext: new TextEncoder().encode(payload),
+  });
+  return {
+    ...(await sealRevisedExpenseRecord(codec, {
+      expense: settledExpense(),
+      registeredAt,
+    })),
+    aggregateVersion,
+    settlementSelectable,
+    ciphertext,
+    nonce,
+    authenticationTag,
+  };
+};
+
+describe('精算の出来事を持つ支出の暗号化', () => {
+  it.each<[string, () => GroupExpense, bigint, boolean]>([
+    ['精算中の', () => startedIn(registrationOf().expense), 2n, false],
+    ['精算から外れた', () => releasedFrom(registrationOf().expense), 3n, true],
+    [
+      '精算中から終わった',
+      () => completedIn(registrationOf().expense),
+      3n,
+      false,
+    ],
+    [
+      '申請と同時に終わった',
+      () => settledAtOnce(registrationOf().expense),
+      2n,
+      false,
+    ],
+    ['訂正の後に精算中の', () => startedIn(correctedExpense()), 3n, false],
+    [
+      '外れた後に訂正して取り消した',
+      () =>
+        cancel(
+          correctAgain(
+            releasedFrom(releasedFrom(correctedExpense()), secondCase),
+            3001,
+          ),
+        ),
+      8n,
+      false,
+    ],
+  ])(
+    '%s支出をschema版3で保存し、全履歴と状態ごと同じ値へ戻す',
+    async (_name, build, aggregateVersion, settlementSelectable) => {
+      const { codec } = createFixture();
+      const expense = build();
+
+      const record = await sealRevisedExpenseRecord(codec, {
+        expense,
+        registeredAt,
+      });
+      const opened = await openExpenseRecord(codec, record);
+
+      expect(record).toMatchObject({
+        schemaVersion: 3n,
+        aggregateVersion,
+        settlementSelectable,
+      });
+      expect(opened).toEqual({ expense, registeredAt });
+      expect(opened.expense.settlement).toEqual(expense.settlement);
+    },
+  );
+
+  it('訂正50回、精算の出来事100件、取消1回の152版も、選べるかごと同じ値へ戻す', async () => {
+    const { codec } = createFixture();
+    let { expense } = registrationOf();
+    for (let count = 1; count <= 50; count += 1)
+      expense = correctAgain(releasedFrom(expense), 1001 + count);
+
+    for (const last of [expense, cancel(expense)]) {
+      const record = await sealRevisedExpenseRecord(codec, {
+        expense: last,
+        registeredAt,
+      });
+      expect(await openExpenseRecord(codec, record)).toEqual({
+        expense: last,
+        registeredAt,
+      });
+      // 50回対象になった支出は、未精算でも選べない。
+      expect(record.settlementSelectable).toBe(false);
+    }
+    expect(cancel(expense).version).toBe(152);
+  });
+
+  it('保存形式を、版を含むAADと本文のbyte列で固定し、平文は選べるかだけを持つ', async () => {
+    const { codec } = createFixture();
+    const { ciphertext, nonce, authenticationTag, ...plain } =
+      await sealRevisedExpenseRecord(codec, {
+        expense: settledExpense(),
+        registeredAt,
+      });
+
+    const plaintext = await codec.open({
+      expectedHeader: settledHeader,
+      envelope: {
+        header: settledHeader,
+        aad: encodeCanonicalAad(settledHeader),
+        ciphertext,
+        nonce,
+        authenticationTag,
+      },
+    });
+
+    expect(new TextDecoder().decode(plaintext)).toBe(goldenSettledPayload);
+    expect(plain).toEqual({
+      expenseId,
+      groupId,
+      aggregateVersion: 5n,
+      envelopeVersion: 1n,
+      algorithmId: 'AES-256-GCM',
+      schemaVersion: 3n,
+      keyVersion: 'key-v1',
+      createdAt: new Date(registeredAt),
+      settlementSelectable: false,
+    });
+  });
+
+  it('版3に入らない履歴がある（版と履歴の数が合わない）支出を、鍵を割り当てる前に拒否する', async () => {
+    const { codec, keyPort } = createFixture();
+    // いまのDomainは精算の出来事とほかの履歴を混ぜないので、版だけを進めた支出で確かめる。
+    const expense = Object.create(settledExpense(), {
+      version: { value: 6 },
+    }) as GroupExpense;
+
+    await expectUnavailable(
+      sealRevisedExpenseRecord(codec, { expense, registeredAt }),
+    );
+    expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
+  });
+});
+
+describe('精算の出来事を持つ支出の復号の拒否', () => {
+  it.each<[string, (record: ProtectedExpenseRecord) => object]>([
+    ['暗号文', (r) => ({ ciphertext: flipFirstBit(r.ciphertext) })],
+    ['支出ID', () => ({ expenseId: otherExpenseId })],
+    ['Group', () => ({ groupId: otherGroupId })],
+    ['schema版', () => ({ schemaVersion: 2n })],
+    ['1つ戻した集約の版', () => ({ aggregateVersion: 4n })],
+    ['1つ進めた集約の版', () => ({ aggregateVersion: 6n })],
+    ['選べるか', () => ({ settlementSelectable: true })],
+  ])('%sが保存時と違えば拒否し、1回だけ知らせる', async (_name, change) => {
+    const { codec } = createFixture();
+    const record = await sealRevisedExpenseRecord(codec, {
+      expense: settledExpense(),
+      registeredAt,
+    });
+    const onUnavailable = vi.fn();
+
+    await expectUnavailable(
+      openExpenseRecord(codec, { ...record, ...change(record) }, onUnavailable),
+    );
+    expect(onUnavailable).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it('精算中の行を、精算の前の暗号文へ戻しても拒否する', async () => {
+    const { codec } = createFixture();
+    const started = await sealRevisedExpenseRecord(codec, {
+      expense: startedIn(correctedExpense()),
+      registeredAt,
+    });
+    const before = await sealRevisedExpenseRecord(codec, {
+      expense: correctedExpense(),
+      registeredAt,
+    });
+
+    await expectUnavailable(
+      openExpenseRecord(codec, {
+        ...started,
+        ciphertext: before.ciphertext,
+        nonce: before.nonce,
+        authenticationTag: before.authenticationTag,
+      }),
+    );
+  });
+
+  it('固定した本文は、そのままなら復号できる', async () => {
+    const { codec } = createFixture();
+
+    expect(
+      await openExpenseRecord(
+        codec,
+        await settledRecordWithPayload(codec, goldenSettledPayload),
+      ),
+    ).toEqual({ expense: settledExpense(), registeredAt });
+  });
+
+  it('認証済みの集約の版が、履歴から求めた版と違えば拒否する', async () => {
+    const { codec } = createFixture();
+
+    await expectUnavailable(
+      openExpenseRecord(
+        codec,
+        await settledRecordWithPayload(codec, goldenSettledPayload, 6n),
+      ),
+    );
+  });
+
+  const edited = (from: string, to: string) =>
+    goldenSettledPayload.replace(from, to);
+  const noEvents = edited(
+    `${goldenStarted},${goldenReleased},${goldenCompleted}`,
+    '',
+  );
+
+  // 選べるかの照合だけで拒否されないよう、出来事を落とした本文では、その状態での値を渡す。
+  it.each<[string, string, bigint?, boolean?]>([
+    ['精算の出来事が空', noEvents, 2n, true],
+    [
+      '精算の出来事の項目がない',
+      noEvents.replace(',"settlementEvents":[]', ''),
+      2n,
+      true,
+    ],
+    [
+      '出来事が配列でない',
+      edited(
+        /"settlementEvents":.*$/.exec(goldenSettledPayload)![0],
+        '"settlementEvents":{}}',
+      ),
+    ],
+    [
+      '出来事に知らない項目がある',
+      edited(goldenStarted, goldenStarted.replace('{', '{"extra":1,')),
+    ],
+    ['知らない種別', edited('"Started"', '"Reserved"')],
+    ['最初の出来事が解放', edited(`${goldenStarted},`, ''), 4n],
+    ['解放が足りない', edited(`${goldenReleased},`, ''), 4n],
+    [
+      '解放した精算が違う',
+      edited(goldenReleased, goldenReleased.replace(firstCase, secondCase)),
+    ],
+    [
+      'Case IDが大文字',
+      goldenSettledPayload.replaceAll(
+        secondCase,
+        'AAAAAAAA-5555-4555-8555-555555555555',
+      ),
+    ],
+    [
+      'Case IDが配列',
+      edited(
+        goldenCompleted,
+        goldenCompleted.replace(`"${secondCase}"`, `["${secondCase}"]`),
+      ),
+    ],
+    ['時刻の形式が違う', edited('.001Z', '.0010Z')],
+    ['出来事の版が飛んでいる', edited('"version":5', '"version":6')],
+    ['出来事の版が文字列', edited('"version":5', '"version":"5"')],
+    ['出来事の版が訂正と重なる', edited('"version":3', '"version":2')],
+    [
+      '出来事の並びが版の順でない',
+      edited(
+        `${goldenStarted},${goldenReleased}`,
+        `${goldenReleased},${goldenStarted}`,
+      ),
+    ],
+    [
+      '精算中に訂正している',
+      edited('"version":3', '"version":9')
+        .replace('"version":2', '"version":3')
+        .replace('"version":9', '"version":2'),
+    ],
+    ['状態が履歴と違う', edited('"Registered"', '"Cancelled"')],
+  ])(
+    '本文が不正（%s）なら拒否する',
+    async (_name, payload, version, selectable) => {
+      expect(payload).not.toBe(goldenSettledPayload);
+      const { codec } = createFixture();
+
+      await expectUnavailable(
+        openExpenseRecord(
+          codec,
+          await settledRecordWithPayload(codec, payload, version, selectable),
+        ),
+      );
+    },
+  );
+
+  it('精算の出来事を持つ本文を、schema版2の行としては読まない', async () => {
+    const { codec } = createFixture();
+    const schema2 = { ...settledHeader, schemaVersion: 2n };
+    const { ciphertext, nonce, authenticationTag } = await codec.seal({
+      header: schema2,
+      plaintext: new TextEncoder().encode(goldenSettledPayload),
+    });
+
+    await expectUnavailable(
+      openExpenseRecord(codec, {
+        ...(await settledRecordWithPayload(codec, goldenSettledPayload)),
+        schemaVersion: 2n,
+        ciphertext,
+        nonce,
+        authenticationTag,
+      }),
     );
   });
 });

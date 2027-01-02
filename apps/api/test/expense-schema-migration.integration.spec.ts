@@ -40,6 +40,12 @@ const loadOperationsMigration = async (): Promise<SqlMigration> => ({
   sql: await readMigration('0016_expense_operation_records.sql'),
 });
 
+const loadSelectableMigration = async (): Promise<SqlMigration> => ({
+  version: 17,
+  name: 'expense-settlement-selectable',
+  sql: await readMigration('0017_expense_settlement_selectable.sql'),
+});
+
 const groupA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const groupB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const expense1 = '11111111-1111-4111-8111-111111111111';
@@ -96,6 +102,44 @@ describe('Expense Recording schema migration', () => {
          WHERE table_schema = current_schema() ORDER BY table_name`,
       )
     ).rows.map(({ table_name }) => table_name);
+
+  /** 表の定義と行。Downの前後やMigrationの前後で比べる。 */
+  const schema = async () => ({
+    columns: (
+      await client.query(
+        `SELECT table_name, column_name, data_type, is_nullable
+           FROM information_schema.columns
+          WHERE table_schema = current_schema()
+          ORDER BY table_name, ordinal_position`,
+      )
+    ).rows as { column_name: string }[],
+    constraints: (
+      await client.query(
+        `SELECT conname, pg_get_constraintdef(oid) AS definition
+           FROM pg_constraint
+          WHERE connamespace = current_schema()::regnamespace
+          ORDER BY conname`,
+      )
+    ).rows as { conname: string; definition: string }[],
+    indexes: (
+      await client.query(
+        `SELECT indexname, indexdef FROM pg_indexes
+          WHERE schemaname = current_schema() ORDER BY indexname`,
+      )
+    ).rows as { indexname: string; indexdef: string }[],
+  });
+  const rows = async () => ({
+    expenses: (
+      await client.query(
+        'SELECT * FROM expense_aggregate_record ORDER BY expense_id',
+      )
+    ).rows as Record<string, unknown>[],
+    operations: (
+      await client.query(
+        'SELECT * FROM expense_operation_locator ORDER BY group_id, locator_digest',
+      )
+    ).rows,
+  });
 
   const runDown = async (file: string): Promise<void> => {
     const down = await readMigration(file);
@@ -274,43 +318,6 @@ describe('Expense Recording schema migration', () => {
         await loadMigration(),
         await loadOperationsMigration(),
       ]);
-    /** 表の定義と行。Downの前後やMigrationの前後で比べる。 */
-    const schema = async () => ({
-      columns: (
-        await client.query(
-          `SELECT table_name, column_name, data_type, is_nullable
-             FROM information_schema.columns
-            WHERE table_schema = current_schema()
-            ORDER BY table_name, ordinal_position`,
-        )
-      ).rows,
-      constraints: (
-        await client.query(
-          `SELECT conname, pg_get_constraintdef(oid) AS definition
-             FROM pg_constraint
-            WHERE connamespace = current_schema()::regnamespace
-            ORDER BY conname`,
-        )
-      ).rows as { conname: string; definition: string }[],
-      indexes: (
-        await client.query(
-          `SELECT indexname, indexdef FROM pg_indexes
-            WHERE schemaname = current_schema() ORDER BY indexname`,
-        )
-      ).rows as { indexname: string; indexdef: string }[],
-    });
-    const rows = async () => ({
-      expenses: (
-        await client.query(
-          'SELECT * FROM expense_aggregate_record ORDER BY expense_id',
-        )
-      ).rows,
-      operations: (
-        await client.query(
-          'SELECT * FROM expense_operation_locator ORDER BY group_id, locator_digest',
-        )
-      ).rows,
-    });
     const uniqueName = 'expense_operation_locator_expense_id_key';
     const indexName = 'expense_operation_locator_group_expense_idx';
 
@@ -417,6 +424,180 @@ describe('Expense Recording schema migration', () => {
       expect(await applyOperations()).toEqual({
         appliedVersions: [16],
         skippedVersions: [15],
+      });
+    });
+  });
+
+  describe('Version 17: 精算に選べるか', () => {
+    const down = '0017_expense_settlement_selectable.down.sql';
+    const indexName = 'expense_aggregate_record_group_selectable_idx';
+    const expense3 = '33333333-3333-4333-8333-333333333333';
+    const applySelectable = async () =>
+      applySqlMigrations(client, [
+        await loadMigration(),
+        await loadOperationsMigration(),
+        await loadSelectableMigration(),
+      ]);
+    beforeEach(async () => {
+      await applySqlMigrations(client, [
+        await loadMigration(),
+        await loadOperationsMigration(),
+      ]);
+    });
+
+    it('登録だけの支出を「選べる」にし、ほかの定義と値を変えず、以後は値を必須にする', async () => {
+      await insertExpense();
+      await insertLocator();
+      const [schemaBefore, rowsBefore] = [await schema(), await rows()];
+
+      expect(await applySelectable()).toEqual({
+        appliedVersions: [17],
+        skippedVersions: [15, 16],
+      });
+
+      const after = await schema();
+      const added = {
+        table_name: 'expense_aggregate_record',
+        column_name: 'settlement_selectable',
+      };
+      const isAdded = (c: (typeof after.columns)[number]) =>
+        c.column_name === added.column_name;
+      expect(after.columns.filter(isAdded)).toEqual([
+        { ...added, data_type: 'boolean', is_nullable: 'NO' },
+      ]);
+      expect(after.columns.filter((c) => !isAdded(c))).toEqual(
+        schemaBefore.columns,
+      );
+      expect(after.constraints).toEqual(schemaBefore.constraints);
+      expect(
+        after.indexes.filter(({ indexname }) => indexname !== indexName),
+      ).toEqual(schemaBefore.indexes);
+      expect(await rows()).toEqual({
+        ...rowsBefore,
+        expenses: rowsBefore.expenses.map((row) => ({
+          ...row,
+          settlement_selectable: true,
+        })),
+      });
+      await expect(
+        insertExpense({ expense_id: expense2 }),
+      ).rejects.toMatchObject({
+        code: '23502',
+        column: 'settlement_selectable',
+      });
+      expect(await applySelectable()).toEqual({
+        appliedVersions: [],
+        skippedVersions: [15, 16, 17],
+      });
+    });
+
+    it('Upは、変更済みの支出が1件でもあれば何も変えずに拒否する', async () => {
+      await insertExpense();
+      await insertExpense({
+        expense_id: expense2,
+        aggregate_version: 2,
+        schema_version: 2,
+      });
+      const before = [await schema(), await rows()];
+
+      await expect(applySelectable()).rejects.toThrow(
+        'expense settlement selectable migration requires only unchanged expenses',
+      );
+
+      expect([await schema(), await rows()]).toEqual(before);
+      expect(await count('app_schema_migrations')).toBe(2);
+    });
+
+    it('選べる支出だけを、登録の古い順、同時刻は支出IDの昇順に、並べ替えずに索引から読める', async () => {
+      await applySelectable();
+      const first = '2026-12-25T00:00:00.000Z';
+      await insertExpense({ settlement_selectable: true });
+      await insertExpense({
+        expense_id: expense3,
+        created_at: first,
+        settlement_selectable: true,
+      });
+      await insertExpense({
+        expense_id: expense2,
+        created_at: first,
+        settlement_selectable: true,
+      });
+      await insertExpense({
+        expense_id: '44444444-4444-4444-8444-444444444444',
+        settlement_selectable: false,
+      });
+      await insertExpense({
+        expense_id: '55555555-5555-4555-8555-555555555555',
+        group_id: groupB,
+        settlement_selectable: true,
+      });
+      const sql = `SELECT expense_id FROM expense_aggregate_record
+        WHERE group_id = '${groupA}' AND settlement_selectable
+          AND (created_at, expense_id) > ('-infinity', '${groupA}')
+        ORDER BY created_at, expense_id LIMIT 101`;
+
+      await client.query('SET enable_seqscan = off');
+      await client.query('SET enable_bitmapscan = off');
+      try {
+        const plan = (
+          await client.query<Record<'QUERY PLAN', string>>(`EXPLAIN ${sql}`)
+        ).rows
+          .map((row) => row['QUERY PLAN'])
+          .join('\n');
+        expect(plan).toContain(indexName);
+        expect(plan).not.toContain('Sort');
+        expect(plan).not.toContain('Filter');
+      } finally {
+        await client.query('RESET enable_seqscan');
+        await client.query('RESET enable_bitmapscan');
+      }
+      expect((await client.query(sql)).rows).toEqual(
+        [expense2, expense3, expense1].map((expense_id) => ({ expense_id })),
+      );
+    });
+
+    it('Downは、精算の出来事を持つ支出が1件でもあれば何も変えずに拒否する', async () => {
+      await applySelectable();
+      await insertExpense({ settlement_selectable: true });
+      await insertExpense({
+        expense_id: expense2,
+        aggregate_version: 3,
+        schema_version: 3,
+        settlement_selectable: true,
+      });
+      const before = [await schema(), await rows()];
+
+      await expect(runDown(down)).rejects.toThrow(
+        'expense settlement selectable down migration requires no settlement history',
+      );
+
+      expect([await schema(), await rows()]).toEqual(before);
+      expect(await count('app_schema_migrations')).toBe(3);
+    });
+
+    it('Downは、訂正・取消だけの支出を残して0016の定義へ戻し、登録だけならもう一度適用できる', async () => {
+      const original = await schema();
+      await insertExpense();
+      await applySelectable();
+      await insertExpense({
+        expense_id: expense2,
+        aggregate_version: 2,
+        schema_version: 2,
+        settlement_selectable: false,
+      });
+
+      await runDown(down);
+
+      expect(await schema()).toEqual(original);
+      expect(
+        (await rows()).expenses.map((row) => row.aggregate_version),
+      ).toEqual(['1', '2']);
+      await client.query(
+        'DELETE FROM expense_aggregate_record WHERE aggregate_version > 1',
+      );
+      expect(await applySelectable()).toEqual({
+        appliedVersions: [17],
+        skippedVersions: [15, 16],
       });
     });
   });
