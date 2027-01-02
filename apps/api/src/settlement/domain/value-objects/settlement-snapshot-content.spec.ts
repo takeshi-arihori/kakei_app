@@ -15,6 +15,9 @@ const expense = (
 ): SnapshotExpenseFact => ({
   expenseId: 'expense-a',
   groupId,
+  occurredOn: '2026-09-30',
+  description: null,
+  version: 1,
   amount: 100n,
   payerParticipantId: 'a',
   allocations: [
@@ -23,6 +26,20 @@ const expense = (
   ],
   ...overrides,
 });
+
+const maxTotal = 2_147_483_647n;
+// aが立て替え、bが全額を負担する支出。
+const solo = (expenseId: string, amount: bigint) =>
+  expense({
+    expenseId,
+    amount,
+    allocations: [
+      { participantId: 'a', joinOrder: 1, percentage: 0, burden: 0n },
+      { participantId: 'b', joinOrder: 2, percentage: 100, burden: amount },
+    ],
+  });
+const many = (count: number) =>
+  Array.from({ length: count }, (_, i) => solo(`expense-${i}`, 1n));
 
 const fixed = (expenses: readonly SnapshotExpenseFact[]) =>
   SettlementSnapshotContent.from(groupId, expenses);
@@ -55,6 +72,9 @@ describe('選択支出の固定算術内容', () => {
       {
         expenseId: 'expense-a',
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: 1n,
         payerParticipantId: 'c',
         allocations: [
@@ -80,6 +100,12 @@ describe('選択支出の固定算術内容', () => {
     ]);
   });
 });
+
+const withFact = (key: string, value: unknown) => {
+  const source = expense();
+  Reflect.set(source, key, value);
+  return source;
+};
 
 // SSC-INV1/INV2/INV3/POST1: 選択集合からだけ固定内容を導出する。
 describe('選択支出からの集計と必要承認者', () => {
@@ -214,21 +240,24 @@ describe('選択支出からの集計と必要承認者', () => {
     ]);
     expect([first, second]).toEqual(original);
   });
-  it('安全整数の限界額を複数支出で合算しても1円を失わない', () => {
-    const amount = BigInt(Number.MAX_SAFE_INTEGER);
-    const source = expense({
-      amount,
-      allocations: [
-        { participantId: 'a', joinOrder: 1, percentage: 0, burden: 0n },
-        { participantId: 'b', joinOrder: 2, percentage: 100, burden: amount },
-      ],
-    });
-    const content = fixed([source, { ...source, expenseId: 'expense-b' }]);
-    expect(balancePairs(content)).toEqual([
-      ['a', amount * 2n],
-      ['b', -amount * 2n],
+  it('合計の上限ちょうどまで受け付け、複数支出で合算しても1円を失わない', () => {
+    const content = fixed([
+      solo('expense-a', maxTotal - 1n),
+      solo('expense-b', 1n),
     ]);
-    expect(content.candidates[0].amount).toBe(amount * 2n);
+    expect(balancePairs(content)).toEqual([
+      ['a', maxTotal],
+      ['b', -maxTotal],
+    ]);
+    expect(content.candidates[0].amount).toBe(maxTotal);
+  });
+  it('100件まで受け付ける', () => {
+    const content = fixed(many(100));
+    expect(content.expenses).toHaveLength(100);
+    expect(balancePairs(content)).toEqual([
+      ['a', 100n],
+      ['b', -100n],
+    ]);
   });
   it('歴史上の6人unionと再参加IDをActive人数上限へ切り詰めない', () => {
     const sources = [2, 3, 4, 5, 6].map((order) =>
@@ -268,6 +297,52 @@ describe('選択支出からの集計と必要承認者', () => {
   });
 });
 
+// SSC-INV4: 当時の発生日・内容・版を、入力のまま固定する。
+describe('支出の発生日・内容・版の固定', () => {
+  it.each([
+    '2026-09-30',
+    '2024-02-29',
+    '2000-02-29',
+    '0001-01-01',
+    '9999-12-31',
+  ])('発生日%sを入力のまま固定する', (occurredOn) =>
+    expect(fixed([expense({ occurredOn })]).expenses[0].occurredOn).toBe(
+      occurredOn,
+    ),
+  );
+  it.each([
+    null,
+    '鮭',
+    '食料品  まとめ買い',
+    'あ'.repeat(50),
+    '\u{1f600}'.repeat(50),
+  ])('内容%jを入力のまま固定する', (description) =>
+    expect(fixed([expense({ description })]).expenses[0].description).toBe(
+      description,
+    ),
+  );
+  it.each([1, 52, Number.MAX_SAFE_INTEGER])(
+    '支出の版%sを入力のまま固定する',
+    (version) =>
+      expect(fixed([expense({ version })]).expenses[0].version).toBe(version),
+  );
+  it.each([
+    [{ description: '秘密の買い物 ' }, 'DESCRIPTION_INVALID'],
+    [{ occurredOn: '2026-02-30' }, 'OCCURRED_ON_INVALID'],
+  ])('拒否のErrorへ入力の%jを含めない', (override, code) => {
+    let failure: unknown;
+    try {
+      fixed([expense(override)]);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({
+      code,
+      message: 'Invalid settlement snapshot content',
+    });
+  });
+});
+
 // SSC-FAIL1: 拒否はcallerの事実を変えず、内容を作らない。
 describe('矛盾する選択factsの拒否', () => {
   it.each(['', ' ', 'group-example', '00000000-0000-0000-0000-00000000000A'])(
@@ -276,6 +351,73 @@ describe('矛盾する選択factsの拒否', () => {
   );
   it('空選択を承認不要のSnapshotへ変換しない', () =>
     refuse([], 'SELECTION_EMPTY'));
+  it('101件は、支出の中身を読む前に拒否する', () =>
+    refuse(
+      Array.from({ length: 101 }, () => expense({ expenseId: '' })),
+      'SELECTION_LIMIT_EXCEEDED',
+    ));
+  it.each([
+    ['1件で', [solo('expense-a', maxTotal + 1n)]],
+    ['複数の合計で', [solo('expense-a', maxTotal), solo('expense-b', 1n)]],
+  ])('%s合計の上限を1円超えると拒否する', (_, expenses) =>
+    refuse(expenses, 'TOTAL_AMOUNT_LIMIT_EXCEEDED'),
+  );
+  it.each([
+    '',
+    '2026-9-30',
+    '2026/09/30',
+    '2026-00-10',
+    '2026-13-01',
+    '2026-09-00',
+    '2026-09-31',
+    '2026-02-29',
+    '1900-02-29',
+    ' 2026-09-30',
+    '2026-09-30\n',
+    '2026-09-30T00:00:00Z',
+    20260930,
+    null,
+    undefined,
+    new Date('2026-09-30T00:00:00Z'),
+    ['2026-09-30'],
+  ])('実在する暦日でない発生日%jを拒否する', (occurredOn) =>
+    refuse([withFact('occurredOn', occurredOn)], 'OCCURRED_ON_INVALID'),
+  );
+  it.each([
+    '',
+    ' ',
+    ' 牛乳',
+    '牛乳 ',
+    '\u3000牛乳',
+    '牛\n乳',
+    '牛\t乳',
+    '牛\u0000乳',
+    '牛\u007f乳',
+    '牛\u2028乳',
+    '牛\u2029乳',
+    '牛\ud83d乳',
+    '牛\ude00乳',
+    'あ'.repeat(51),
+    1,
+    undefined,
+    ['牛乳'],
+  ])('支出の「内容」の条件に合わない内容%jを拒否する', (description) =>
+    refuse([withFact('description', description)], 'DESCRIPTION_INVALID'),
+  );
+  it.each([
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    1n,
+    '1',
+    null,
+    undefined,
+  ])('1以上の整数でない支出の版%sを拒否する', (version) =>
+    refuse([withFact('version', version)], 'EXPENSE_VERSION_INVALID'),
+  );
   it.each(['', ' '])('空Expense参照%sを拒否する', (expenseId) =>
     refuse([expense({ expenseId })], 'EXPENSE_REFERENCE_EMPTY'),
   );
@@ -472,6 +614,9 @@ describe('内容の不変性と値比較', () => {
     const before = structuredClone(content);
     Reflect.set(source, 'amount', 200n);
     Reflect.set(source, 'payerParticipantId', 'b');
+    Reflect.set(source, 'occurredOn', '2026-01-01');
+    Reflect.set(source, 'description', '変更後');
+    Reflect.set(source, 'version', 2);
     Reflect.set(source.allocations[0], 'participantId', 'rejoined-a');
     Reflect.set(source.allocations[0], 'percentage', 0);
     Reflect.set(source.allocations[0], 'burden', 0n);
@@ -484,6 +629,9 @@ describe('内容の不変性と値比較', () => {
     expect(Reflect.set(content, 'currency', 'USD')).toBe(false);
     expect(Reflect.set(content.expenses, '0', {})).toBe(false);
     expect(Reflect.set(content.expenses[0], 'amount', 200n)).toBe(false);
+    expect(Reflect.set(content.expenses[0], 'description', '変更後')).toBe(
+      false,
+    );
     expect(Reflect.set(content.expenses[0].allocations, '0', {})).toBe(false);
     expect(Reflect.set(content.expenses[0].allocations[0], 'burden', 0n)).toBe(
       false,
@@ -506,7 +654,7 @@ describe('内容の不変性と値比較', () => {
   });
   it('別インスタンスでも同じ全factsなら値が等しい', () =>
     expect(fixed([expense()]).equals(fixed([expense()]))).toBe(true));
-  it('異なるGroup・選択・額・payer・配賦・参照・参加順は別の内容である', () => {
+  it('異なるGroup・選択・発生日・内容・版・額・payer・配賦・参照・参加順は別の内容である', () => {
     const original = fixed([expense()]);
     const otherGroup = '00000000-0000-0000-0000-000000000002';
     const others = [
@@ -515,6 +663,9 @@ describe('内容の不変性と値比較', () => {
       ]),
       fixed([expense(), expense({ expenseId: 'extra' })]),
       fixed([expense({ expenseId: 'other' })]),
+      fixed([expense({ occurredOn: '2026-09-29' })]),
+      fixed([expense({ description: '牛乳' })]),
+      fixed([expense({ version: 2 })]),
       fixed([
         expense({
           amount: 120n,

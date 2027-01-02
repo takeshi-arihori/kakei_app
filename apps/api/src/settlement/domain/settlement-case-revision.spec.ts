@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { SettlementCase } from './settlement-case.js';
 import { SettlementCaseInvariantViolation } from './settlement-case-invariant-violation.js';
 import { SettlementSnapshotContent } from './value-objects/settlement-snapshot-content.js';
+import {
+  invalidReasons,
+  validReasons,
+} from './test/settlement-reason-fixtures.js';
 
 const uuid = (n: number) =>
   `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -15,6 +19,9 @@ const content = (amount = 100n) =>
     {
       expenseId: 'expense-1',
       groupId,
+      occurredOn: '2026-09-30',
+      description: null,
+      version: 1,
       amount,
       payerParticipantId: 'a',
       allocations: [
@@ -57,7 +64,7 @@ const resubmitInput = () => ({
   expectedVersion: 2,
   content: content(200n),
   applicant: { actorSubject: 'actor-b', participantId: 'b' },
-  currentOwnerSubject: 'actor-b',
+  isCurrentOwner: true,
   submittedAt: time(),
   instructionIds: [uuid(21)],
 });
@@ -83,13 +90,13 @@ const vote = (root: SettlementCase, participantId = 'a') => ({
 });
 const actorA = () => ({
   applicant: { actorSubject: 'actor-a', participantId: 'a' },
-  currentOwnerSubject: 'actor-current-owner',
+  isCurrentOwner: false,
 });
 const withdrawInput = (root: SettlementCase) => ({
   ...actorA(),
   expectedVersion: root.version,
   snapshotId: root.snapshot.snapshotId,
-  reason: '  継続不要  ',
+  reason: '継続不要',
   withdrawnAt: time(),
 });
 const expectViolation = (operation: () => unknown, code: string) => {
@@ -327,7 +334,7 @@ describe('SCR-POST2: whole-case withdrawal', () => {
       expect(withdrawn.withdrawal).toMatchObject({
         snapshotId: r1,
         applicant: actorA().applicant,
-        reason: '  継続不要  ',
+        reason: '継続不要',
         withdrawnAt: '2026-10-01T00:00:00.000Z',
       });
       expect(withdrawn.archiveReason).toBeNull();
@@ -357,15 +364,16 @@ describe('SCR-POST2: whole-case withdrawal', () => {
     const withdrawal = revised.withdraw({
       ...withdrawInput(revised),
       applicant: { actorSubject: 'actor-new-owner', participantId: 'owner' },
-      currentOwnerSubject: 'actor-new-owner',
+      isCurrentOwner: true,
     });
     expect(withdrawal.revisions).toHaveLength(2);
     expect(withdrawal.approvals).toHaveLength(3);
     expect(withdrawal.approvals[1].reason).toBe('R1却下');
     expect(withdrawal.expenseIdsToRelease).toEqual(['expense-1', 'expense-2']);
-    expect(withdrawal.withdrawal?.applicant.actorSubject).toBe(
-      'actor-new-owner',
-    );
+    expect(withdrawal.withdrawal).toMatchObject({
+      applicant: { actorSubject: 'actor-new-owner', participantId: 'owner' },
+      wasCurrentOwner: true,
+    });
     expect(withdrawal.snapshot.applicant.actorSubject).toBe('actor-b');
     expect(withdrawal.originalApplicant.actorSubject).toBe('actor-a');
   });
@@ -389,21 +397,56 @@ describe('SCR-POST2: whole-case withdrawal', () => {
         .map((a) => a.reason),
     ).toEqual(['金額の訂正', 'R2却下']);
   });
-  it('copies actual requester and UTC instant without storing mutable owner facts', () => {
+  it('copies actual requester, owner fact at that time and UTC instant', () => {
     const root = initial();
     const input = withdrawInput(root);
     input.withdrawnAt = new Date('2026-10-01T10:00:00+09:00');
     const withdrawn = root.withdraw(input);
     input.applicant.actorSubject = 'changed';
     input.applicant.participantId = 'changed';
-    input.currentOwnerSubject = 'changed';
+    input.isCurrentOwner = true;
     input.withdrawnAt.setUTCFullYear(2030);
     input.reason = 'changed';
     expect(withdrawn.withdrawal).toMatchObject({
       applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      wasCurrentOwner: false,
       withdrawnAt: '2026-10-01T01:00:00.000Z',
-      reason: '  継続不要  ',
+      reason: '継続不要',
     });
+  });
+  it.each([
+    { applicant: actorA().applicant, isCurrentOwner: false },
+    { applicant: actorA().applicant, isCurrentOwner: true },
+    {
+      applicant: { actorSubject: 'actor-new-owner', participantId: 'owner' },
+      isCurrentOwner: true,
+    },
+  ])(
+    'replays the same withdrawal from its record alone: %j',
+    ({ applicant, isCurrentOwner }) => {
+      const root = rejected();
+      const withdrawn = root.withdraw({
+        ...withdrawInput(root),
+        applicant,
+        isCurrentOwner,
+      });
+      const record = withdrawn.withdrawal!;
+      expect(record.wasCurrentOwner).toBe(isCurrentOwner);
+      const replayed = root.withdraw({
+        expectedVersion: root.version,
+        snapshotId: record.snapshotId,
+        applicant: record.applicant,
+        isCurrentOwner: record.wasCurrentOwner,
+        reason: record.reason,
+        withdrawnAt: new Date(record.withdrawnAt),
+      });
+      expect(replayed).toEqual(withdrawn);
+    },
+  );
+  it.each(validReasons)('records withdrawal reason %j as it is', (reason) => {
+    const root = rejected();
+    const withdrawn = root.withdraw({ ...withdrawInput(root), reason });
+    expect(withdrawn.withdrawal?.reason).toBe(reason);
   });
   it('can compute competing decisions but does not claim a successful persistence commit', () => {
     const root = rejected();
@@ -510,7 +553,7 @@ describe('SCR-FAIL1: guards without partial changes', () => {
           root.resubmit({
             ...resubmitInput(),
             applicant,
-            currentOwnerSubject: 'actor-current-owner',
+            isCurrentOwner: false,
           }),
         'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
       );
@@ -532,7 +575,7 @@ describe('SCR-FAIL1: guards without partial changes', () => {
         root.resubmit({
           ...resubmitInput(),
           applicant: { actorSubject: 'different', participantId: 'a' },
-          currentOwnerSubject: 'actor-owner',
+          isCurrentOwner: false,
         }),
       'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
     );
@@ -657,13 +700,13 @@ describe('SCR-FAIL1: guards without partial changes', () => {
       'INSTRUCTION_ID_REUSED',
     );
   });
-  it.each(['', ' \n\t'])(
-    'rejects empty withdrawal reason %j without consuming state',
+  it.each(invalidReasons)(
+    'rejects invalid withdrawal reason %j without consuming state',
     (reason) => {
       const root = rejected();
       expectViolation(
         () => root.withdraw({ ...withdrawInput(root), reason }),
-        'WITHDRAWAL_REASON_EMPTY',
+        'WITHDRAWAL_REASON_INVALID',
       );
       expect(root.resubmit(resubmitInput()).status).toBe('AwaitingApproval');
     },
@@ -677,9 +720,8 @@ describe('SCR-FAIL1: guards without partial changes', () => {
       applicant: { actorSubject: 'actor-a', participantId: ' ' },
       code: 'PARTICIPANT_ID_EMPTY',
     },
-    { currentOwnerSubject: ' ', code: 'CURRENT_OWNER_SUBJECT_EMPTY' },
   ])(
-    'requires nonempty trusted actor/owner references: $code',
+    'requires nonempty trusted actor references: $code',
     ({ code, ...override }) => {
       const root = rejected();
       expectViolation(
@@ -689,6 +731,24 @@ describe('SCR-FAIL1: guards without partial changes', () => {
       expectViolation(
         () => root.withdraw({ ...withdrawInput(root), ...override }),
         code,
+      );
+    },
+  );
+  it.each(['true', 1, null, undefined, 'actor-a'])(
+    'rejects non-boolean owner fact %j even from the original applicant',
+    (value) => {
+      const root = rejected();
+      const resubmit = { ...resubmitInput(), ...actorA() };
+      const withdraw = withdrawInput(root);
+      Reflect.set(resubmit, 'isCurrentOwner', value);
+      Reflect.set(withdraw, 'isCurrentOwner', value);
+      expectViolation(
+        () => root.resubmit(resubmit),
+        'CURRENT_OWNER_FACT_INVALID',
+      );
+      expectViolation(
+        () => root.withdraw(withdraw),
+        'CURRENT_OWNER_FACT_INVALID',
       );
     },
   );
