@@ -23,7 +23,7 @@ export type PreSettlementOptions = {
   readonly canCancel: boolean;
 };
 
-/** 精算前の取消。手入力の支出で、まだ精算の対象でないことはApplicationが保証する。 */
+/** 精算前の取消。手入力の支出であることはApplicationが保証する。 */
 export type CancelExpenseBeforeSettlement = {
   /** 操作者が見ていた支出の版。 */
   readonly expectedVersion: number;

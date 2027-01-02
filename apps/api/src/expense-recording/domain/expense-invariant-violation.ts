@@ -1,4 +1,4 @@
-/** 支出の生成・訂正・取消・Bundle配賦変更を拒否する、公開Errorへ直結しない内部業務コード。 */
+/** 支出の生成・訂正・取消・精算・Bundle配賦変更を拒否する、公開Errorへ直結しない内部業務コード。 */
 export type ExpenseInvariantViolationCode =
   | 'IDENTIFIER_EMPTY'
   | 'GROUP_ID_INVALID'
@@ -23,6 +23,11 @@ export type ExpenseInvariantViolationCode =
   | 'CORRECTION_LIMIT_REACHED'
   | 'CORRECTION_UNCHANGED'
   | 'REVISION_REASON_INVALID'
+  | 'EXPENSE_IN_SETTLEMENT'
+  | 'EXPENSE_SETTLED'
+  | 'EXPENSE_NOT_SETTLEABLE'
+  | 'EXPENSE_NOT_IN_SETTLEMENT'
+  | 'SETTLEMENT_START_LIMIT_REACHED'
   | 'BUNDLE_FACT_INVALID'
   | 'BUNDLE_FACT_MISMATCH'
   | 'RECEIPT_VERSION_CONFLICT'

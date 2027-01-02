@@ -34,6 +34,13 @@ import {
   type PreSettlementOptions,
   type PreSettlementRevisionActor,
 } from './pre-settlement-expense-revision.js';
+import {
+  MAX_SETTLEMENT_STARTS,
+  type ExpenseSettlementEvent,
+  type ExpenseSettlementState,
+  type ResolveExpenseSettlement,
+  type StartExpenseSettlement,
+} from './expense-settlement-event.js';
 import type {
   ChangeReceiptBundleSplit,
   ReceiptBundleSplitChange,
@@ -124,6 +131,17 @@ const requirePreSettlement = (
     );
 };
 
+const requireSettlement = (
+  condition: boolean,
+  code: ExpenseInvariantViolationCode,
+): void => {
+  if (!condition)
+    throw new ExpenseInvariantViolation(
+      code,
+      'Expense settlement invariant violated',
+    );
+};
+
 const requireBundleChange = (
   condition: boolean,
   code: ExpenseInvariantViolationCode,
@@ -141,7 +159,7 @@ export class GroupExpense {
     private readonly state: GroupExpenseSnapshot,
     /** 登録時点の全事実。金額訂正・Bundle配賦変更・Item移動後も維持する。 */
     readonly initialSnapshot: GroupExpenseSnapshot = state,
-    /** 初回1、精算前の訂正・取消、金額／Adjustment訂正・実配賦変更・Item移動反映ごと+1。保存CASは別責務。 */
+    /** 初回1、精算前の訂正・取消、精算の出来事、金額／Adjustment訂正・実配賦変更・Item移動反映ごと+1。保存CASは別責務。 */
     readonly version: number = 1,
     /** 金額だけの順序付き訂正履歴。旧値・変更者・時刻・理由を保持する。 */
     readonly corrections: readonly ExpenseAmountCorrection[] = Object.freeze(
@@ -167,6 +185,10 @@ export class GroupExpense {
     readonly preSettlementRevisions: readonly PreSettlementExpenseRevision[] = Object.freeze(
       [],
     ),
+    /** 精算の対象になった・外れた・終わった履歴。版の昇順で、訂正・取消と版の番号を共有する。 */
+    readonly settlementEvents: readonly ExpenseSettlementEvent[] = Object.freeze(
+      [],
+    ),
   ) {
     Object.freeze(this);
   }
@@ -190,8 +212,153 @@ export class GroupExpense {
   }
 
   /**
+   * 支出がいま精算とどう関わっているかを返す。
+   * @returns 未精算、またはどの精算かを持つ精算中・精算済み。
+   */
+  get settlement(): ExpenseSettlementState {
+    const last = this.settlementEvents.at(-1);
+    return Object.freeze(
+      last === undefined || last.kind === 'Released'
+        ? { status: 'Unsettled' }
+        : {
+            status: last.kind === 'Started' ? 'InSettlement' : 'Settled',
+            caseId: last.caseId,
+          },
+    );
+  }
+
+  /**
+   * 支出を新しい精算の対象にできるかを、操作と同じ条件で返す。何も変えない。
+   * @returns 版・Case ID・時刻を除く条件をすべて満たせば`true`。
+   */
+  get canBeSettled(): boolean {
+    return this.settlementRefusal() === null;
+  }
+
+  /**
+   * 未精算の支出を精算の対象にする。外れるか終わるまで、内容を変えられない。
+   * @param input 在籍、精算の側の条件、手入力の支出であることの確認と、保存の競合の裁定はApplicationが担う。
+   * @returns 版を1つ進め、`Started`の出来事を足した新しいRoot。元のRootは変えない。
+   * @throws ExpenseInvariantViolation 版、状態・上限、Case ID・時刻の順に確かめ、最初の違反で拒否する。
+   */
+  startSettlement(input: StartExpenseSettlement): GroupExpense {
+    this.requireSettleable(input);
+    return this.appendSettlementEvent('Started', input);
+  }
+
+  /**
+   * 申請と同時に精算が終わる支出を、精算済みにする。対象になった出来事は残さない。
+   * @param input 前提と条件は`startSettlement`と同じ。
+   * @returns 版を1つ進め、`Completed`の出来事だけを足した新しいRoot。元のRootは変えない。
+   * @throws ExpenseInvariantViolation `startSettlement`と同じ。
+   */
+  settleAtOnce(input: StartExpenseSettlement): GroupExpense {
+    this.requireSettleable(input);
+    return this.appendSettlementEvent('Completed', input);
+  }
+
+  /**
+   * 精算中の支出を対象から外し、ふつうの未精算へ戻す。
+   * @param input 精算中はほかの操作で変わらないので、版ではなくCase IDの一致だけを確かめる。
+   * @returns 版を1つ進め、`Released`の出来事を足した新しいRoot。元のRootは変えない。
+   * @throws ExpenseInvariantViolation その精算の精算中でない、または時刻が不正。
+   */
+  releaseFromSettlement(input: ResolveExpenseSettlement): GroupExpense {
+    this.requireInSettlementOf(input);
+    return this.appendSettlementEvent('Released', input);
+  }
+
+  /**
+   * 精算中の支出を精算済みにする。以後の変更をすべて拒否する。
+   * @param input 条件は`releaseFromSettlement`と同じ。
+   * @returns 版を1つ進め、`Completed`の出来事を足した新しいRoot。元のRootは変えない。
+   * @throws ExpenseInvariantViolation `releaseFromSettlement`と同じ。
+   */
+  completeSettlement(input: ResolveExpenseSettlement): GroupExpense {
+    this.requireInSettlementOf(input);
+    return this.appendSettlementEvent('Completed', input);
+  }
+
+  /** 精算の対象にできない最初の理由。できれば`null`。 */
+  private settlementRefusal(): ExpenseInvariantViolationCode | null {
+    if (this.status === 'Cancelled') return 'EXPENSE_CANCELLED';
+    const fixed = this.settlementFixCode();
+    if (fixed !== null) return fixed;
+    if (!this.hasNoOtherHistory()) return 'EXPENSE_NOT_SETTLEABLE';
+    // 申請と同時に終わった支出は未精算へ戻らないので、対象になった回数は`Started`の数になる。
+    const starts = this.settlementEvents.filter((e) => e.kind === 'Started');
+    return starts.length < MAX_SETTLEMENT_STARTS
+      ? null
+      : 'SETTLEMENT_START_LIMIT_REACHED';
+  }
+
+  /** 精算のために内容を変えられない理由。未精算なら`null`。 */
+  private settlementFixCode(): ExpenseInvariantViolationCode | null {
+    switch (this.settlement.status) {
+      case 'Unsettled':
+        return null;
+      case 'InSettlement':
+        return 'EXPENSE_IN_SETTLEMENT';
+      case 'Settled':
+        return 'EXPENSE_SETTLED';
+    }
+  }
+
+  private requireSettleable({ expectedVersion }: StartExpenseSettlement): void {
+    requireSettlement(
+      expectedVersion === this.version,
+      'EXPENSE_VERSION_CONFLICT',
+    );
+    const refusal = this.settlementRefusal();
+    if (refusal !== null) requireSettlement(false, refusal);
+  }
+
+  private requireInSettlementOf({ caseId }: ResolveExpenseSettlement): void {
+    const { settlement } = this;
+    requireSettlement(
+      settlement.status === 'InSettlement' && settlement.caseId === caseId,
+      'EXPENSE_NOT_IN_SETTLEMENT',
+    );
+  }
+
+  private appendSettlementEvent(
+    kind: ExpenseSettlementEvent['kind'],
+    { caseId, at }: ResolveExpenseSettlement,
+  ): GroupExpense {
+    requireSettlement(
+      typeof caseId === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+          caseId,
+        ),
+      'CASE_REFERENCE_INVALID',
+    );
+    requireSettlement(
+      at instanceof Date && Number.isFinite(at.getTime()),
+      'UTC_INSTANT_INVALID',
+    );
+    const event: ExpenseSettlementEvent = Object.freeze({
+      kind,
+      version: this.version + 1,
+      at: at.toISOString(),
+      caseId,
+    });
+    return new GroupExpense(
+      this.state,
+      this.initialSnapshot,
+      this.version + 1,
+      this.corrections,
+      this.bundleSplitChanges,
+      this.bundleItemMovements,
+      this.receiptItemAmountCorrections,
+      this.receiptAdjustmentAmountCorrections,
+      this.preSettlementRevisions,
+      Object.freeze([...this.settlementEvents, event]),
+    );
+  }
+
+  /**
    * 精算前の手入力支出の全項目を直す。登録時の参加者は変えず、負担額を計算し直す。
-   * @param input 在籍・精算前・手入力の支出であることの確認と、保存の競合の裁定はApplicationが担う。
+   * @param input 在籍・手入力の支出であることの確認と、保存の競合の裁定はApplicationが担う。
    * @returns 版を1つ進め、訂正の記録を足した新しいRoot。元のRootは変えない。
    * @throws ExpenseInvariantViolation 資格、版、状態・上限、理由・時刻、内容の順に確かめ、最初の違反で拒否する。
    */
@@ -254,7 +421,7 @@ export class GroupExpense {
   /**
    * 操作者が精算前の訂正・取消をできるかを、操作と同じ条件で返す。何も変えない。
    * @param actor 本人性を確立済みの操作者と、同じ判断点で現在のOwnerか。
-   * @returns できる操作。Groupの状態と精算前であることの確認は、Applicationが担う。
+   * @returns できる操作。Groupの状態の確認は、Applicationが担う。
    */
   preSettlementOptionsFor(
     actor: Pick<PreSettlementRevisionActor, 'subject' | 'isCurrentOwner'>,
@@ -262,6 +429,7 @@ export class GroupExpense {
     const canCancel =
       this.isRevisableBy(actor) &&
       this.status !== 'Cancelled' &&
+      this.settlementFixCode() === null &&
       this.hasNoOtherHistory();
     return Object.freeze({
       canCorrect: canCancel && this.isBelowCorrectionLimit(),
@@ -280,7 +448,7 @@ export class GroupExpense {
     return this.preSettlementRevisions.length < MAX_PRE_SETTLEMENT_CORRECTIONS;
   }
 
-  /** 却下後・解放後とReceipt由来の支出の扱いは未決なので、その履歴があれば受け付けない。 */
+  /** 却下後の金額訂正とReceipt由来の変更は、ほかの操作と混ざる場合の扱いが未決なので受け付けない。 */
   private hasNoOtherHistory(): boolean {
     return [
       this.corrections,
@@ -305,6 +473,8 @@ export class GroupExpense {
       'EXPENSE_VERSION_CONFLICT',
     );
     requirePreSettlement(this.status !== 'Cancelled', 'EXPENSE_CANCELLED');
+    const fixed = this.settlementFixCode();
+    if (fixed !== null) requirePreSettlement(false, fixed);
     requirePreSettlement(this.hasNoOtherHistory(), 'EXPENSE_NOT_CORRECTABLE');
   }
 
@@ -355,13 +525,15 @@ export class GroupExpense {
       this.receiptItemAmountCorrections,
       this.receiptAdjustmentAmountCorrections,
       Object.freeze([...this.preSettlementRevisions, record]),
+      this.settlementEvents,
     );
   }
 
   /** Receipt由来の操作は、手入力専用の履歴を引き継がない。落とす前に拒否する。 */
-  private requireNoPreSettlementRevision(): void {
+  private requireNoManualExpenseHistory(): void {
     requireBundleChange(
-      this.preSettlementRevisions.length === 0,
+      this.preSettlementRevisions.length === 0 &&
+        this.settlementEvents.length === 0,
       'EXPENSE_NOT_CORRECTABLE',
     );
   }
@@ -384,6 +556,11 @@ export class GroupExpense {
         );
     };
     requireCorrection(this.status !== 'Cancelled', 'EXPENSE_CANCELLED');
+    // 却下された精算の対象も精算中のままなので、同じ精算での訂正を決めるまで受け付けない。
+    requireCorrection(
+      this.settlementEvents.length === 0,
+      'EXPENSE_NOT_CORRECTABLE',
+    );
     requireCorrection(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,
@@ -484,7 +661,7 @@ export class GroupExpense {
    * @throws ExpenseInvariantViolation 版、Source facts、Actor、日時、固定集合または配賦が不正な場合。
    */
   changeBundleSplit(input: ChangeReceiptBundleSplit): GroupExpense {
-    this.requireNoPreSettlementRevision();
+    this.requireNoManualExpenseHistory();
     requireBundleChange(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,
@@ -571,7 +748,7 @@ export class GroupExpense {
   reflectBundleItemMovement(
     input: ReflectReceiptBundleItemMovement,
   ): GroupExpense {
-    this.requireNoPreSettlementRevision();
+    this.requireNoManualExpenseHistory();
     requireBundleChange(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,
@@ -685,7 +862,7 @@ export class GroupExpense {
       | ReflectReceiptItemAmountCorrection
       | ReflectReceiptAdjustmentAmountCorrection,
   ): GroupExpense {
-    this.requireNoPreSettlementRevision();
+    this.requireNoManualExpenseHistory();
     requireBundleChange(
       Number.isSafeInteger(input.expectedExpenseVersion) &&
         input.expectedExpenseVersion === this.version,

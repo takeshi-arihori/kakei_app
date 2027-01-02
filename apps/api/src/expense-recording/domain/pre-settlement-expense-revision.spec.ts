@@ -654,7 +654,7 @@ describe('PR-INV-2: 既存の操作との関係', () => {
     'receiptItemAmountCorrections',
     'receiptAdjustmentAmountCorrections',
   ] as const)(
-    'Receipt由来の変更の履歴%sがある支出は、精算前の操作を拒否する',
+    'Receipt由来の変更の履歴%sがある支出は、精算前の操作と精算の対象にすることを拒否する',
     (history) => {
       const expense = changedByReceipt()[history];
       expect(expense[history]).toHaveLength(1);
@@ -663,6 +663,17 @@ describe('PR-INV-2: 既存の操作との関係', () => {
         { expectedVersion: 2 },
         'EXPENSE_NOT_CORRECTABLE',
       );
+      const settlement = {
+        expectedVersion: 2,
+        caseId: '00000000-0000-0000-0000-000000000002',
+        at: new Date('2026-10-03T00:00:00Z'),
+      };
+      expect(expense.canBeSettled).toBe(false);
+      for (const operation of [
+        () => expense.startSettlement(settlement),
+        () => expense.settleAtOnce(settlement),
+      ])
+        expectRejected(operation, 'EXPENSE_NOT_SETTLEABLE');
     },
   );
 
