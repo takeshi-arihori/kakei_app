@@ -122,6 +122,9 @@ const initialCase = (): SettlementCase => {
       {
         expenseId: s.id.value,
         groupId: s.groupId,
+        occurredOn: s.occurredOn.value,
+        description: null,
+        version: 1,
         amount: BigInt(s.total.amount),
         payerParticipantId: s.payerParticipantId,
         allocations: s.allocations.map((a) => ({
@@ -159,7 +162,7 @@ const withdrawnCase = (): SettlementCase => {
     expectedVersion: root.version,
     snapshotId: root.snapshot.snapshotId,
     applicant: root.originalApplicant,
-    currentOwnerSubject: 'owner',
+    isCurrentOwner: false,
     reason: 'withdraw',
     withdrawnAt: time(),
   });
@@ -177,7 +180,7 @@ const cancelledCase = (): SettlementCase => {
     snapshotId: active.snapshot.snapshotId,
     cancellationId: uuid(30),
     applicant: active.originalApplicant,
-    currentOwnerSubject: 'owner',
+    isCurrentOwner: false,
     reason: 'cancel',
     requestedAt: time(),
   });

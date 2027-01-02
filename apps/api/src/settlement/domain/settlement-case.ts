@@ -15,6 +15,7 @@ import {
   type DecideSettlementReceipt,
   type ReturnSettlementPayment,
 } from './entities/payment-attempt.js';
+import { isSettlementText } from './settlement-text.js';
 import { SettlementSnapshotContent } from './value-objects/settlement-snapshot-content.js';
 
 declare const caseIdBrand: unique symbol;
@@ -141,16 +142,16 @@ export type DecideSettlementApproval = {
 
 /** 理由付き却下だけの内部入力。 */
 export type RejectSettlementApproval = DecideSettlementApproval & {
-  /** 空白だけを拒否し、元の理由を履歴に保持する。 */
+  /** 1〜200文字で、支出の「内容」と同じ文字の条件を満たす理由。直さずに履歴へ残す。 */
   readonly reason: string;
 };
 
-/** 再申請・取り下げの内部資格事実。具体認可PortやClient role proofではない。 */
+/** 再申請・取り下げ・取消要求の内部資格事実。具体認可PortやClient role proofではない。 */
 export type SettlementCaseActor = {
   /** Applicationが本人へ束縛して解決した操作Participantと安定主体参照。 */
   readonly applicant: SettlementApplicant;
-  /** 同一Group・同一判断点で取得する現在Ownerの主体参照。正しさはSource PRE。 */
-  readonly currentOwnerSubject: string;
+  /** 操作者が、同一Group・同一判断点で現在のOwnerか。正しさは取得元の前提で、Clientの申告を渡さない。 */
+  readonly isCurrentOwner: boolean;
 };
 
 /** 訂正済みSourceから同じ対象集合を再申請する内部入力。 */
@@ -168,7 +169,7 @@ export type WithdrawSettlementCase = SettlementCaseActor & {
   readonly expectedVersion: number;
   /** 取り下げ時点の現在Revision参照。 */
   readonly snapshotId: string;
-  /** 元の理由を履歴へ保持し、空白だけを拒否する。 */
+  /** 1〜200文字で、支出の「内容」と同じ文字の条件を満たす理由。直さずに履歴へ残す。 */
   readonly reason: string;
   /** 信頼するCaller時刻をUTCへコピーして記録する。 */
   readonly withdrawnAt: Date;
@@ -178,13 +179,24 @@ export type WithdrawSettlementCase = SettlementCaseActor & {
 export type SettlementWithdrawal = {
   /** 取り下げ時の最新Revision。不成立な内容を承認済みに変更しない。 */
   readonly snapshotId: SnapshotRevisionId;
-  /** 実際の操作本人。現在Owner factをこの記録で証明しない。 */
+  /** 実際の操作本人。 */
   readonly applicant: SettlementApplicant;
+  /** 操作した時点でOwnerだったか。Ownerが替わった後も、当時の資格を記録から確かめるために残す。 */
+  readonly wasCurrentOwner: boolean;
   /** 取り下げ理由を元の内容で保持する。Logへ出さない。 */
   readonly reason: string;
   /** Caller DateからコピーしたUTC時刻。 */
   readonly withdrawnAt: string;
 };
+
+// 却下と取り下げの理由の最大文字数（Owner承認 2027-01-02）。
+const MAX_REASON_CODE_POINTS = 200;
+
+const requireReason = (
+  reason: string,
+  code: 'REJECTION_REASON_INVALID' | 'WITHDRAWAL_REASON_INVALID',
+): void =>
+  requireCondition(isSettlementText(reason, MAX_REASON_CODE_POINTS), code);
 
 const noInstructions: readonly SnapshotPaymentInstruction[] = Object.freeze([]);
 const noExpenseIds: readonly string[] = Object.freeze([]);
@@ -325,13 +337,13 @@ export class SettlementCase {
 
   /**
    * 理由付き却下を追記してRejectedにし、指示を有効化しない。
-   * @param input 現在版・Revisionと本人Participant、空でない却下理由。
+   * @param input 現在版・Revisionと本人Participant、却下理由。
    * @returns 既存承認と却下を保持する新しいCase。元Rootは不変。
    * @throws SettlementCaseInvariantViolation 状態・版・Revision・本人・再判断・理由・時刻が無効な場合。
    */
   reject(input: RejectSettlementApproval): SettlementCase {
     this.requireDecision(input);
-    requireCondition(nonempty(input.reason), 'REJECTION_REASON_EMPTY');
+    requireReason(input.reason, 'REJECTION_REASON_INVALID');
     return this.record(input, 'Rejected', input.reason);
   }
 
@@ -411,7 +423,7 @@ export class SettlementCase {
     );
     this.requireCurrentRevision(input.expectedVersion, input.snapshotId);
     this.requireCaseActor(input);
-    requireCondition(nonempty(input.reason), 'WITHDRAWAL_REASON_EMPTY');
+    requireReason(input.reason, 'WITHDRAWAL_REASON_INVALID');
     const withdrawnAt = copyUtc(input.withdrawnAt);
     const withdrawal = Object.freeze({
       snapshotId: this.snapshot.snapshotId,
@@ -419,6 +431,7 @@ export class SettlementCase {
         actorSubject: input.applicant.actorSubject,
         participantId: input.applicant.participantId,
       }),
+      wasCurrentOwner: input.isCurrentOwner,
       reason: input.reason,
       withdrawnAt,
     });
@@ -798,12 +811,12 @@ export class SettlementCase {
       'PARTICIPANT_ID_EMPTY',
     );
     requireCondition(
-      nonempty(input.currentOwnerSubject),
-      'CURRENT_OWNER_SUBJECT_EMPTY',
+      typeof input.isCurrentOwner === 'boolean',
+      'CURRENT_OWNER_FACT_INVALID',
     );
     requireCondition(
       input.applicant.actorSubject === this.originalApplicant.actorSubject ||
-        input.applicant.actorSubject === input.currentOwnerSubject,
+        input.isCurrentOwner,
       'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
     );
   }

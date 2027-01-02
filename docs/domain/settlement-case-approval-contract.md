@@ -6,7 +6,7 @@
 
 `SettlementCase`はCase ID、初回対象Expense ID集合、元申請者の安定Actor subjectとParticipant、不変な初回Revision、別に追記するApprovalを所有し、全員承認のInvariantを判断する。各成功操作は同じCase IDの新Rootを返し、元Root・Revision・記録済み判断を変更しない。Rootを保存・復元するRepositoryやApplicationはまだ追加しない。
 
-Revisionは独立した可変Rootではなく、freezeした内部内容Record。初回ordinal=1、previousSnapshotId=null、Case／Snapshot ID、実申請者、UTC申請時刻、[算術Content](settlement-snapshot-content-contract.md)、識別済み指示候補を固定する。Caseの現在Revision状態は同じSnapshot IDの判断履歴から導出し、内容Recordを書き換えない。登録Actor、購入日、表示名など追加保存／画面factsの取得契約、全Revision履歴と再申請・取り下げは[Task162の契約](settlement-case-revision-contract.md)で追加する。このRecordを実Snapshot保存／公開DTOの完成と扱わない。
+Revisionは独立した可変Rootではなく、freezeした内部内容Record。初回ordinal=1、previousSnapshotId=null、Case／Snapshot ID、実申請者、UTC申請時刻、[算術Content](settlement-snapshot-content-contract.md)、識別済み指示候補を固定する。Caseの現在Revision状態は同じSnapshot IDの判断履歴から導出し、内容Recordを書き換えない。全Revision履歴と再申請・取り下げは[Task162の契約](settlement-case-revision-contract.md)で追加する。このRecordを実Snapshot保存／公開DTOの完成と扱わない。
 
 候補の額・相手・canonical順は既存[最少計算](settlement-calculation-contract.md)から再利用する。Callerが同順に渡す指示IDを固定し、全員承認時に同じID／金額／相手の指示全件を有効にする。個別Instruction／Attemptの状態更新・支払報告・受取確認・差し戻し・完了Archive・取消は別Task。現在は支払実行Portやアプリ内送金を提供しない。
 
@@ -37,19 +37,19 @@ Contractの業務条件はcurrent-modelのConfirmed、Root ownershipはADR #152�
 | CASE_NOT_AWAITING_APPROVAL | Rejected／PaymentActive／Archived／Withdrawnに対する追加判断 |
 | CASE_VERSION_CONFLICT / SNAPSHOT_MISMATCH | 読取Case版が不一致または安全整数以外、現在Snapshot参照が不一致 |
 | PARTICIPANT_NOT_REQUIRED / APPROVAL_ALREADY_RECORDED | 固定集合外の判断、同Participantの二重／反転判断 |
-| REJECTION_REASON_EMPTY | 空／空白だけ／文字列以外の却下理由 |
+| REJECTION_REASON_INVALID | 却下理由が、code pointで1〜200文字でない、または前後の空白、制御文字、行・段落区切り、対になっていないサロゲートを含む |
 
 UUIDは[ADR #55](../adr/snapshot-revision-security-and-retention.md)のcanonical参照へ整合させ種類別Brandで区別する。Random生成／グローバル新規性はこの文字列検査で証明しない。Actor subjectは認証Tokenではなく内部安定参照。Participantを脱退・再参加で置換せず、本人への束縛はApplicationが判断する。Domainへ生Clientのsubject／Participantを渡してはならない。
 
 versionは初回1、成功判断ごと+1。同Participantは1回しか判断できないため、本初回Scopeの版数は固定必要承認者数に比例する。安全整数は技術表現であり業務上限を追加しない。expectedVersionはローカルGuardであり、2つのRootを同じ版から生成できても保存の先着を決定しない。DBのCASと原子的commitが不可欠となる。Domainでは同じ判断の再投入を拒否し、Applicationのoperationキー／成功結果再送と競合／再試行契約はInventory G1/G2の後続設計とする。
 
-TimestampはCallerからvalid Dateを受け取りUTC ISOへコピーする。DomainはDate.now／乱数／I/Oを使わず、業務上の新しい時刻順制約は加えない。却下理由は非空だけを検証し、前後空白も元の記録として保持する。理由文字数やClient Date形式の公開制約をここで採用しない。
+TimestampはCallerからvalid Dateを受け取りUTC ISOへコピーする。DomainはDate.now／乱数／I/Oを使わず、業務上の新しい時刻順制約は加えない。却下理由は1〜200文字で、文字の条件は支出の「内容」と同じ（[Owner承認（2027-01-02）の判断5](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297462906)、[#452](https://github.com/takeshi-arihori/kakei_app/issues/452)）。値を直さず、条件に合わなければ拒否する。前後の空白の除去は送信側が担う。Client Date形式の公開制約をここで採用しない。
 
 ## 後続Gate・文書・Rollback
 
 [Settlement Inventory](../product/mvp-web-settlement-payment-inventory.md)にある公開認可・具体Port／lock／冪等結果／予約保存・保護Record種別／Migration／Key／Audit／本番Auth・Read契約は未完了。Current OwnerやLeft Participantのアクセス範囲、Source facts取得と原子性、競合時部分反映なしはApplication／各Owner Adapterで実検証を要する。再申請／Withdrawの純Domain部分はTask162で追加する。Rejected元Expense訂正・実Application接続、Attempt／全受取完了Archiveの純DomainはTask164で追加し、取消の純Domainは[Task166](settlement-cancellation-contract.md)で追加する。本ScopeのRejected／PaymentActiveを全Lifecycleの終端と扱わない。再申請とWithdrawnの契約・全履歴保持は[追加契約](settlement-case-revision-contract.md)を参照する。
 
-Domain plaintext値をDB／Log／Auditへ直接保存してはならない。ADR #55のContext別保護とRetentionを維持し、既存snapshot-revision kindへCase可変状態や別Recordを押し込まない。SourceOwner／購入日等の追加factsを含む保存契約は別途設計する。既存solverの指数探索とhistorical unionについて公開接続前の入力規模・CPU／timeout／制限方針を引き継ぐ。6人fixtureはProduct上限ではない。
+Domain plaintext値をDB／Log／Auditへ直接保存してはならない。ADR #55のContext別保護とRetentionを維持し、既存snapshot-revision kindへCase可変状態や別Recordを押し込まない。支出の発生日・内容・版と却下理由を含む保存契約は別途設計する。既存solverの指数探索とhistorical unionについて公開接続前の入力規模・CPU／timeout／制限方針を引き継ぐ。6人fixtureはProduct上限ではない。
 
 新しい[初回承認図](../diagrams/settlement-initial-approval.mermaid.md)はConfirmedな初回遷移だけを可視化する。現行モデル／ADR本文／既存ContextmapのRule・境界、公開Schema／Migration／UI／Runbookは変更しない。データ移行なし、未接続CodeのrevertでRollbackできる。数値Coverage、実認可／保存／障害注入は純Domain Test成功から主張しない。
 

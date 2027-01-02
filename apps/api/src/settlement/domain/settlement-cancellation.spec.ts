@@ -16,6 +16,9 @@ const initial = () =>
       {
         expenseId: 'expense-1',
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: 100n,
         payerParticipantId: 'a',
         allocations: [
@@ -40,7 +43,7 @@ const request = (root: SettlementCase, cancellationId = uuid(100)) => ({
   snapshotId: root.snapshot.snapshotId,
   cancellationId,
   applicant: { actorSubject: 'actor-a', participantId: 'a' },
-  currentOwnerSubject: 'owner',
+  isCurrentOwner: false,
   reason: '  取消希望  ',
   requestedAt: now(),
 });
@@ -103,6 +106,9 @@ const three = () => {
       {
         expenseId: 'e1',
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: 100n,
         payerParticipantId: 'a',
         allocations: [
@@ -114,6 +120,9 @@ const three = () => {
       {
         expenseId: 'e2',
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: 20n,
         payerParticipantId: 'c',
         allocations: [
@@ -239,6 +248,7 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
       next = root.requestCancellation({
         ...request(root),
         applicant: { actorSubject: 'owner', participantId: 'owner-id' },
+        isCurrentOwner: true,
       });
     expect(next.latestCancellation?.applicant.participantId).toBe('owner-id');
     expect(next.originalApplicant).toEqual(root.originalApplicant);
@@ -252,7 +262,7 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
       next = root.requestCancellation({
         ...request(root),
         applicant: { actorSubject: 'actor-a', participantId: 'a-rejoined' },
-        currentOwnerSubject: 'new-owner',
+        isCurrentOwner: false,
       });
     expect(next.latestCancellation?.decisions).toEqual([]);
     fail(
@@ -272,10 +282,21 @@ describe('SC-INV1/POST1/POST2: explicit cancellation decisions', () => {
           root.requestCancellation({
             ...request(root),
             applicant: { actorSubject, participantId: 'a' },
-            currentOwnerSubject: 'new-owner',
+            isCurrentOwner: false,
           }),
         'ACTOR_NOT_CASE_APPLICANT_OR_OWNER',
       );
+    },
+  );
+  it.each(['true', 1, null, undefined])(
+    'rejects non-boolean owner fact %j even from the original applicant',
+    (value) => {
+      const root = active();
+      const input = request(root);
+      Reflect.set(input, 'isCurrentOwner', value);
+      fail(() => root.requestCancellation(input), 'CURRENT_OWNER_FACT_INVALID');
+      expect(root.status).toBe('PaymentActive');
+      expect(root.cancellations).toEqual([]);
     },
   );
 });
@@ -292,6 +313,9 @@ describe('SC-PRE2/FAIL1: attempt presence and terminal rules', () => {
         {
           expenseId: 'zero',
           groupId,
+          occurredOn: '2026-09-30',
+          description: null,
+          version: 1,
           amount: 100n,
           payerParticipantId: 'a',
           allocations: [
@@ -332,6 +356,9 @@ describe('SC-PRE2/FAIL1: attempt presence and terminal rules', () => {
         {
           expenseId: 'e1',
           groupId,
+          occurredOn: '2026-09-30',
+          description: null,
+          version: 1,
           amount: 300n,
           payerParticipantId: 'a',
           allocations: [
@@ -444,7 +471,11 @@ describe('SC-PRE2/FAIL1: attempt presence and terminal rules', () => {
         decidedAt: now(),
         reason: '確認',
       });
-    const w = a.withdraw({ ...request(a), withdrawnAt: now() });
+    const w = a.withdraw({
+      ...request(a),
+      reason: '不要',
+      withdrawnAt: now(),
+    });
     const paid = active().reportPayment(report(active()));
     const done = paid.confirmReceipt(receipt(paid));
     for (const root of [a, b, w, done])

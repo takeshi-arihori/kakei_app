@@ -24,7 +24,7 @@ Testは`apps/api/src/settlement/domain/settlement-cancellation.spec.ts`。既存
 
 ## 取消要求と本人判断
 
-`requestCancellation`は元申請者のstable subject、またはApplicationがSourceから取得した現在Ownerとの一致を照合する。要求者が必要承認者以外のOwnerでも要求できるが、必要本人の代わりに同意できない。Leftの旧Participant責務を残し、再参加の新IDへ差し替えない。ClientのOwner申告や任意Participantを信用する認可を実装したものではない。
+`requestCancellation`は元申請者のstable subject、または操作者が現在のOwnerであること（ApplicationがSourceから取得した真偽値`isCurrentOwner`）を確かめる。要求者が必要承認者以外のOwnerでも要求できるが、必要本人の代わりに同意できない。Leftの旧Participant責務を残し、再参加の新IDへ差し替えない。ClientのOwner申告や任意Participantを信用する認可を実装したものではない。
 
 理由は空／空白／文字列以外を拒否し、元の内容を保持する。要求は全体のみで部分対象入力を受けない。Returnedも含め`paymentAttempts`に1件でもあれば要求を拒否する。差し戻しでAttemptを消したり、支払済みCaseを取消可能にしない。
 

@@ -140,6 +140,9 @@ const initialCase = (e: GroupExpense, n = 10) => {
       {
         expenseId: s.id.value,
         groupId,
+        occurredOn: s.occurredOn.value,
+        description: null,
+        version: e.version,
         amount: BigInt(s.total.amount),
         payerParticipantId: s.payerParticipantId,
         allocations: s.allocations.map((a) => ({
@@ -318,13 +321,16 @@ describe('AJ1-3: Adjustment correction and complete financial effects', () => {
       currentSnapshotId: rej.snapshot.snapshotId,
       snapshotId: uuid(30),
       applicant: { actorSubject: 'uploader', participantId: 'payer' },
-      currentOwnerSubject: 'owner',
+      isCurrentOwner: false,
       submittedAt: at(),
       instructionIds: [uuid(31)],
       content: SettlementSnapshotContent.from(groupId, [
         {
           expenseId: es.id.value,
           groupId,
+          occurredOn: es.occurredOn.value,
+          description: null,
+          version: e.version,
           amount: BigInt(es.total.amount),
           payerParticipantId: es.payerParticipantId,
           allocations: es.allocations.map((a) => ({
