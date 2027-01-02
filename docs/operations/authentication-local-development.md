@@ -19,9 +19,9 @@ pnpm -C apps/api dev:auth
 pnpm -C apps/web dev
 ```
 
-例の接続値は説明用であり、自動DB作成・認証情報の配布ではない。`db:auth-dev:migrate`は明示操作として、Group Management Migration 0001〜0004・0010・0012・0013、認証Migration 5〜9・11・14、Expense Recording Migration 0015・0016を版の順に、既存のChecksum台帳で原子的に適用する。稼働leaseがあれば拒否し、DB作成/drop/resetをしない。
+例の接続値は説明用であり、自動DB作成・認証情報の配布ではない。`db:auth-dev:migrate`は明示操作として、Group Management Migration 0001〜0004・0010・0012・0013、認証Migration 5〜9・11・14、Expense Recording Migration 0015〜0017を版の順に、既存のChecksum台帳で原子的に適用する。稼働leaseがあれば拒否し、DB作成/drop/resetをしない。
 
-**#338より前に一度でも起動した開発DB（#314の構成を含む）は、Migrationの前に下の明示resetを行う。** Groupが1件でもあると0013が中断し、Runnerが未適用の版をまとめてrollbackするので、`db:auth-dev:migrate`は`AUTH_DEVELOPMENT_MIGRATION_FAILED`だけを出して失敗する（どの版も適用されない）。Groupがなくても、初期化済みの鍵状態で開発APIの起動が拒否される。0015まで適用済みの開発DBには、支出が残っていても0016を適用できる（#433）。ただし、一度でも起動したDBは、これまでどおり次の起動の前に下の明示resetが要る。この専用DBのGroup業務Dataは開発で作る使い捨てDataだけとし、実在の金融Dataを入れない。
+**#338より前に一度でも起動した開発DB（#314の構成を含む）は、Migrationの前に下の明示resetを行う。** Groupが1件でもあると0013が中断し、Runnerが未適用の版をまとめてrollbackするので、`db:auth-dev:migrate`は`AUTH_DEVELOPMENT_MIGRATION_FAILED`だけを出して失敗する（どの版も適用されない）。Groupがなくても、初期化済みの鍵状態で開発APIの起動が拒否される。0015まで適用済みの開発DBには、支出が残っていても0016を適用できる（#433）。0017は、訂正・取消した支出が1件でもあると中断し、同じく未適用の版をまとめてrollbackするので、先に下の明示resetを行う（#455）。登録だけの支出なら、残っていても適用できる。ただし、一度でも起動したDBは、これまでどおり次の起動の前に下の明示resetが要る。この専用DBのGroup業務Dataは開発で作る使い捨てDataだけとし、実在の金融Dataを入れない。
 
 Webは`next dev --hostname 127.0.0.1`で待受け、開発時だけ相対`/auth/*`を固定APIへ転送する。ClientはAPIの別Origin URLや独自Forwarded値を使わない。元のOriginを維持し、Session発行とAttempt削除の複数Set-Cookieを扱う。転送先への接続障害は詳細をLogへ出さずno-storeの503 Envelopeで返す。ProductionのWebから開発APIへ転送しない。Peerはproxy経由の接続Peerに集約され、Peer予算は開発利用全体で共有する。
 

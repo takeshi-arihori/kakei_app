@@ -58,8 +58,8 @@ export const groupManagementDevelopmentTables = Object.freeze([
 ] as const);
 
 /**
- * 起動時に空であることを確かめるExpense Recordingの業務表（Migration 0015。0016は表を
- * 増やさない）。Migrationへ業務表を加えたら、ここへも加える（Integration Testが一致を検査する）。
+ * 起動時に空であることを確かめるExpense Recordingの業務表（Migration 0015。0016と
+ * 0017は表を増やさない）。Migrationへ業務表を加えたら、ここへも加える（Integration Testが一致を検査する）。
  */
 export const expenseRecordingDevelopmentTables = Object.freeze([
   'expense_aggregate_record',

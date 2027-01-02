@@ -293,6 +293,10 @@ describe('PostgresExpenseRegistrationStore（#385）', () => {
         await groupInvitationRecipientIndexMigration(),
         await migration(15, 'expense-recording/0015_expense_recording_storage'),
         await migration(16, 'expense-recording/0016_expense_operation_records'),
+        await migration(
+          17,
+          'expense-recording/0017_expense_settlement_selectable',
+        ),
       ]);
     } finally {
       await setup.end();
@@ -469,6 +473,7 @@ describe('PostgresExpenseRegistrationStore（#385）', () => {
         nonce: Buffer;
         authentication_tag: Buffer;
         created_at: Date;
+        settlement_selectable: boolean;
       }
     >('SELECT * FROM expense_aggregate_record');
     const [row] = rows;
@@ -484,6 +489,7 @@ describe('PostgresExpenseRegistrationStore（#385）', () => {
       nonce: row.nonce,
       authenticationTag: row.authentication_tag,
       createdAt: row.created_at,
+      settlementSelectable: row.settlement_selectable,
     };
   };
 
@@ -494,9 +500,11 @@ describe('PostgresExpenseRegistrationStore（#385）', () => {
       const expenseId = await register();
 
       expect(await counts()).toEqual([1, 1]);
+      const record = await storedRecord();
+      expect(record.settlementSelectable).toBe(true);
       const { expense, registeredAt } = await openExpenseRecord(
         expenseCodec,
-        await storedRecord(),
+        record,
         () => expect.unreachable(),
       );
       const saved = expense.snapshot();

@@ -77,8 +77,8 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
       `INSERT INTO expense_aggregate_record (
          expense_id, group_id, aggregate_version, envelope_version,
          algorithm_id, schema_version, key_version, ciphertext, nonce,
-         authentication_tag, created_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         authentication_tag, created_at, settlement_selectable
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         record.expenseId,
         record.groupId,
@@ -91,6 +91,29 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
         record.nonce,
         record.authenticationTag,
         record.createdAt,
+        record.settlementSelectable,
+      ],
+    );
+  };
+
+  /** 登録した行を、変わった後の支出で置き換える。 */
+  const replace = async (stored: ExpenseRegistration): Promise<void> => {
+    const record = await sealRevisedExpenseRecord(codec, stored);
+    await client.query(
+      `UPDATE expense_aggregate_record
+          SET aggregate_version = $2, schema_version = $3, key_version = $4,
+              ciphertext = $5, nonce = $6, authentication_tag = $7,
+              settlement_selectable = $8
+        WHERE expense_id = $1`,
+      [
+        record.expenseId,
+        record.aggregateVersion,
+        record.schemaVersion,
+        record.keyVersion,
+        record.ciphertext,
+        record.nonce,
+        record.authenticationTag,
+        record.settlementSelectable,
       ],
     );
   };
@@ -108,6 +131,7 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
       nonce: Buffer;
       authentication_tag: Buffer;
       created_at: Date;
+      settlement_selectable: boolean;
     }>('SELECT * FROM expense_aggregate_record WHERE expense_id = $1', [
       expenseId,
     ]);
@@ -124,6 +148,7 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
       nonce: row.nonce,
       authenticationTag: row.authentication_tag,
       createdAt: row.created_at,
+      settlementSelectable: row.settlement_selectable,
     };
   };
 
@@ -131,19 +156,26 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
     await client.connect();
     await client.query(`CREATE SCHEMA ${schemaName}`);
     await client.query(`SET search_path TO ${schemaName}`);
-    await applySqlMigrations(client, [
-      {
-        version: 15,
-        name: 'expense-recording-storage',
-        sql: await readFile(
-          resolve(
-            import.meta.dirname,
-            '../migrations/expense-recording/0015_expense_recording_storage.sql',
+    await applySqlMigrations(
+      client,
+      await Promise.all(
+        [
+          '0015_expense_recording_storage',
+          '0016_expense_operation_records',
+          '0017_expense_settlement_selectable',
+        ].map(async (name) => ({
+          version: Number(name.slice(0, 4)),
+          name,
+          sql: await readFile(
+            resolve(
+              import.meta.dirname,
+              `../migrations/expense-recording/${name}.sql`,
+            ),
+            'utf8',
           ),
-          'utf8',
-        ),
-      },
-    ]);
+        })),
+      ),
+    );
   });
 
   beforeEach(async () => {
@@ -192,25 +224,7 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
         at: new Date('2026-12-28T01:02:03.456Z'),
         reason: null,
       });
-    const record = await sealRevisedExpenseRecord(codec, {
-      expense: revised,
-      registeredAt,
-    });
-    await client.query(
-      `UPDATE expense_aggregate_record
-          SET aggregate_version = $2, schema_version = $3, key_version = $4,
-              ciphertext = $5, nonce = $6, authentication_tag = $7
-        WHERE expense_id = $1`,
-      [
-        record.expenseId,
-        record.aggregateVersion,
-        record.schemaVersion,
-        record.keyVersion,
-        record.ciphertext,
-        record.nonce,
-        record.authenticationTag,
-      ],
-    );
+    await replace({ expense: revised, registeredAt });
 
     expect(await openExpenseRecord(codec, await load(expense1))).toEqual({
       expense: revised,
@@ -233,6 +247,45 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
       participantB,
     ]) {
       expect(rows[0].content).not.toContain(secret);
+    }
+  });
+
+  it('精算の出来事を持つ支出で行を置き換えて読み戻すと同じ支出に戻り、平文には選べるかだけが現れる', async () => {
+    const { expense, registeredAt } = registrationOf(expense1);
+    const caseId = '77777777-7777-4777-8777-777777777777';
+    const at = new Date('2026-12-27T01:02:03.456Z');
+    const started = expense.startSettlement({ expectedVersion: 1, caseId, at });
+
+    for (const [stored, selectable] of [
+      [started, false],
+      [started.releaseFromSettlement({ caseId, at }), true],
+      [started.completeSettlement({ caseId, at }), false],
+    ] as const) {
+      await replace({ expense: stored, registeredAt });
+      const record = await load(expense1);
+
+      expect(record).toMatchObject({
+        schemaVersion: 3n,
+        settlementSelectable: selectable,
+      });
+      expect(await openExpenseRecord(codec, record)).toEqual({
+        expense: stored,
+        registeredAt,
+      });
+      const { rows } = await client.query<{ content: string }>(
+        `SELECT concat_ws('|', to_jsonb(r)::text, encode(ciphertext, 'escape'))
+                AS content
+           FROM expense_aggregate_record r WHERE expense_id = $1`,
+        [expense1],
+      );
+      for (const secret of [
+        caseId,
+        '2026-12-27',
+        'Started',
+        'Released',
+        'Completed',
+      ])
+        expect(rows[0].content).not.toContain(secret);
     }
   });
 
@@ -279,6 +332,11 @@ describe('支出の暗号化した行のPostgreSQL往復', () => {
       'created_atを書き換えた',
       `UPDATE expense_aggregate_record
           SET created_at = created_at + interval '1 millisecond'
+        WHERE expense_id = '${expense1}'`,
+    ],
+    [
+      '選べるかを書き換えた',
+      `UPDATE expense_aggregate_record SET settlement_selectable = false
         WHERE expense_id = '${expense1}'`,
     ],
   ])('DB上で%s行を拒否する', async (_name, sql) => {

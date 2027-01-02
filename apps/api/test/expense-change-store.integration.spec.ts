@@ -25,7 +25,10 @@ import {
   type ExpenseOperationDigestKeyPort,
   type ExpenseOperationDigestRequest,
 } from '../src/expense-recording/infrastructure/expense-operation-digest.js';
-import { openExpenseRecord } from '../src/expense-recording/infrastructure/expense-record-protection.js';
+import {
+  openExpenseRecord,
+  sealRevisedExpenseRecord,
+} from '../src/expense-recording/infrastructure/expense-record-protection.js';
 import {
   expenseRecordOf,
   type ExpenseRecordRow,
@@ -390,6 +393,10 @@ describe('PostgresExpenseChangeStore（#430）', () => {
         await groupInvitationRecipientIndexMigration(),
         await migration(15, 'expense-recording/0015_expense_recording_storage'),
         await migration(16, 'expense-recording/0016_expense_operation_records'),
+        await migration(
+          17,
+          'expense-recording/0017_expense_settlement_selectable',
+        ),
       ]);
     } finally {
       await setup.end();
@@ -524,6 +531,7 @@ describe('PostgresExpenseChangeStore（#430）', () => {
     it('訂正と取消を同じ行へ保存し、復号すると全履歴と登録時の内容が戻る', async () => {
       const before = await stored();
       await expect(change()).resolves.toBe(EXPENSE);
+      expect((await stored()).settlement_selectable).toBe(true);
       expect(events[0]).toBe('BEGIN ISOLATION LEVEL READ COMMITTED');
       expect(events.filter((sql) => sql === 'COMMIT')).toHaveLength(1);
       await expect(
@@ -539,6 +547,7 @@ describe('PostgresExpenseChangeStore（#430）', () => {
       expect(await state()).toEqual([3, 3]);
       expect(row.schema_version).toBe('2');
       expect(row.created_at).toEqual(before.created_at);
+      expect(row.settlement_selectable).toBe(false);
       const { expense, registeredAt } = await openExpenseRecord(
         expenseCodec,
         expenseRecordOf(row),
@@ -564,6 +573,67 @@ describe('PostgresExpenseChangeStore（#430）', () => {
       ]);
       expect(keys.issueCalls).toBe(0);
       expect(alerts).toBe(0);
+    });
+
+    it('精算から外れた支出の訂正と取消を、精算の出来事を残したまま版3で保存する', async () => {
+      const at = new Date(CHANGED_AT);
+      const caseId = uuid(700);
+      const before = await openExpenseRecord(
+        expenseCodec,
+        expenseRecordOf(await stored()),
+      );
+      const released = await sealRevisedExpenseRecord(expenseCodec, {
+        ...before,
+        expense: before.expense
+          .startSettlement({ expectedVersion: 1, caseId, at })
+          .releaseFromSettlement({ caseId, at }),
+      });
+      // 精算の操作のAdapterは#456で作るので、行を直接置き換える。
+      await pool.query(
+        `UPDATE expense_aggregate_record
+            SET aggregate_version = $1, schema_version = $2, ciphertext = $3,
+                nonce = $4, authentication_tag = $5, settlement_selectable = $6
+          WHERE expense_id = $7`,
+        [
+          released.aggregateVersion,
+          released.schemaVersion,
+          released.ciphertext,
+          released.nonce,
+          released.authenticationTag,
+          released.settlementSelectable,
+          EXPENSE,
+        ],
+      );
+
+      await expect(change({ expectedVersion: 3 })).resolves.toBe(EXPENSE);
+      expect(await stored()).toMatchObject({
+        aggregate_version: '4',
+        schema_version: '3',
+        settlement_selectable: true,
+      });
+      await expect(
+        cancel({ operationId: uuid(601), expectedVersion: 4 }),
+      ).resolves.toBe(EXPENSE);
+
+      const row = await stored();
+      expect(row).toMatchObject({
+        aggregate_version: '5',
+        schema_version: '3',
+        settlement_selectable: false,
+      });
+      const { expense } = await openExpenseRecord(
+        expenseCodec,
+        expenseRecordOf(row),
+      );
+      expect(
+        expense.settlementEvents.map((event) => [event.kind, event.version]),
+      ).toEqual([
+        ['Started', 2],
+        ['Released', 3],
+      ]);
+      expect(
+        expense.preSettlementRevisions.map(({ version }) => version),
+      ).toEqual([4, 5]);
     });
 
     it('どの列にも、操作者・操作ID・理由・業務の値を平文で残さない', async () => {

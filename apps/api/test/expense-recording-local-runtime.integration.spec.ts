@@ -1160,7 +1160,7 @@ describe('開発Compositionの支出（#389・#433、実PG17・/graphql経由）
     });
   }, 30_000);
 
-  it('0015まで適用済みで支出が残る開発DBへ、支出を変えずに0016を適用し、再実行しても変えない', async () => {
+  it('0015まで適用済みで支出が残る開発DBへ、支出を変えずに0016と0017を適用し、再実行しても変えない', async () => {
     await withServer(async (base) => {
       const owner = await login(base, 'owner');
       const { groupId, participantId } = await soloGroup(base, owner);
@@ -1174,16 +1174,20 @@ describe('開発Compositionの支出（#389・#433、実PG17・/graphql経由）
       ).rows.map(({ row }) => row.replace(/"applied_at": "[^"]+"/, ''));
     const applied = await state();
     // 0015の定義へ戻すことは、Migrationの結合Testが確かめる。
-    await database.query(
-      await readFile(
-        new URL(
-          '../migrations/expense-recording/0016_expense_operation_records.down.sql',
-          import.meta.url,
+    for (const name of [
+      '0017_expense_settlement_selectable',
+      '0016_expense_operation_records',
+    ])
+      await database.query(
+        await readFile(
+          new URL(
+            `../migrations/expense-recording/${name}.down.sql`,
+            import.meta.url,
+          ),
+          'utf8',
         ),
-        'utf8',
-      ),
-    );
-    expect(await state()).toHaveLength(applied.length - 1);
+      );
+    expect(await state()).toHaveLength(applied.length - 2);
     for (let attempt = 0; attempt < 2; attempt++) {
       await migrateAuthenticationDevelopmentDatabase(env());
       expect(await state()).toEqual(applied);
@@ -1315,7 +1319,7 @@ describe('開発Compositionの支出（#389・#433、実PG17・/graphql経由）
   it.each([
     [
       '支出が残る',
-      `INSERT INTO expense_aggregate_record VALUES (gen_random_uuid(),gen_random_uuid(),1,1,'AES-256-GCM',1,'synthetic','\\x01',decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'),now())`,
+      `INSERT INTO expense_aggregate_record VALUES (gen_random_uuid(),gen_random_uuid(),1,1,'AES-256-GCM',1,'synthetic','\\x01',decode(repeat('00',12),'hex'),decode(repeat('00',16),'hex'),now(),true)`,
     ],
     [
       '再送照合の記録だけが残る',

@@ -6,7 +6,9 @@ import { readAuthenticationDevelopmentConfig } from './authentication-developmen
 /**
  * 使い捨て開発DBへ適用するMigration（#307 Decision 2、ADR development-composition-recipient-invitation Decision 3）。
  * 版の順に並べる。招待コード（認証8・9・11）、招待enlist（GM 0010）、宛先索引（GM 0013）、
- * 招待Rate（認証14）、支出（15。#389）、支出の複数の操作の記録（16。#433）を含む。Groupのある既存DBでは0013が中断し、未適用の版をまとめてrollbackする。
+ * 招待Rate（認証14）、支出（15。#389）、支出の複数の操作の記録（16。#433）、
+ * 精算に選べるかの平文（17。#455）を含む。Groupのある既存DBでは0013が、変更済みの支出がある既存DBでは
+ * 0017が中断し、未適用の版をまとめてrollbackする。
  */
 export const developmentMigrationFiles = Object.freeze([
   { directory: 'group-management', name: '0001_group_management_storage' },
@@ -37,6 +39,10 @@ export const developmentMigrationFiles = Object.freeze([
   { directory: 'authentication', name: '0014_invitation_rate' },
   { directory: 'expense-recording', name: '0015_expense_recording_storage' },
   { directory: 'expense-recording', name: '0016_expense_operation_records' },
+  {
+    directory: 'expense-recording',
+    name: '0017_expense_settlement_selectable',
+  },
 ]);
 
 /**

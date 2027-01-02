@@ -76,7 +76,7 @@ A2は[正式Task #213](https://github.com/takeshi-arihori/kakei_app/issues/213)�
 
 [Epic #424](https://github.com/takeshi-arihori/kakei_app/issues/424)の[精算前の手入力支出の訂正と取消のADR](../adr/manual-expense-correction-and-cancellation.md)は2026-12-29のOwner会話承認によりAcceptedである。操作できる人、直せる項目、履歴、競合と再送、公開契約、保存の方式を決めた。実装は#425〜#436で行い、公開は開発Compositionに限る。次のGateは残る。
 
-- **精算を公開する前の必須条件**: 訂正と取消へ、同じTransactionで精算中かを確かめる条件を足す。条件と、取り下げで未精算に戻った後の扱いは、2027-01-02に[精算の申請と承認のADR](../adr/settlement-request-and-approval.md)で決めた。Domainの条件は#453で足した（[契約](../domain/expense-settlement-state-contract.md)）。残りの実装（#455・#456）が済むまでは、保存済みの支出をすべて精算前とみなす。
+- **精算を公開する前の必須条件**: 訂正と取消へ、同じTransactionで精算中かを確かめる条件を足す。条件と、取り下げで未精算に戻った後の扱いは、2027-01-02に[精算の申請と承認のADR](../adr/settlement-request-and-approval.md)で決めた。Domainの条件は#453で足し（[契約](../domain/expense-settlement-state-contract.md)）、保存形式は#455で足した。残りの実装（#456）が済むまでは、保存済みの支出をすべて精算前とみなす。
 - 取り消した支出を、Group終了の判定、月次集計、CSVでどう扱うかは未決である。それぞれを公開する前に決める。
 - 訂正・取消・詳細のSecurity auditとRate limitは、Production Gateで必ず再評価する。
 

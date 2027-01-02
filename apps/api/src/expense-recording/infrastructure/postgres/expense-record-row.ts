@@ -5,7 +5,7 @@ import type { ProtectedExpenseRecord } from '../expense-record-protection.js';
 /** 支出1件を復号するために読む、`expense_aggregate_record`の列。 */
 export const EXPENSE_RECORD_COLUMNS = `expense_id, group_id, aggregate_version, envelope_version,
             algorithm_id, schema_version, key_version, ciphertext, nonce,
-            authentication_tag, created_at`;
+            authentication_tag, created_at, settlement_selectable`;
 
 /** `EXPENSE_RECORD_COLUMNS`で読んだ1行。 */
 export type ExpenseRecordRow = QueryResultRow & {
@@ -31,6 +31,8 @@ export type ExpenseRecordRow = QueryResultRow & {
   authentication_tag: Buffer;
   /** 登録時刻と同じ時刻。 */
   created_at: Date;
+  /** 精算の対象に選べるか。 */
+  settlement_selectable: boolean;
 };
 
 /**
@@ -52,4 +54,5 @@ export const expenseRecordOf = (
   nonce: row.nonce,
   authenticationTag: row.authentication_tag,
   createdAt: row.created_at,
+  settlementSelectable: row.settlement_selectable,
 });
