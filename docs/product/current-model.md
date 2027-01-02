@@ -102,7 +102,7 @@
 ### Group全体の精算（2026-08-22 Confirmed）
 
 - 精算申請者は、Group内の未精算Group Expenseから今回の精算対象を明示的に選択する。「すべて選択」は選択操作のShortcutとして提供できる。
-- 1回の精算で選べるのは、支出100件、合計2,147,483,647円までとする。1つのGroup Expenseが精算の対象になれるのは50回までとし、上限に達したGroup Expenseは、取り消して登録し直すまで選べない（2027-01-02 Confirmed、[ADR 精算の申請と承認](../adr/settlement-request-and-approval.md)）。
+- 1回の精算で選べるのは、支出100件、合計2,147,483,647円までとする。1つのGroup Expenseが精算の対象になれるのは50回までとし、上限に達したGroup Expenseは、取り消して登録し直すまで選べない。訂正と取消は、この上限では止めない（2027-01-02 Confirmed、[ADR 精算の申請と承認](../adr/settlement-request-and-approval.md)）。
 - 精算開始時に、選択したGroup Expenseの集合をSettlement Snapshotとして固定する。
 - Settlement Snapshotには、対象Expense ID、各Expenseの発生日・内容・固定した版・金額・実支払者・割り勘率・負担額、Participant Balance、導出したPayment Instructionを保持し、作成後は変更しない。
 - 精算開始後に登録されたGroup Expenseと、開始時に選ばなかったGroup Expenseは、そのSnapshotに含めず未精算のまま残す。

@@ -70,6 +70,16 @@ const correctedAfterRejection = (expense: GroupExpense): GroupExpense =>
     correctedAt: new Date(registeredAt),
   });
 
+/** 精算の出来事を持つ支出。どちらの保存形式にも入らない（#455で足す）。 */
+const settlementCase = { caseId: otherExpenseId, at: new Date(registeredAt) };
+const startedSettlement = (expense: GroupExpense): GroupExpense =>
+  expense.startSettlement({
+    ...settlementCase,
+    expectedVersion: expense.version,
+  });
+const releasedSettlement = (expense: GroupExpense): GroupExpense =>
+  startedSettlement(expense).releaseFromSettlement(settlementCase);
+
 /** 保存形式そのもの。変わると保存済みの支出を読めなくなる。端数1円は実支払者が負担する。 */
 const goldenPayload =
   '{"sourceOwnerSubject":"actor-1","registeredAt":"2026-12-26T01:02:03.456Z",' +
@@ -228,17 +238,24 @@ describe('支出の暗号化', () => {
     expect(new TextDecoder().decode(plaintext)).toBe(goldenPayload);
   });
 
-  it('登録時の版でない支出を、鍵を割り当てる前に拒否する', async () => {
-    const { codec, keyPort } = createFixture();
+  it.each([
+    ['却下後の金額訂正がある', correctedAfterRejection],
+    ['精算中の', startedSettlement],
+    ['精算から外れた', releasedSettlement],
+  ])(
+    '登録時の版でない支出（%s）を、鍵を割り当てる前に拒否する',
+    async (_name, change) => {
+      const { codec, keyPort } = createFixture();
 
-    await expectUnavailable(
-      sealExpenseRecord(codec, {
-        expense: correctedAfterRejection(registrationOf().expense),
-        registeredAt,
-      }),
-    );
-    expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
-  });
+      await expectUnavailable(
+        sealExpenseRecord(codec, {
+          expense: change(registrationOf().expense),
+          registeredAt,
+        }),
+      );
+      expect(keyPort.allocateForSeal).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     '',
@@ -607,6 +624,31 @@ describe('訂正・取消した支出の暗号化', () => {
     [
       '精算前の訂正の後に、却下後の金額訂正がある',
       () => correctedAfterRejection(correctedExpense()),
+    ],
+    ['精算中の', () => startedSettlement(registrationOf().expense)],
+    ['訂正の後に精算中になった', () => startedSettlement(correctedExpense())],
+    [
+      '精算から外れて取り消した',
+      () =>
+        releasedSettlement(registrationOf().expense).cancelBeforeSettlement({
+          expectedVersion: 3,
+          actor: {
+            subject: 'actor-1',
+            participantId: participantA,
+            joinOrder: 1,
+            isCurrentOwner: false,
+          },
+          at: new Date(cancelledAt),
+          reason: null,
+        }),
+    ],
+    [
+      '訂正の後に精算済みになった',
+      () =>
+        correctedExpense().settleAtOnce({
+          ...settlementCase,
+          expectedVersion: 2,
+        }),
     ],
   ])('%s支出を、鍵を割り当てる前に拒否する', async (_name, build) => {
     const { codec, keyPort } = createFixture();

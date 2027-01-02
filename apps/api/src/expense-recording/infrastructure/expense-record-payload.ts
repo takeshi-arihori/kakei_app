@@ -58,7 +58,7 @@ export const encodeExpenseRecordPayload = ({
   expense,
   registeredAt,
 }: ExpenseRegistration): Uint8Array => {
-  // 訂正の履歴はこの形式に入らない。黙って落とさずに拒否する。
+  // 訂正と精算の履歴はこの形式に入らない。黙って落とさずに拒否する。
   if (expense.version !== 1) return invalid();
   requireRegisteredAt(registeredAt);
   const snapshot = expense.snapshot();
@@ -83,7 +83,7 @@ export const encodeRevisedExpenseRecordPayload = ({
   registeredAt,
 }: StoredExpense): Uint8Array => {
   const revisions = expense.preSettlementRevisions;
-  // 版はどの操作でも1つ進むので、数が合わなければ、この形式に入らない履歴がある。
+  // 版はどの操作でも1つ進むので、数が合わなければ、この形式に入らない履歴（精算の出来事など）がある。
   if (revisions.length === 0 || expense.version !== revisions.length + 1)
     return invalid();
   requireRegisteredAt(registeredAt);
