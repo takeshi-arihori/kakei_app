@@ -1,6 +1,6 @@
 # 支出の精算の状態と履歴の契約
 
-[Task #453](https://github.com/takeshi-arihori/kakei_app/issues/453)は、[Owner承認（2027-01-02）](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297462906)の判断1・3・4・13を`GroupExpense`へ反映する。支出が精算の対象になる、外れる、終わる操作を扱う。精算そのもの（申請、承認、却下、取り下げ）はSettlementが所有する。
+[Task #453](https://github.com/takeshi-arihori/kakei_app/issues/453)は、[ADR 精算の申請と承認](../adr/settlement-request-and-approval.md)の§1・§3・§4・§13を`GroupExpense`へ反映する。支出が精算の対象になる、外れる、終わる操作を扱う。精算そのもの（申請、承認、却下、取り下げ）はSettlementが所有する。
 
 ## 所有と固定事実
 

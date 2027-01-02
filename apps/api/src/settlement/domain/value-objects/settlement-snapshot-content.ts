@@ -7,7 +7,14 @@ import {
   SnapshotContentInvariantViolation,
   type SnapshotContentInvariantViolationCode,
 } from '../snapshot-content-invariant-violation.js';
+import { isSettlementText } from '../settlement-text.js';
 import { ParticipantBalance } from './participant-balance.js';
+
+// 1回の精算で扱える支出の件数と合計額（Owner承認 2027-01-02）。
+const MAX_EXPENSES = 100;
+const MAX_TOTAL_AMOUNT = 2_147_483_647n;
+// 支出の「内容」と同じ文字数。
+const MAX_DESCRIPTION_CODE_POINTS = 50;
 
 /** ERで配賦済みの過去事実。現在membershipや現在Actorの証拠にしない。 */
 export type SnapshotExpenseAllocation = {
@@ -21,12 +28,18 @@ export type SnapshotExpenseAllocation = {
   readonly burden: bigint;
 };
 
-/** 明示選択した支出の算術facts。公開Port／保存Schemaの採用ではない。 */
+/** 明示選択した支出の固定facts。公開Port／保存Schemaの採用ではない。 */
 export type SnapshotExpenseFact = {
   /** 同じ支出を追跡する参照。選択集合内で一意とする。 */
   readonly expenseId: string;
   /** Source取得時に照合するcanonical Group参照。 */
   readonly groupId: string;
+  /** 固定時点の購入の暦日（YYYY-MM-DD）。時刻・Timezoneへ変換しない。 */
+  readonly occurredOn: string;
+  /** 固定時点の支出の「内容」。なければnull。家計の情報なのでLogやErrorへ出さない。 */
+  readonly description: string | null;
+  /** 固定した支出の版。訂正後の支出と取り違えないための参照で、精算の版ではない。 */
+  readonly version: number;
   /** 固定JPY整数総額。0円でも必要承認者のRuleを維持する。 */
   readonly amount: bigint;
   /** 固定allocation内に存在する、実支払者の過去Participant参照。 */
@@ -45,9 +58,20 @@ const requireCondition = (
 const nonnegativeInteger = (amount: bigint): boolean =>
   typeof amount === 'bigint' && amount >= 0n;
 
+// 自動で繰り上がった日付（2月30日など）を、元の文字列との一致で拒否する。
+const calendarDate = (value: unknown): boolean => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return (
+    Number.isFinite(date.getTime()) &&
+    date.toISOString() === `${value}T00:00:00.000Z`
+  );
+};
+
 type AccumulatedBalance = { joinOrder: number; amount: bigint };
 
-/** Case配下のRevisionへ渡す不変な算術内容。ID・承認状態・保存を所有しない。 */
+/** Case配下のRevisionへ渡す、選択支出と算術結果の不変な内容。ID・承認状態・保存を所有しない。 */
 export class SettlementSnapshotContent {
   /** 内部集計額の通貨。公開ScalarやJSON表現を決めない。 */
   readonly currency = 'JPY' as const;
@@ -72,7 +96,7 @@ export class SettlementSnapshotContent {
    * @param groupId Source取得で照合したcanonical Group参照。
    * @param expenses 認可・固定判断点を後続Applicationで確認する配賦済みfacts。
    * @returns 入力や現在membershipの変更を伝播させない不変な算術内容。
-   * @throws SnapshotContentInvariantViolation 選択、Group、配賦の値・保存則・参加順対応が矛盾する場合。
+   * @throws SnapshotContentInvariantViolation 選択、件数・合計の上限、Group、発生日・内容・版、配賦の値・保存則・参加順対応が矛盾する場合。
    * @throws SettlementInvariantViolation Participant参照・参加順が無効または支出内で重複する場合。
    */
   static from(
@@ -87,11 +111,16 @@ export class SettlementSnapshotContent {
       'GROUP_REFERENCE_INVALID',
     );
     requireCondition(expenses.length > 0, 'SELECTION_EMPTY');
+    requireCondition(
+      expenses.length <= MAX_EXPENSES,
+      'SELECTION_LIMIT_EXCEEDED',
+    );
     const expenseIds = new Set<string>();
     const participants = new Map<string, AccumulatedBalance>();
     const participantByOrder = new Map<number, string>();
     const approvers = new Set<string>();
     const fixedExpenses: SnapshotExpenseFact[] = [];
+    let totalAmount = 0n;
 
     for (const expense of expenses) {
       requireCondition(
@@ -105,6 +134,16 @@ export class SettlementSnapshotContent {
       );
       expenseIds.add(expense.expenseId);
       requireCondition(expense.groupId === groupId, 'EXPENSE_GROUP_MISMATCH');
+      requireCondition(calendarDate(expense.occurredOn), 'OCCURRED_ON_INVALID');
+      requireCondition(
+        expense.description === null ||
+          isSettlementText(expense.description, MAX_DESCRIPTION_CODE_POINTS),
+        'DESCRIPTION_INVALID',
+      );
+      requireCondition(
+        Number.isSafeInteger(expense.version) && expense.version >= 1,
+        'EXPENSE_VERSION_INVALID',
+      );
       requireCondition(
         nonnegativeInteger(expense.amount),
         'EXPENSE_AMOUNT_INVALID',
@@ -193,10 +232,14 @@ export class SettlementSnapshotContent {
         throw new SnapshotContentInvariantViolation('PAYER_NOT_PARTICIPANT');
       payer.amount += expense.amount;
       approvers.add(expense.payerParticipantId);
+      totalAmount += expense.amount;
       fixedExpenses.push(
         Object.freeze({
           expenseId: expense.expenseId,
           groupId: expense.groupId,
+          occurredOn: expense.occurredOn,
+          description: expense.description,
+          version: expense.version,
           amount: expense.amount,
           payerParticipantId: expense.payerParticipantId,
           allocations: Object.freeze(
@@ -205,6 +248,10 @@ export class SettlementSnapshotContent {
         }),
       );
     }
+    requireCondition(
+      totalAmount <= MAX_TOTAL_AMOUNT,
+      'TOTAL_AMOUNT_LIMIT_EXCEEDED',
+    );
     const balances = Object.freeze(
       [...participants]
         .map(([id, balance]) =>
@@ -232,7 +279,7 @@ export class SettlementSnapshotContent {
   /**
    * canonicalな元factsで値比較する。残高・候補・承認者は同じfactsから決定される。
    * @param other 比較する固定算術内容。
-   * @returns 同じGroup・選択Expense・固定配賦内容ならtrue。
+   * @returns 同じGroup・選択Expense・発生日・内容・版・固定配賦内容ならtrue。
    */
   equals(other: SettlementSnapshotContent): boolean {
     return (
@@ -242,6 +289,9 @@ export class SettlementSnapshotContent {
         const target = other.expenses[i];
         return (
           expense.expenseId === target.expenseId &&
+          expense.occurredOn === target.occurredOn &&
+          expense.description === target.description &&
+          expense.version === target.version &&
           expense.amount === target.amount &&
           expense.payerParticipantId === target.payerParticipantId &&
           expense.allocations.length === target.allocations.length &&

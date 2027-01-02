@@ -19,6 +19,12 @@ import {
 } from './expense-membership-confirmation.js';
 import { encodeGroupRecordPayload } from './group-record-payload.js';
 import type { GroupSqlQuery } from './group-storage-contracts.js';
+import {
+  PostgresSettlementOperationMembership,
+  PostgresSettlementViewingMembership,
+  SettlementMembershipUnavailable,
+  type SettlementMembershipIntegritySignal,
+} from './settlement-membership-confirmation.js';
 
 const GROUP_ID = '00000000-0000-4000-8000-000000383001';
 const PARTICIPANT_ID = '00000000-0000-4000-8000-000000383002';
@@ -37,6 +43,8 @@ const closingGroup = activeGroup.startClosing({
 const digestOf = (bytes: unknown, digestKeyVersion = 'access-v1') =>
   ({ digest: bytes, digestKeyVersion }) as never;
 
+type IntegritySignal =
+  ExpenseMembershipIntegritySignal | SettlementMembershipIntegritySignal;
 type Step = 'index' | 'lock' | 'recheck' | 'load' | 'decrypt';
 
 /** query 1つだけを貸すFake。発行した順と、`failAt`で止めた段階を確かめる。 */
@@ -49,7 +57,7 @@ const setup = (
     lockedVersion?: string;
     failAt?: Step;
     digest?: GroupPolicyDigestPort['digest'];
-    onDeniedIndexHit?: (signal: ExpenseMembershipIntegritySignal) => void;
+    onDeniedIndexHit?: (signal: IntegritySignal) => void;
   }> = {},
 ) => {
   const group = options.group ?? activeGroup;
@@ -120,6 +128,10 @@ const setup = (
     viewing: new PostgresExpenseViewingMembership(dependencies),
     change: new PostgresExpenseChangeMembership(dependencies),
     detail: new PostgresExpenseDetailViewingMembership(dependencies),
+    settlementOperation: new PostgresSettlementOperationMembership(
+      dependencies,
+    ),
+    settlementViewing: new PostgresSettlementViewingMembership(dependencies),
   };
 };
 
@@ -133,15 +145,32 @@ const failureOf = async (promise: Promise<unknown>): Promise<Error> => {
   }
   throw new Error('expected a failure');
 };
-const expectOpaque = (error: Error) => {
-  expect(error).toBeInstanceOf(ExpenseMembershipUnavailable);
-  expect(error.message).toBe('Expense membership is unavailable');
-  expect(error.cause).toBeUndefined();
+const expense = {
+  unavailable: ExpenseMembershipUnavailable,
+  message: 'Expense membership is unavailable',
+  deniedIndexHit: 'ExpenseMembershipDeniedIndexHit',
+};
+const settlement = {
+  unavailable: SettlementMembershipUnavailable,
+  message: 'Settlement membership is unavailable',
+  deniedIndexHit: 'SettlementMembershipDeniedIndexHit',
 };
 
-describe.each(['registration', 'viewing', 'change', 'detail'] as const)(
+describe.each([
+  ['registration', expense],
+  ['viewing', expense],
+  ['change', expense],
+  ['detail', expense],
+  ['settlementOperation', settlement],
+  ['settlementViewing', settlement],
+] as const)(
   '在籍確認の準備と順序（%s）',
-  (purpose) => {
+  (purpose, { unavailable, message, deniedIndexHit }) => {
+    const expectOpaque = (error: Error) => {
+      expect(error).toBeInstanceOf(unavailable);
+      expect(error.message).toBe(message);
+      expect(error.cause).toBeUndefined();
+    };
     const allSteps: Step[] = ['index', 'lock', 'recheck', 'load', 'decrypt'];
 
     it('Group単位のaccess索引の用途で、確認より前にdigestを1回だけ求める', async () => {
@@ -242,7 +271,7 @@ describe.each(['registration', 'viewing', 'change', 'detail'] as const)(
         kind: 'NotAvailable',
       });
       expect(context.onDeniedIndexHit.mock.calls).toEqual([
-        [{ kind: 'ExpenseMembershipDeniedIndexHit', groupId: GROUP_ID }],
+        [{ kind: deniedIndexHit, groupId: GROUP_ID }],
       ]);
     });
 
@@ -315,6 +344,39 @@ describe('用途ごとの結果', () => {
 
     await expect(
       change.prepare(input).then((p) => p.confirm(query)),
+    ).resolves.toEqual({ kind: 'NotAvailable' });
+    expect(onDeniedIndexHit).not.toHaveBeenCalled();
+  });
+
+  it('精算の操作は本人の参照とOwnerかを、参照はさらにGroupがActiveかを返す', async () => {
+    const { settlementOperation, settlementViewing } = setup();
+
+    await expect(
+      settlementOperation.prepare(input).then((p) => p.confirm(setup().query)),
+    ).resolves.toEqual({
+      kind: 'Confirmed',
+      participantId: PARTICIPANT_ID,
+      joinOrder: 1,
+      isCurrentOwner: true,
+    });
+    await expect(
+      settlementViewing.prepare(input).then((p) => p.confirm(setup().query)),
+    ).resolves.toEqual({
+      kind: 'Confirmed',
+      participantId: PARTICIPANT_ID,
+      joinOrder: 1,
+      isOwner: true,
+      isGroupActive: true,
+    });
+  });
+
+  it('Closing中のOwnerの精算の操作は、索引の不整合ではないので通知せずに断る', async () => {
+    const { settlementOperation, query, onDeniedIndexHit } = setup({
+      group: closingGroup,
+    });
+
+    await expect(
+      settlementOperation.prepare(input).then((p) => p.confirm(query)),
     ).resolves.toEqual({ kind: 'NotAvailable' });
     expect(onDeniedIndexHit).not.toHaveBeenCalled();
   });

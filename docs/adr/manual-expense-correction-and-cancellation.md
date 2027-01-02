@@ -10,6 +10,7 @@
   - [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（§1・§3・§5）
   - [使い捨て開発Compositionへの支出の登録と一覧の接続](development-composition-expense-recording.md)（Decision 2）
   - [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §5）
+- Amended By: [精算の申請と承認](settlement-request-and-approval.md)（#451、2027-01-02。§1: 取り下げで未精算に戻った支出も対象にする。§4・§6: 履歴に精算の出来事を足して最大52版を152版へ変え、`CONFLICT`の条件と一覧の項目を足す。§7: schema版3を足す。§9: 精算中かを確かめる条件と解放後の扱いを決めた。却下後の同じ精算での訂正は後のEpicへ残す）
 - Supplements: [支出・精算の集約と予約の原子的確定境界](expense-settlement-consistency-boundary.md)（#152）、[GraphQL入口の制限](graphql-entry-hardening.md)（#293）
 - Related: [Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（#55）、[Group終了の整合性と保持期限境界](group-close-consistency-and-retention-boundary.md)（#73）、[Webの画面実装パターン](web-screen-implementation-patterns.md)（#342）。いずれも変えない
 - 実装: [#425](https://github.com/takeshi-arihori/kakei_app/issues/425)（このADRを同梱。Domain）、後続は[Implementation](#implementation)。Epic [#424](https://github.com/takeshi-arihori/kakei_app/issues/424)

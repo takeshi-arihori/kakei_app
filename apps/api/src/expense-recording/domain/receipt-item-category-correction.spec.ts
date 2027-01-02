@@ -110,6 +110,9 @@ const initialCase = (e: GroupExpense, n: number) => {
       {
         expenseId: s.id.value,
         groupId,
+        occurredOn: s.occurredOn.value,
+        description: null,
+        version: e.version,
         amount: BigInt(s.total.amount),
         payerParticipantId: s.payerParticipantId,
         allocations: s.allocations.map((a) => ({

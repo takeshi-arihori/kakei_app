@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { SettlementCase, type StartSettlementCase } from './settlement-case.js';
 import { SettlementCaseInvariantViolation } from './settlement-case-invariant-violation.js';
 import { SettlementSnapshotContent } from './value-objects/settlement-snapshot-content.js';
+import {
+  invalidReasons,
+  validReasons,
+} from './test/settlement-reason-fixtures.js';
 
 const uuid = (n: number): string =>
   `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -14,6 +18,9 @@ const content = () =>
     {
       expenseId: 'expense-1',
       groupId,
+      occurredOn: '2026-09-30',
+      description: null,
+      version: 1,
       amount: 100n,
       payerParticipantId: 'a',
       allocations: [
@@ -52,6 +59,9 @@ const threePartyContent = () =>
     {
       expenseId: 'expense-three',
       groupId,
+      occurredOn: '2026-09-30',
+      description: null,
+      version: 1,
       amount: 100n,
       payerParticipantId: 'a',
       allocations: [
@@ -155,6 +165,9 @@ describe('SCA-INV1/INV2: immutable initial revision and applicant approval', () 
       {
         expenseId: 'tiny',
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: 1n,
         payerParticipantId: 'c',
         allocations: [
@@ -178,6 +191,9 @@ describe('SCA-INV1/INV2: immutable initial revision and applicant approval', () 
       [0, 2, 4].map((i) => ({
         expenseId: `historical-${i}`,
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: 2n,
         payerParticipantId: `p${i + 1}`,
         allocations: [
@@ -250,7 +266,7 @@ describe('SCA-POST1: activation, rejection and no payment archive', () => {
     const b = initial.approve(decision());
     const rejected = b.reject({
       ...decision('c', 2),
-      reason: '  金額を確認したい  ',
+      reason: '金額を確認したい',
     });
     expect(rejected.status).toBe('Rejected');
     expect(rejected.revisionStatus).toBe('Rejected');
@@ -265,7 +281,7 @@ describe('SCA-POST1: activation, rejection and no payment archive', () => {
       snapshotId,
       participantId: 'c',
       decidedAt: '2026-10-01T00:00:00.000Z',
-      reason: '  金額を確認したい  ',
+      reason: '金額を確認したい',
     });
     expect(rejected.targetExpenseIds).toEqual(initial.targetExpenseIds);
     expect(b.status).toBe('AwaitingApproval');
@@ -298,6 +314,9 @@ describe('SCA-POST1: activation, rejection and no payment archive', () => {
         {
           expenseId: 'solo',
           groupId,
+          occurredOn: '2026-09-30',
+          description: null,
+          version: 1,
           amount,
           payerParticipantId: 'a',
           allocations: [
@@ -513,17 +532,21 @@ describe('SCA-FAIL1: invalid inputs and unchanged state', () => {
       'Approved',
     ]);
   });
-  it.each(['', ' \n\t '])(
-    'rejects empty reason %j without consuming the approval',
+  it.each(invalidReasons)(
+    'rejects invalid reason %j without consuming the approval',
     (reason) => {
       const root = submit();
       expectViolation(
         () => root.reject({ ...decision(), reason }),
-        'REJECTION_REASON_EMPTY',
+        'REJECTION_REASON_INVALID',
       );
       expect(root.approve(decision()).status).toBe('PaymentActive');
     },
   );
+  it.each(validReasons)('records reason %j as it is', (reason) => {
+    const root = submit().reject({ ...decision(), reason });
+    expect(root.approvals[1].reason).toBe(reason);
+  });
   it('invalid decision dates fail both approve/reject without partial recording', () => {
     const root = submit();
     const input = { ...decision(), decidedAt: new Date(NaN) };

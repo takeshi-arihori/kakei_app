@@ -2,9 +2,14 @@
 export type SnapshotContentInvariantViolationCode =
   | 'GROUP_REFERENCE_INVALID'
   | 'SELECTION_EMPTY'
+  | 'SELECTION_LIMIT_EXCEEDED'
+  | 'TOTAL_AMOUNT_LIMIT_EXCEEDED'
   | 'EXPENSE_REFERENCE_EMPTY'
   | 'EXPENSE_DUPLICATED'
   | 'EXPENSE_GROUP_MISMATCH'
+  | 'OCCURRED_ON_INVALID'
+  | 'DESCRIPTION_INVALID'
+  | 'EXPENSE_VERSION_INVALID'
   | 'EXPENSE_AMOUNT_INVALID'
   | 'ALLOCATION_COUNT_INVALID'
   | 'PAYER_NOT_PARTICIPANT'
@@ -18,7 +23,7 @@ export type SnapshotContentInvariantViolationCode =
 /** 値・選択集合・保存則が矛盾するSnapshot内容を、入力値を開示せず拒否する。 */
 export class SnapshotContentInvariantViolation extends Error {
   /**
-   * 固定内容の生成を拒否する。入力額や参照をmessageへ含めない。
+   * 固定内容の生成を拒否する。入力額・参照・支出の内容をmessageへ含めない。
    * @param code 破られた内容Invariantの内部分類。
    */
   constructor(

@@ -17,6 +17,9 @@ const initial = (two = false, zero = false) =>
       {
         expenseId: 'expense-1',
         groupId,
+        occurredOn: '2026-09-30',
+        description: null,
+        version: 1,
         amount: two ? 300n : 100n,
         payerParticipantId: 'a',
         allocations: zero
@@ -350,7 +353,7 @@ describe('SP-POST3: only all receipts archive the case', () => {
       snapshotId: uuid(4),
       content: fresh,
       applicant: { actorSubject: 'actor-a', participantId: 'a' },
-      currentOwnerSubject: 'owner',
+      isCurrentOwner: false,
       submittedAt: now(),
       instructionIds: [uuid(22)],
     });
@@ -411,7 +414,7 @@ describe('SP-POST3: only all receipts archive the case', () => {
           expectedVersion: root.version,
           snapshotId,
           applicant: { actorSubject: 'actor-a', participantId: 'a' },
-          currentOwnerSubject: 'owner',
+          isCurrentOwner: false,
           reason: '取り下げ',
           withdrawnAt: now(),
         }),
@@ -425,7 +428,7 @@ describe('SP-POST3: only all receipts archive the case', () => {
           snapshotId: uuid(4),
           content: root.snapshot.content,
           applicant: { actorSubject: 'actor-a', participantId: 'a' },
-          currentOwnerSubject: 'owner',
+          isCurrentOwner: false,
           submittedAt: now(),
           instructionIds: [uuid(22)],
         }),
@@ -526,7 +529,7 @@ describe('SP-FAIL1: identity, versions, dates and immutable history', () => {
       expectedVersion: 1,
       snapshotId,
       applicant: { actorSubject: 'actor-a', participantId: 'a' },
-      currentOwnerSubject: 'owner',
+      isCurrentOwner: false,
       reason: '不要',
       withdrawnAt: now(),
     });

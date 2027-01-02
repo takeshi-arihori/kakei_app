@@ -102,8 +102,9 @@
 ### Group全体の精算（2026-08-22 Confirmed）
 
 - 精算申請者は、Group内の未精算Group Expenseから今回の精算対象を明示的に選択する。「すべて選択」は選択操作のShortcutとして提供できる。
+- 1回の精算で選べるのは、支出100件、合計2,147,483,647円までとする。1つのGroup Expenseが精算の対象になれるのは50回までとし、上限に達したGroup Expenseは、取り消して登録し直すまで選べない。訂正と取消は、この上限では止めない（2027-01-02 Confirmed、[ADR 精算の申請と承認](../adr/settlement-request-and-approval.md)）。
 - 精算開始時に、選択したGroup Expenseの集合をSettlement Snapshotとして固定する。
-- Settlement Snapshotには、対象Expense ID、各Expenseの金額・実支払者・割り勘率・負担額、Participant Balance、導出したPayment Instructionを保持し、作成後は変更しない。
+- Settlement Snapshotには、対象Expense ID、各Expenseの発生日・内容・固定した版・金額・実支払者・割り勘率・負担額、Participant Balance、導出したPayment Instructionを保持し、作成後は変更しない。
 - 精算開始後に登録されたGroup Expenseと、開始時に選ばなかったGroup Expenseは、そのSnapshotに含めず未精算のまま残す。
 - 精算開始時刻が同じGroup Expenseであっても、Snapshotに選択されたかどうかで精算対象と未精算が混在し得る。時刻だけでは所属を判定しない。
 - 精算対象の支出について、Participantごとに `実支払額合計 - 負担額合計` を精算残高として求める。
@@ -121,14 +122,16 @@
 - 必要承認者は、選択Expenseの実支払者またはSplit Allocationが0%より大きいParticipantとする。
 - 必要承認者はSnapshot Revision作成時に固定し、Awaiting Approval中に選び直さない。
 - 申請者が必要承認者でもある場合は、申請操作を本人の承認として記録する。他の必要承認者は算出額と支払先を個別に承認または却下する。
-- Settlement ApprovalにはParticipant、承認／却下、決定時刻を記録し、却下時は理由を必須とする。
+- Settlement ApprovalにはParticipant、承認／却下、決定時刻を記録し、却下時は理由を必須とする。却下と取り下げの理由は200文字までで、文字の条件は支出の「内容」と同じとする。その精算を見られる人全員に見せる（2027-01-02 Confirmed、次の2項目も同じ）。
+- 同時に承認した場合は、先に確定した1人だけを成立させる。後の人は、最新を読み直してもう一度承認する。
+- 精算の中身を見られるのは、申請者、必要承認者、送金する人と受け取る人、対象の支出の実支払者か負担がある人、現在のGroup Ownerだけとする。ほかのParticipantには、支出が精算中であることだけを見せる。
 - 1人でも却下したRevisionはRejectedとなり、Payment Instructionを有効化しない。
 - 必要承認者全員が承認した時点でRevisionをApproved／Payment Activeとし、Payment Instructionを有効化する。ただし全員Balanceが0円ならNo Payment RequiredのRuleに従い直接Archiveする。
 - Rejected Revisionは変更・削除せず、新しいRevisionを同じSettlement Caseへ`previousSnapshotId`で関連付けて再申請する。
 - Settlement Caseを最初に申請した時点で、Caseが対象とするGroup Expense ID集合を固定する。
 - Rejected Revisionから新版を作る場合も対象Expense ID集合は変えず、選択済みExpenseの追加・除外を許可しない。却下理由に対応する金額などの訂正は新版へ反映できる。
 - Approval待ちまたは却下後に登録された新しいGroup Expenseは同じSettlement Caseへ追加せず、別のSettlement Caseで精算する。
-- 次の訂正のRuleは、精算に選択したGroup Expenseのものである。未精算の手入力Group Expense（一度も選択していないか、精算の取り下げで対象から外れたもの）は、下記「Receipt・Category」の訂正・取消のRuleに従う。
+- 次の訂正のRuleは、精算に選択したGroup Expenseのものである。一度も選択していない手入力Group Expenseと、精算の取り下げで未精算に戻った手入力Group Expenseは、下記「Receipt・Category」の訂正・取消のRuleに従う。却下されただけではGroup Expenseを未精算に戻さない。却下後に同じ精算のまま訂正・再申請する操作は、その公開契約を決めるまで提供しない。
 - Awaiting Approval中は、対象Group Expenseを訂正できない。
 - RevisionがRejectedになった場合だけ、同じGroup Expense IDを維持したまま、却下理由に対応する金額などを履歴付きで訂正できる。訂正履歴には変更者、変更時刻、変更理由、変更前後の値を残す。
 - 手入力Group Expenseでは登録者、Receipt由来Group ExpenseではReceipt UploaderをSource Ownerとする。
@@ -225,13 +228,10 @@
 - Receiptを使わずGroup Expenseを手入力することも許可する。
 - 手入力Group Expenseの金額は1〜2,147,483,647円、発生日はAsia/Tokyoの今日までとする。割合の対象は、登録時点のActive Participant全員とし、0%も明示する。実支払者は、そのうちの誰でもよい。
 - 手入力Group Expenseには、任意の「内容」を1つ付けられる。1〜50文字で、改行・制御文字を含まない。文字の数え方などの条件は[手入力支出の公開契約](../adr/manual-expense-public-contract.md)に従う。
-- 未精算の手入力Group Expenseは、登録者本人または現在のGroup Ownerが、ActiveなGroupのActive Participantである間、訂正・取消できる（2026-12-29 Confirmed、[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)）。精算の取り下げで対象から外れたものも同じに扱う（2027-01-02 Confirmed、[Owner承認 2027-01-02](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297462906)）。
-  - 精算中と精算済みのGroup Expenseは、訂正も取消もできない。却下されても、取り下げるまでは精算中のままとする。上の「Rejectedになった場合」の同じ精算での訂正は、再申請とあわせて公開するまで行えない。
-  - 1件が精算の対象になれるのは50回までとする。達した後も、訂正と取消はできる。
-  - 精算の対象になった、外れた、終わったことを、日時だけで履歴に残す。
-  - 訂正では金額・発生日・内容・実支払者・割合を直せる。割合の対象と実支払者の候補は、登録時のParticipantのままとする。1件につき50回までとする。
+- 未精算の手入力Group Expense（一度も選択していないもの、または精算の取り下げで戻ったもの）は、登録者本人または現在のGroup Ownerが、ActiveなGroupのActive Participantである間、訂正・取消できる（2026-12-29 Confirmed、[ADR 精算前の手入力支出の訂正と取消](../adr/manual-expense-correction-and-cancellation.md)。取り下げで戻ったものは2027-01-02 Confirmed、[ADR 精算の申請と承認](../adr/settlement-request-and-approval.md)）。精算中と精算済みの間は、訂正も取消もできない。
+  - 訂正では金額・発生日・内容・実支払者・割合を直せる。割合の対象と実支払者の候補は、登録時のParticipantのままとする。精算をはさんでも、1件につき通算50回までとする。
   - 取り消したGroup Expenseは「取消済み」として残し、以後は訂正も精算もできない。取消の取消はしない。
-  - 理由は任意とする。操作者のParticipant番号、日時、理由、各版の内容を履歴に残し、支出を見られる人全員が見られる。
+  - 理由は任意とする。操作者のParticipant番号、日時、理由、各版の内容を履歴に残し、支出を見られる人全員が見られる。精算の対象になった・外れた・終わったことは、日時だけを履歴に残し、申請した人を出さない。
 - Receipt画像は、関連するすべてのGroup Expenseを含むSettlement SnapshotがArchiveされるまで保持する。
 - 関連する一部のGroup Expenseだけが精算済みの場合は画像を削除しない。
 - 関連する全Group Expenseの精算完了後、再実行可能なImage Retention BatchでReceipt画像だけを物理削除する。
@@ -292,7 +292,7 @@
 
 実装Ready前に残る設計Gate:
 
-1. [ADR #24](../adr/shared-expense-domain-boundaries.md)で3 ContextとState modelの基本方針を条件付き採用した。Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可は[ADR #35](../adr/group-management-consistency-boundary.md)と[ADR #36](../adr/group-management-command-authorization.md)、Invitation lifecycleと再参加Participant寿命は[ADR #52](../adr/group-invitation-and-rejoin.md)、Snapshot保護・保持の条件C1は[ADR #55](../adr/snapshot-revision-security-and-retention.md)で採用・充足した。[ADR #152](../adr/expense-settlement-consistency-boundary.md)でERの個別Group Expense、Settlement Caseと不変Revision、予約／精算更新の同期原子的commitを採用した。[ADR #170](../adr/receipt-category-consistency-boundary.md)でERのReceipt Root、個別Category Root、1Bundleと対応Expenseの共通原子的commitを採用した。[ADR #179](../adr/receipt-bundle-edit-and-snapshot-lock.md)でBundleのUploader専用編集、Snapshot初選択後の永久固定、Rejected後のItem訂正維持を採用した。[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)でGoogle Provider・招待相手の事前登録・コード共有方式を採用した。手入力支出の登録と参照の具体Port／lock順／冪等契約は[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)で、精算前の訂正と取消の分は[精算前の手入力支出の訂正と取消のADR](../adr/manual-expense-correction-and-cancellation.md)で採用した。精算の予約、Receipt、close fenceの具体Context間Port／lock順／冪等契約、Projection、本人性の実接続・Session・コードLifecycle／保存は後続設計で解消する。
+1. [ADR #24](../adr/shared-expense-domain-boundaries.md)で3 ContextとState modelの基本方針を条件付き採用した。Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可は[ADR #35](../adr/group-management-consistency-boundary.md)と[ADR #36](../adr/group-management-command-authorization.md)、Invitation lifecycleと再参加Participant寿命は[ADR #52](../adr/group-invitation-and-rejoin.md)、Snapshot保護・保持の条件C1は[ADR #55](../adr/snapshot-revision-security-and-retention.md)で採用・充足した。[ADR #152](../adr/expense-settlement-consistency-boundary.md)でERの個別Group Expense、Settlement Caseと不変Revision、予約／精算更新の同期原子的commitを採用した。[ADR #170](../adr/receipt-category-consistency-boundary.md)でERのReceipt Root、個別Category Root、1Bundleと対応Expenseの共通原子的commitを採用した。[ADR #179](../adr/receipt-bundle-edit-and-snapshot-lock.md)でBundleのUploader専用編集、Snapshot初選択後の永久固定、Rejected後のItem訂正維持を採用した。[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)でGoogle Provider・招待相手の事前登録・コード共有方式を採用した。手入力支出の登録と参照の具体Port／lock順／冪等契約は[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)で、精算前の訂正と取消の分は[精算前の手入力支出の訂正と取消のADR](../adr/manual-expense-correction-and-cancellation.md)で、精算の申請・承認・却下・取り下げの分は[精算の申請と承認のADR](../adr/settlement-request-and-approval.md)で採用した。支払・取消・再申請、Receipt、close fenceの具体Context間Port／lock順／冪等契約、Projection、本人性の実接続・Session・コードLifecycle／保存は後続設計で解消する。
 2. 旧「Transaction限定Event Sourcing／日付境界Archive」のProposalを現行仕様として扱わない。ADR #24とADR #55の承認範囲を優先する。
 3. 未移行または未確認のDecisionに依存するTaskは、GitHub上に根拠が揃うまでBlockedにする。
 
@@ -302,6 +302,6 @@
 
 - 2人限定・個人用家計・単一Payer／Payeeの旧記述は現行Ruleとして使用しない。
 - RepositoryのREADME、AGENTS、engineering docsは2026-08-23の共有割り勘Scopeへ同期済み。旧語はDeprecatedな前提を説明する場合だけ使用する。
-- 旧Issue #9で確認されたDomain Ruleはこの文書へ統合した。3 Contextと保存の基本方針はADR #24、Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可はADR #35／#36、Invitation lifecycleと再参加Participant寿命はADR #52、保存保護・RetentionとSnapshot保護条件C1はADR #55に従う。ERの個別Group ExpenseとSettlement Caseの境界、予約／精算更新の原子性はADR #152に従う。Receipt Root／個別Category RootとBundle登録原子性は[ADR #170](../adr/receipt-category-consistency-boundary.md)に従う。Google Provider・登録済み宛先へのコード共有招待は[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)に従う。手入力支出の登録と参照のPort、保護する項目、Context間認可は[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)に従う。それ以外の具体Port、Persistence実装・保護Record種別、本人性の実接続・Session・コードLifecycle／保存、Context間認可、Projectionは依存実装前に対象Taskで確定する。
+- 旧Issue #9で確認されたDomain Ruleはこの文書へ統合した。3 Contextと保存の基本方針はADR #24、Group Managementの最初のData Owner、Group Aggregate、Repository Port、内部Command認可はADR #35／#36、Invitation lifecycleと再参加Participant寿命はADR #52、保存保護・RetentionとSnapshot保護条件C1はADR #55に従う。ERの個別Group ExpenseとSettlement Caseの境界、予約／精算更新の原子性はADR #152に従う。Receipt Root／個別Category RootとBundle登録原子性は[ADR #170](../adr/receipt-category-consistency-boundary.md)に従う。Google Provider・登録済み宛先へのコード共有招待は[ADR #203](../adr/google-login-and-registered-recipient-invitation.md)に従う。手入力支出の登録と参照のPort、保護する項目、Context間認可は[支出登録の整合性と保護保存のADR](../adr/expense-registration-consistency-and-protection.md)に、精算前の訂正と取消の分は[精算前の手入力支出の訂正と取消のADR](../adr/manual-expense-correction-and-cancellation.md)に、精算の申請・承認・却下・取り下げの分は[精算の申請と承認のADR](../adr/settlement-request-and-approval.md)に従う。それ以外の具体Port、Persistence実装・保護Record種別、本人性の実接続・Session・コードLifecycle／保存、Context間認可、Projectionは依存実装前に対象Taskで確定する。
 - 作業の管理先はPrivate GitHub Project #9とIssue。管理先の切替は未確定の業務設計Gateを解消しない。
 - Conflictを実装で吸収しない。

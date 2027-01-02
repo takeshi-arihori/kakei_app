@@ -133,6 +133,8 @@ Unitは旧byte互換、新形式/未知field/版/用途/結果binding、Audit独
 2. `confirm`: 呼出し側が開いたTransactionの`GroupSqlQuery`だけを借り、[`access-indexed-group-read.ts`](access-indexed-group-read.ts)で索引照会 → Group行の`FOR SHARE` → 索引の再照合 → 復号と版の照合を行う。索引のmissとLock後の消滅は、復号せず`NotAvailable`にする。
 3. 固定した版のGroupで、Applicationの`judgeExpenseRegistration`／`judgeExpenseViewing`／`judgeExpenseChange`／`judgeExpenseDetailViewing`が判断する。
 
+1と2、不整合の通知、例外への置き換えは、#454で精算用と共通の[`membership-confirmation.ts`](membership-confirmation.ts)へ切り出した。
+
 呼出し側が守る条件:
 
 - 分離levelはREAD COMMITTEDとする。Lock待ちの間に確定した変更を、索引の再照合で読むためである。
@@ -144,7 +146,17 @@ Unitは旧byte互換、新形式/未知field/版/用途/結果binding、Audit独
 
 索引行が残るのに操作者が閲覧の対象者でなければ、固定の種別`ExpenseMembershipDeniedIndexHit`と`groupId`だけを通知し、`NotAvailable`を返す。Closing中のActive参加者は索引に載るのが正しいので、登録と変更を断っても通知しない。通知はTransactionとLockの中で待つので、通知先は短時間で終えること。通知先の失敗は障害にする。通知先の接続は#389のCompositionが行う。
 
-`test/expense-membership-confirmation.integration.spec.ts`は実PostgreSQLで、状態ごとの4用途の結果と復号の有無、missがLockを待たないこと、2接続での競合（先に確定した退出・削除・Closing開始・参加者の増加・Owner移譲の反映、確認の後の退出・Closing開始・Owner移譲が呼出し側のcommitまで待つこと、確認どうしが並行すること）、SELECTだけを発行しTransactionとLockを呼出し側に残すこと、索引の不整合の通知、各障害を検証する。支出の保存と合わせた原子性は、登録を#385、変更を#430で検証した。`expense-membership-confirmation.spec.ts`は準備の失敗、照会の順序、段階ごとの障害と例外の内容を検証する。
+`test/membership-confirmation.integration.spec.ts`は実PostgreSQLで、状態ごとの各用途の結果と復号の有無、missがLockを待たないこと、2接続での競合（先に確定した退出・削除・Closing開始・参加者の増加・Owner移譲の反映、確認の後の退出・Closing開始・Owner移譲が呼出し側のcommitまで待つこと、確認どうしが並行すること）、SELECTだけを発行しTransactionとLockを呼出し側に残すこと、索引の不整合の通知、各障害を検証する。支出の保存と合わせた原子性は、登録を#385、変更を#430で検証した。`membership-confirmation.spec.ts`は準備の失敗、照会の順序、段階ごとの障害と例外の内容を検証する。どちらも、次の節の精算の2用途を同じ条件で含む。
+
+## #454 精算のための在籍確認
+
+[`settlement-membership-confirmation.ts`](settlement-membership-confirmation.ts)が、精算の操作用の`PostgresSettlementOperationMembership`と、参照用の`PostgresSettlementViewingMembership`を提供する（[Epic #451の具体化](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297481608)）。準備、順序、呼出し側が守る条件は支出用と同じで、共通の[`membership-confirmation.ts`](membership-confirmation.ts)が行う。支出用と違うのは次だけである。
+
+- 判断はApplicationの`judgeSettlementOperation`／`judgeSettlementViewing`が行う。
+- 例外は`SettlementMembershipUnavailable`、索引の不整合の通知は`SettlementMembershipDeniedIndexHit`とする。索引と鍵は支出用と共有する。
+- Lock順は「Group行 → 精算の行 → 支出の行」とする。参照では、精算への関与の判定を終えるまでTransactionを保つ。
+
+Settlementの型はImportしない。Portは#458が宣言し、つなぐのはCompositionだけとする（#465）。現在はどこにも接続していない。精算・支出の行のLockと合わせた原子性は#461・#462で検証する。
 
 
 ## 新規計画受付の契約Trace（#242）

@@ -9,7 +9,7 @@
   - [Group概要の読取とOwnerによる招待の確認・取消の公開契約](group-overview-and-owner-invitation-cancel-contract.md)（#331 §1、§11のGO-INV-3）
   - [業務GraphQLの認証・CSRF・公開Errorの境界](business-graphql-authentication-boundary.md)（#304 §5の`CONFLICT`の条件）
   - [Webの画面実装パターンと共通化の時機](web-screen-implementation-patterns.md)（#342の規約4のうち、結果不明の間のCancelと、未認証のときの移動）
-- Amended By: [精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。§1: 訂正・取消と1件の詳細を足す。§2: 履歴の操作者の番号から、登録者と、再参加した人の以前の番号を推定できることがあるのを受け入れる。§4: 一覧の項目へ状態と訂正の有無を足す）
+- Amended By: [精算前の手入力支出の訂正と取消](manual-expense-correction-and-cancellation.md)（#424、2026-12-29。§1: 訂正・取消と1件の詳細を足す。§2: 履歴の操作者の番号から、登録者と、再参加した人の以前の番号を推定できることがあるのを受け入れる。§4: 一覧の項目へ状態と訂正の有無を足す）、[精算の申請と承認](settlement-request-and-approval.md)（#451、2027-01-02。§4: 一覧の項目へ、版と精算の状態を足す）
 - Supplements: [GraphQL入口の制限](graphql-entry-hardening.md)（#293。Review TriggerのCost分析の判定）
 - Related: [支出登録の整合性と保護保存](expense-registration-consistency-and-protection.md)（保存、在籍確認、再送の照合の方式）、[支出・精算の集約と予約の原子的確定境界](expense-settlement-consistency-boundary.md)（#152）、[Snapshot Revisionの保護と保持境界](snapshot-revision-security-and-retention.md)（ADR #55）、[Group作成と自分のGroup一覧の公開契約](group-create-and-my-group-list-contract.md)（#305）
 - 実装: [#381](https://github.com/takeshi-arihori/kakei_app/issues/381)（このADRを同梱。内容の値）、後続は[Implementation](#implementation)。Epic [#380](https://github.com/takeshi-arihori/kakei_app/issues/380)

@@ -10,7 +10,7 @@
   - [招待コード保守の鍵inventory・ticket・Actor削除参加](recipient-code-maintenance-key-inventory.md)（#244 D6の通常Store reader、Consequencesの「コード機能を通常main/Dev/Productionへwireしない」のうちDev）
   - [招待コードのLifecycle・保護保存・原子的消費](invitation-code-lifecycle-and-protected-storage.md)（#233 Decision 7と詳細設計R5の24時間除去の適用範囲）
   - [Restoreの全Context整合証跡と招待コード参加の契約](restore-consistency-evidence-and-recipient-code-participation.md)（#278 副論点Aの失効条件の「Dev」）
-- Amended By: [使い捨て開発Compositionへの支出の登録と一覧の接続](development-composition-expense-recording.md)（#389、2026-12-25。Decision 3のMigrationへ0015を加え、非空検査を支出の表へ広げる。Decision 6の条件のうち、支出の用途鍵とMigrationの追加は、このADRでなく同ADRで定める）
+- Amended By: [使い捨て開発Compositionへの支出の登録と一覧の接続](development-composition-expense-recording.md)（#389、2026-12-25。Decision 3のMigrationへ0015を加え、非空検査を支出の表へ広げる。Decision 6の条件のうち、支出の用途鍵とMigrationの追加は、このADRでなく同ADRで定める）、[精算の申請と承認](settlement-request-and-approval.md)（#451、2027-01-02。Decision 3のMigrationと非空検査、Decision 6の後続の注入に、精算を足す）
 - Supplements:
   - [認証HTTP・共有Rate limit・使い捨て開発Composition](authentication-http-and-development-boundary.md)（#218 Decision 7の使い捨てProviderに、コードと招待Rateの用途を加える）
   - [招待コードと本人宛てInvitationの公開契約](recipient-invitation-public-contract.md)（#246 §10の開発Compositionへの接続と、ImplementationのうちT7（#338）の行）
