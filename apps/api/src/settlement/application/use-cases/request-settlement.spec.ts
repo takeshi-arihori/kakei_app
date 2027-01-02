@@ -44,10 +44,11 @@ const mismatch: SettlementOperationReplay = { kind: 'Mismatch' };
 const notAvailable: SettlementOperationMembership = { kind: 'NotAvailable' };
 const member = (
   participantId = 'participant-1',
+  joinOrder = 1,
 ): SettlementOperationMembership => ({
   kind: 'Confirmed',
   participantId,
-  joinOrder: 1,
+  joinOrder,
   isCurrentOwner: false,
 });
 
@@ -276,6 +277,7 @@ describe('RequestSettlementService', () => {
       expect(snapshot.applicant).toEqual({
         actorSubject,
         participantId: 'participant-1',
+        joinOrder: 1,
       });
       expect(
         snapshot.content.expenses.map((fact) => ({
@@ -318,12 +320,16 @@ describe('RequestSettlementService', () => {
 
     it('選んだ支出に関わらない参加者も申請でき、本人の承認は記録しない', async () => {
       const { service, saved } = setup({
-        membership: member('participant-9'),
+        membership: member('participant-9', 9),
       });
 
       await service.request(command());
 
-      expect(saved[0].snapshot.applicant.participantId).toBe('participant-9');
+      expect(saved[0].snapshot.applicant).toEqual({
+        actorSubject,
+        participantId: 'participant-9',
+        joinOrder: 9,
+      });
       expect(saved[0].status).toBe('AwaitingApproval');
       expect(saved[0].approvals).toEqual([]);
     });
@@ -383,7 +389,7 @@ describe('RequestSettlementService', () => {
 
     it('必要承認者でない人の申請は、全員0円でも完了しない', async () => {
       const { service, saved, written } = setup({
-        membership: member('participant-2'),
+        membership: member('participant-2', 2),
         expenses: [expenseOf({}, [100, 0]), secondExpense({}, [100, 0])],
       });
 

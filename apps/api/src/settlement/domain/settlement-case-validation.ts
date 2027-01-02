@@ -1,3 +1,4 @@
+import type { SettlementApplicant } from './settlement-case.js';
 import {
   SettlementCaseInvariantViolation,
   type SettlementCaseInvariantViolationCode,
@@ -30,6 +31,19 @@ export const canonicalUuid = (value: string): boolean =>
  */
 export const nonempty = (value: string): boolean =>
   typeof value === 'string' && value.trim().length > 0;
+/**
+ * 操作した人の参照と参加順の形だけを検証する。精算の内容との照合と資格の判定は含まない。
+ * @param applicant Applicationが解決した主体・Participant・参加順。
+ * @throws SettlementCaseInvariantViolation 参照が空、または参加順が1以上の安全な整数でない場合。
+ */
+export const requireApplicant = (applicant: SettlementApplicant): void => {
+  requireCondition(nonempty(applicant.actorSubject), 'ACTOR_SUBJECT_EMPTY');
+  requireCondition(nonempty(applicant.participantId), 'PARTICIPANT_ID_EMPTY');
+  requireCondition(
+    Number.isSafeInteger(applicant.joinOrder) && applicant.joinOrder >= 1,
+    'JOIN_ORDER_INVALID',
+  );
+};
 /**
  * Callerの有効な時刻をUTC文字列へコピーする。
  * @param date 信頼するCaller時計の値。時刻順Policyを追加しない。

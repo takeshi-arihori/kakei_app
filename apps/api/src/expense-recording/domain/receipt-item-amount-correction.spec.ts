@@ -131,7 +131,11 @@ const initialCase = (e: GroupExpense, n = 10) => {
   return SettlementCase.start({
     caseId: uuid(n),
     snapshotId: uuid(n + 1),
-    applicant: { actorSubject: 'uploader', participantId: 'payer' },
+    applicant: {
+      actorSubject: 'uploader',
+      participantId: 'payer',
+      joinOrder: 2,
+    },
     submittedAt: at(),
     instructionIds: [uuid(n + 2)],
     content: SettlementSnapshotContent.from(groupId, [
@@ -306,7 +310,11 @@ describe('IA-P/O/I: original Item correction and all financial effects', () => {
     ).toThrow(ReceiptInvariantViolation);
     const revised = c.resubmit({
       expectedVersion: c.version,
-      applicant: { actorSubject: 'uploader', participantId: 'payer' },
+      applicant: {
+        actorSubject: 'uploader',
+        participantId: 'payer',
+        joinOrder: 2,
+      },
       currentSnapshotId: c.snapshot.snapshotId,
       isCurrentOwner: false,
       snapshotId: uuid(99),

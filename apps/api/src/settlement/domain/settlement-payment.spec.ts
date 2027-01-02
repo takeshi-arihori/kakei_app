@@ -63,7 +63,7 @@ const initial = (two = false, zero = false) =>
               ],
       },
     ]),
-    applicant: { actorSubject: 'actor-a', participantId: 'a' },
+    applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
     submittedAt: now(),
     instructionIds: zero ? [] : two ? [uuid(20), uuid(21)] : [uuid(20)],
   });
@@ -352,7 +352,7 @@ describe('SP-POST3: only all receipts archive the case', () => {
       currentSnapshotId: snapshotId,
       snapshotId: uuid(4),
       content: fresh,
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       isCurrentOwner: false,
       submittedAt: now(),
       instructionIds: [uuid(22)],
@@ -413,7 +413,11 @@ describe('SP-POST3: only all receipts archive the case', () => {
         root.withdraw({
           expectedVersion: root.version,
           snapshotId,
-          applicant: { actorSubject: 'actor-a', participantId: 'a' },
+          applicant: {
+            actorSubject: 'actor-a',
+            participantId: 'a',
+            joinOrder: 1,
+          },
           isCurrentOwner: false,
           reason: '取り下げ',
           withdrawnAt: now(),
@@ -427,7 +431,11 @@ describe('SP-POST3: only all receipts archive the case', () => {
           currentSnapshotId: snapshotId,
           snapshotId: uuid(4),
           content: root.snapshot.content,
-          applicant: { actorSubject: 'actor-a', participantId: 'a' },
+          applicant: {
+            actorSubject: 'actor-a',
+            participantId: 'a',
+            joinOrder: 1,
+          },
           isCurrentOwner: false,
           submittedAt: now(),
           instructionIds: [uuid(22)],
@@ -528,7 +536,7 @@ describe('SP-FAIL1: identity, versions, dates and immutable history', () => {
     const withdrawn = awaiting.withdraw({
       expectedVersion: 1,
       snapshotId,
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
       isCurrentOwner: false,
       reason: '不要',
       withdrawnAt: now(),

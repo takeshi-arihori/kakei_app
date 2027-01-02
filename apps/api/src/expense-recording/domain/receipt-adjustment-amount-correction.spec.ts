@@ -133,7 +133,11 @@ const initialCase = (e: GroupExpense, n = 10) => {
   return SettlementCase.start({
     caseId: uuid(n),
     snapshotId: uuid(n + 1),
-    applicant: { actorSubject: 'uploader', participantId: 'payer' },
+    applicant: {
+      actorSubject: 'uploader',
+      participantId: 'payer',
+      joinOrder: 2,
+    },
     submittedAt: at(),
     instructionIds: s.total.amount === 0 ? [] : [uuid(n + 2)],
     content: SettlementSnapshotContent.from(groupId, [
@@ -320,7 +324,11 @@ describe('AJ1-3: Adjustment correction and complete financial effects', () => {
       expectedVersion: rej.version,
       currentSnapshotId: rej.snapshot.snapshotId,
       snapshotId: uuid(30),
-      applicant: { actorSubject: 'uploader', participantId: 'payer' },
+      applicant: {
+        actorSubject: 'uploader',
+        participantId: 'payer',
+        joinOrder: 2,
+      },
       isCurrentOwner: false,
       submittedAt: at(),
       instructionIds: [uuid(31)],

@@ -6,7 +6,7 @@
 
 Caseは初回対象Expense集合・Case ID・元申請者を維持し、全RevisionとSnapshot別のApprovalを保持する。`snapshot`は最新内容、`revisions`は全不変内容、`approvals`は全判断履歴、`currentRevisionApprovals`は最新参照だけの判断を表す。旧承認や却下を削除せず、新版の全員一致判定へ流用しない。最新Revisionの状態とCaseの終端を分け、Withdrawによって内容の承認成立を作らない。
 
-再申請と取り下げは、元申請者または現在Group Ownerだけという既存Confirmed Ruleを純比較で守る。入力の`applicant.actorSubject`と`isCurrentOwner`（操作者がいまのOwnerか）は、Applicationが本人性・同一Group・同一判断点で解決するtrusted facts。Ownerの主体参照は受け取らない（[承認された判断の具体化（2027-01-02）](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297481608)、[#452](https://github.com/takeshi-arihori/kakei_app/issues/452)）。取消要求も同じ入力を使う。元申請者のstable subjectとParticipantの寿命を区別する。元申請者がLeftでも資格は残り、Rejoinedの新Participant IDを旧承認者へ置換しない。
+再申請と取り下げは、元申請者または現在Group Ownerだけという既存Confirmed Ruleを純比較で守る。入力の`applicant.actorSubject`と`isCurrentOwner`（操作者がいまのOwnerか）は、Applicationが本人性・同一Group・同一判断点で解決するtrusted facts。Ownerの主体参照は受け取らない（[承認された判断の具体化（2027-01-02）](https://github.com/takeshi-arihori/kakei_app/issues/451#issuecomment-8297481608)、[#452](https://github.com/takeshi-arihori/kakei_app/issues/452)）。取消要求も同じ入力を使う。元申請者のstable subjectとParticipantの寿命を区別する。操作者の参加順は現在Revisionの内容と照合し、再申請では新版の内容とも照合する（[初回契約のSCA-INV3](settlement-case-approval-contract.md#契約とtest-trace)）。元申請者がLeftでも資格は残り、Rejoinedの新Participant IDを旧承認者へ置換しない。
 
 この内部型をClient role proof、公開Context間Port署名、採用済み認可Providerとして扱わない。`isCurrentOwner`の真実性はこの判定で証明できない。具体Owner照会／認可Port・lock・Group fence・期待Expense版・Source取得・予約解放とCase更新の共通atomic commit・operation結果再送は後続Application／各Owner Adapterで設計・検証する。他Context Entity／Repository／Table／Domain型は参照しない。
 
@@ -35,7 +35,7 @@ CallerがSourceから取得した訂正済みContentを渡し、Caseが同じGro
 
 ## 取り下げと解放判断
 
-`withdraw`は部分Expense集合を受け取らず、Case全体だけを取り下げる。`withdrawal`へ理由・実操作者subject／Participant・操作時点でOwnerだったか（`wasCurrentOwner`）・UTC時刻・現在Snapshotをcopy/freezeする。Ownerが替わった後も、当時の資格を記録だけで確かめられる。再申請と取消要求の記録には、この事実を足していない。本Taskで追加した`expenseIdsToRelease`はWithdrawn時に初回固定集合全件を返す。[Task166の取消契約](settlement-cancellation-contract.md)でCancelled時も全件へ拡張し、それ以外は不変空配列とする。これは解放すべき判断であり実予約が解放済みの証拠ではない。
+`withdraw`は部分Expense集合を受け取らず、Case全体だけを取り下げる。`withdrawal`へ理由・実操作者subject／Participant／参加順・操作時点でOwnerだったか（`wasCurrentOwner`）・UTC時刻・現在Snapshotをcopy/freezeする。Ownerが替わった後も、当時の資格を記録だけで確かめられる。再申請と取消要求の記録には、この事実を足していない。本Taskで追加した`expenseIdsToRelease`はWithdrawn時に初回固定集合全件を返す。[Task166の取消契約](settlement-cancellation-contract.md)でCancelled時も全件へ拡張し、それ以外は不変空配列とする。これは解放すべき判断であり実予約が解放済みの証拠ではない。
 
 Application／ER Adapterはこの全集合とCase終端をADR152の同じcommit境界で確定し、最新の訂正済みExpenseを別Caseへ解放する必要がある。中途半端な解放やRootだけの保存を許さない。予約／版／失敗・故障注入・実際の別Case選択は後続検証。
 
@@ -43,7 +43,7 @@ Withdrawnは終端として同じCaseを再申請・再開せず、全Snapshot�
 
 ## 拒否・競合・接続前Gate
 
-既存15分類に次の9分類を追加する。messageは固定で入力額・参照・理由を含めず、公開Errorへ直接露出させない。
+初回の17分類に次の9分類を追加する。messageは固定で入力額・参照・理由を含めず、公開Errorへ直接露出させない。
 
 | Code | 条件 |
 | --- | --- |

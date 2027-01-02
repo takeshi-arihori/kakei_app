@@ -33,7 +33,7 @@ const startInput = () => ({
   caseId,
   snapshotId,
   content: content(),
-  applicant: { actorSubject: 'actor-a', participantId: 'a' },
+  applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
   submittedAt: time(),
   instructionIds: [uuid(20)],
 });
@@ -84,7 +84,13 @@ const submit = (snapshotContent = content(), participantId = 'a') =>
   SettlementCase.start({
     ...startInput(),
     content: snapshotContent,
-    applicant: { actorSubject: `actor-${participantId}`, participantId },
+    applicant: {
+      actorSubject: `actor-${participantId}`,
+      participantId,
+      joinOrder:
+        snapshotContent.balances.find((x) => x.participantId === participantId)
+          ?.joinOrder ?? 99,
+    },
     instructionIds: snapshotContent.candidates.map((_, i) => uuid(20 + i)),
   });
 const expectViolation = (operation: () => unknown, code: string) => {
@@ -114,7 +120,7 @@ describe('SCA-INV1/INV2: immutable initial revision and applicant approval', () 
       ordinal: 1,
       previousSnapshotId: null,
       submittedAt: '2026-10-01T00:00:00.000Z',
-      applicant: { actorSubject: 'actor-a', participantId: 'a' },
+      applicant: { actorSubject: 'actor-a', participantId: 'a', joinOrder: 1 },
     });
     expect(root.version).toBe(1);
     expect(root.approvals).toEqual([
@@ -133,11 +139,13 @@ describe('SCA-INV1/INV2: immutable initial revision and applicant approval', () 
     expect(root.archiveReason).toBeNull();
     input.applicant.actorSubject = 'changed';
     input.applicant.participantId = 'rejoined-a';
+    input.applicant.joinOrder = 9;
     input.submittedAt.setUTCFullYear(2030);
     input.instructionIds[0] = uuid(99);
     expect(root.snapshot.applicant).toEqual({
       actorSubject: 'actor-a',
       participantId: 'a',
+      joinOrder: 1,
     });
     expect(root.snapshot.submittedAt).toBe('2026-10-01T00:00:00.000Z');
     expect(root.snapshot.paymentInstructionCandidates[0].instructionId).toBe(
@@ -421,7 +429,7 @@ describe('SCA-FAIL1: invalid inputs and unchanged state', () => {
       () =>
         SettlementCase.start({
           ...startInput(),
-          applicant: { actorSubject: value, participantId: 'a' },
+          applicant: { actorSubject: value, participantId: 'a', joinOrder: 1 },
         }),
       'ACTOR_SUBJECT_EMPTY',
     );
@@ -431,7 +439,11 @@ describe('SCA-FAIL1: invalid inputs and unchanged state', () => {
       () =>
         SettlementCase.start({
           ...startInput(),
-          applicant: { actorSubject: 'actor-a', participantId: value },
+          applicant: {
+            actorSubject: 'actor-a',
+            participantId: value,
+            joinOrder: 1,
+          },
         }),
       'PARTICIPANT_ID_EMPTY',
     );

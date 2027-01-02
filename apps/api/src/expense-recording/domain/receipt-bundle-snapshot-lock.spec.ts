@@ -115,7 +115,11 @@ const initialCase = (): SettlementCase => {
   return SettlementCase.start({
     caseId: uuid(2),
     snapshotId: uuid(3),
-    applicant: { actorSubject: 'selector', participantId: 'payer' },
+    applicant: {
+      actorSubject: 'selector',
+      participantId: 'payer',
+      joinOrder: 1,
+    },
     submittedAt: time(),
     instructionIds: [uuid(20)],
     content: SettlementSnapshotContent.from(groupId, [

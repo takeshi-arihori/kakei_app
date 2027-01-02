@@ -158,7 +158,7 @@ export class RequestSettlementService<BorrowedQuery> {
     { groupId, actorSubject }: SettlementOperation,
     action: SettlementRequestAction,
     locked: LockedSettlementRequestExpenses,
-    { participantId }: ConfirmedSettlementMember,
+    { participantId, joinOrder }: ConfirmedSettlementMember,
   ): Promise<SettlementCase | SettlementRefusal> {
     if (!isSelectable(action, locked.expenses)) return 'CONFLICT';
     const content = this.fixContent(groupId, locked.expenses);
@@ -169,7 +169,7 @@ export class RequestSettlementService<BorrowedQuery> {
       caseId: this.dependencies.nextId(),
       snapshotId: this.dependencies.nextId(),
       content,
-      applicant: { actorSubject, participantId },
+      applicant: { actorSubject, participantId, joinOrder },
       submittedAt: at,
       instructionIds: content.candidates.map(() => this.dependencies.nextId()),
     });

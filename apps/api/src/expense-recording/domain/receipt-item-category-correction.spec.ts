@@ -103,7 +103,11 @@ const initialCase = (e: GroupExpense, n: number) => {
   return SettlementCase.start({
     caseId: uuid(n),
     snapshotId: uuid(n + 1),
-    applicant: { actorSubject: 'selector', participantId: 'payer' },
+    applicant: {
+      actorSubject: 'selector',
+      participantId: 'payer',
+      joinOrder: 1,
+    },
     submittedAt: at(),
     instructionIds: [uuid(n + 2)],
     content: SettlementSnapshotContent.from(groupId, [

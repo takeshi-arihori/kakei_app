@@ -7,6 +7,7 @@ import {
   canonicalUuid,
   copyUtc,
   nonempty,
+  requireApplicant,
   requireCondition,
 } from '../settlement-case-validation.js';
 declare const cancellationIdBrand: unique symbol;
@@ -94,14 +95,7 @@ export class SettlementCancellationRequest {
     );
     requireCondition(canonicalUuid(snapshotId), 'SNAPSHOT_ID_INVALID');
     requireCondition(nonempty(input.reason), 'CANCELLATION_REASON_EMPTY');
-    requireCondition(
-      nonempty(input.applicant.actorSubject),
-      'ACTOR_SUBJECT_EMPTY',
-    );
-    requireCondition(
-      nonempty(input.applicant.participantId),
-      'PARTICIPANT_ID_EMPTY',
-    );
+    requireApplicant(input.applicant);
     requireCondition(
       Number.isSafeInteger(ordinal) && ordinal > 0,
       'CANCELLATION_ORDINAL_INVALID',

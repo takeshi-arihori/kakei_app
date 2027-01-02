@@ -4,7 +4,7 @@
 
 ## 対象と責務
 
-`SettlementCase`はCase ID、初回対象Expense ID集合、元申請者の安定Actor subjectとParticipant、不変な初回Revision、別に追記するApprovalを所有し、全員承認のInvariantを判断する。各成功操作は同じCase IDの新Rootを返し、元Root・Revision・記録済み判断を変更しない。Rootを保存・復元するRepositoryは本Taskで追加しない。申請のApplicationは#458で追加した。
+`SettlementCase`はCase ID、初回対象Expense ID集合、元申請者の安定Actor subject・Participant・参加順、不変な初回Revision、別に追記するApprovalを所有し、全員承認のInvariantを判断する。各成功操作は同じCase IDの新Rootを返し、元Root・Revision・記録済み判断を変更しない。Rootを保存・復元するRepositoryは本Taskで追加しない。申請のApplicationは#458で追加した。
 
 Revisionは独立した可変Rootではなく、freezeした内部内容Record。初回ordinal=1、previousSnapshotId=null、Case／Snapshot ID、実申請者、UTC申請時刻、[算術Content](settlement-snapshot-content-contract.md)、識別済み指示候補を固定する。Caseの現在Revision状態は同じSnapshot IDの判断履歴から導出し、内容Recordを書き換えない。全Revision履歴と再申請・取り下げは[Task162の契約](settlement-case-revision-contract.md)で追加する。このRecordを実Snapshot保存／公開DTOの完成と扱わない。
 
@@ -17,6 +17,7 @@ Revisionは独立した可変Rootではなく、freezeした内部内容Record�
 | SCA-PRE1 | 後続Applicationが本人性、Actor→Group内過去Participantの束縛、初回Active、Source取得・配賦・未精算対象・同一判断点、Group fence、期待Expense版、ID発番、予約とCase更新のatomic commitを確認する | 申請の判定順、本人の事実、ID発番、支出の版と状態は[Use CaseのTest](../../apps/api/src/settlement/application/use-cases/request-settlement.spec.ts)（#458）で確かめる。実際のLockとatomic commitは#456・#461、承認と却下のApplicationは#475で確かめる。factory／expectedVersion Guardだけでは証明しない |
 | SCA-INV1 | 安定Case ID・初回対象集合・元申請者とRevision内容を固定。入力DateをUTC文字列へcopy、候補IDとActor参照をcopy/freeze。元Rootと内容は成功／失敗どちらでも不変 | Identity／ordinal／null、UTC offset、入力Actor／Date／ID配列の後続mutation、nested出力mutation、旧Root／Revision保持 |
 | SCA-INV2 | 必要承認者はContentの固定集合。申請者が含まれる場合だけ本人承認を申請時刻で記録。Ownerは代理承認できない | 不要申請者／Owner、非payer全0%、payer0%、正割合burden0／net0、旧IDと再参加新ID、6人historical union |
+| SCA-INV3 | 申請者の参加順を記録に残す。内容の参加者と、Participant参照・参加順が1対1で対応する。内容に含まれない申請者は、参加順が誰とも重ならなければよい（[#478](https://github.com/takeshi-arihori/kakei_app/issues/478)） | `settlement-case-applicant.spec.ts`で、申請・再申請・取り下げ・取消要求の記録、無効な参加順、順番違い、別人の順番、0円の参加者との照合、入力mutationを確かめる |
 | SCA-POST1 | AwaitingApproval／currentRevision／expectedVersion／必要本人／未判断の場合だけApproveまたは理由必須Reject。1人却下でRejected、以前の承認と理由を保持し指示無効。全員Approve時だけApproved／PaymentActiveで固定指示全件有効 | 部分承認では指示空、複数指示と元候補のID／金額／相手／順序一致、却下履歴、元Root不変 |
 | SCA-POST1（0円） | 全Balance0は同じ必要承認者全員の承認後、PaymentActiveを経由せずApproved／Archived。NoPaymentRequired、archivedAtは最終承認UTC。申請者だけが必要なら申請操作内で即Archive | 相殺0／額0／1人／申請者不要、他者承認待ち、却下可能、時刻コピー、指示空 |
 | SCA-FAIL1 | 無効な内部入力・状態・版・Revision・本人・再判断・却下理由をtyped固定messageで拒否し、元Rootを変えない | 下記全コード、approve／reject終端拒否、古い版／別Revision、二重承認・判断反転、理由／invalidDate、記録済み判断保持 |
@@ -32,6 +33,8 @@ Contractの業務条件はcurrent-modelのConfirmed、Root ownershipはADR #152�
 | SNAPSHOT_CONTENT_INVALID | 算術Content VOとして生成されていないplain object（内部型をClient DTOにしない） |
 | CASE_ID_INVALID / SNAPSHOT_ID_INVALID / INSTRUCTION_ID_INVALID | lowercase canonical UUID以外の参照 |
 | ACTOR_SUBJECT_EMPTY / PARTICIPANT_ID_EMPTY | 空／空白だけ／文字列以外の初回主体参照 |
+| JOIN_ORDER_INVALID | 申請者の参加順が1以上の安全な整数でない |
+| PARTICIPANT_ORDER_CONFLICT | 申請者と参加順の組が、内容の参加者（残高0円の人を含む）と1対1で対応しない |
 | UTC_INSTANT_INVALID | valid Date以外の申請／判断時刻 |
 | INSTRUCTION_COUNT_MISMATCH / INSTRUCTION_ID_DUPLICATED | 候補とIDの数が不一致、候補内ID重複 |
 | CASE_NOT_AWAITING_APPROVAL | Rejected／PaymentActive／Archived／Withdrawnに対する追加判断 |
